@@ -1,0 +1,46 @@
+# --- Secrets and environment ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+*.age
+id_rsa*
+id_ed25519*
+
+# --- Client data and private source documents ---
+docs/source-private/
+data/
+uploads/
+exports/
+backups/
+tests/realdata/
+*.pdf
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+# Synthetic test fixtures only (no client data)
+!tests/fixtures/synthetic/**
+
+# --- Python ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Local tools ---
+.vscode/
+.codex/
+.claude/settings.local.json

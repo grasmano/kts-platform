@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(powershell -ExecutionPolicy Bypass -File tools/codex_review.ps1:*)",
+      "PowerShell(powershell -ExecutionPolicy Bypass -File tools/codex_review.ps1:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./docs/source-private/**)"
+    ]
+  }
+}
