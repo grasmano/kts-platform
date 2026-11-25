@@ -1,0 +1,8 @@
+# Normalise line endings in the repository; Windows checkouts may still use CRLF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ico binary
+*.woff2 binary
+# Vendored third-party files keep their exact bytes: docs/THIRD_PARTY.md records their SHA-256.
+app/core/web/static/vendor/** -text

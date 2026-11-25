@@ -1,0 +1,7 @@
+# Only app/, migrations/ and requirements.lock are copied; everything else stays out of the
+# build context, secrets and client data first of all.
+*
+!app/
+!migrations/
+!requirements.lock
+**/__pycache__

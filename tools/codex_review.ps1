@@ -162,7 +162,7 @@ try {
     Invoke-Git $snap @("config", "core.autocrlf", "false") | Out-Null
     if ($Base) {
         $tarFile = Join-Path $snapRoot ("base-" + [guid]::NewGuid().ToString("N") + ".tar")
-        Invoke-Git $projectRoot @("archive", "--format=tar", "-o", $tarFile, $Base) | Out-Null
+        Invoke-Git $projectRoot @("-c", "core.autocrlf=false", "archive", "--format=tar", "-o", $tarFile, $Base) | Out-Null
         & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $tarFile -C $snap
         if ($LASTEXITCODE -ne 0) { throw "Cannot extract base snapshot." }
         Remove-Item -LiteralPath $tarFile -Force
@@ -197,6 +197,12 @@ try {
 
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
+    $cliVersion = ((& codex --version 2>&1 | Select-Object -First 1) -replace '^codex-cli\s*', '').Trim()
+    $ErrorActionPreference = $prev
+    # Announced at the start of the run (codex-review skill): model, effort, CLI version.
+    Write-Output "REVIEW_START label=$Label model=$Model effort=$ReasoningEffort cli=$cliVersion"
+
+    $ErrorActionPreference = "Continue"
     Push-Location -LiteralPath $snap
     try {
         $raw = @($reviewInput | & codex exec review --ignore-user-config -m $Model `
@@ -213,6 +219,30 @@ try {
         $tailRaw = ($raw | Select-Object -Last 30) -join [Environment]::NewLine
         throw "Codex review failed (exit $codexExit):`n$tailRaw"
     }
+    # The CLI header (between the first two "--------" lines) names the model and effort it
+    # actually used. Only the header counts: the same words may appear in the review text.
+    $rawText = $raw -join "`n"
+    $header = [regex]::Match($rawText, '(?s)^.*?\n--------\n(.*?)\n--------').Groups[1].Value
+    $usedModel = [regex]::Match($header, '(?m)^model:\s*(\S+)\s*$').Groups[1].Value
+    $usedEffort = [regex]::Match($header, '(?m)^reasoning effort:\s*(\S+)\s*$').Groups[1].Value
+    # `codex exec review` (CLI 0.172.0) prints no "tokens used" line; recorded when it does.
+    $tokens = [regex]::Match($rawText, '(?m)^tokens used\s*:?\s*\n?\s*([\d][\d,]*)').Groups[1].Value
+    # Local raw log (git-ignored .codex/), for checking the CLI header and token lines.
+    $logDir = Join-Path $projectRoot ".codex\review-logs"
+    if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+    $logText = $rawText
+    foreach ($p in @($snap, ($snap -replace '\\', '/'))) { $logText = $logText.Replace($p, "<snapshot>") }
+    [IO.File]::WriteAllText((Join-Path $logDir ("{0}-{1}.log" -f (Get-Date).ToString("yyyyMMdd-HHmmss"), $Label)), $logText, $utf8)
+    # A run counts only when the CLI log confirms both the model and the effort.
+    if ($usedModel -ne $Model) {
+        throw "Codex model not confirmed (log: '$usedModel', requested: '$Model'); the review is not recorded."
+    }
+    if ($usedEffort -ne $ReasoningEffort) {
+        throw "Codex effort not confirmed (log: '$usedEffort', requested: '$ReasoningEffort'); the review is not recorded."
+    }
+    if (-not $tokens) { $tokens = "CLI в режиме exec review не выводит" }
+    Write-Output "REVIEW_DONE model_in_log=$usedModel tokens_used=$tokens"
+
     $message = Get-Content -LiteralPath $messageFile -Raw -Encoding UTF8
     # Hide local snapshot paths (they contain the local user profile path).
     foreach ($p in @($snap, ($snap -replace '\\', '/'))) { $message = $message.Replace($p, "<snapshot>") }
@@ -240,7 +270,8 @@ try {
 | Поле | Значение |
 |---|---|
 | Дата | $((Get-Date).ToString("yyyy-MM-dd HH:mm zzz")) |
-| Модель | ``$Model``, effort ``$ReasoningEffort`` (профиль ``$Kind``) |
+| Модель | ``$Model``, effort ``$ReasoningEffort`` (профиль ``$Kind``); Codex CLI $cliVersion; подтверждено логом CLI: ``$usedModel`` и ``$usedEffort`` |
+| Токены | $tokens |
 | Режим | ``codex exec review``, read-only, без пользовательского конфига, очищенный снимок |
 | Промпт | ``$PromptPath`` |
 | Фокус | $focusLine |

@@ -1,0 +1,113 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kts-platform"
+version = "0.1.0"
+description = "KTS internal platform: Supply Planner, Orders and Containers, Logistics Invoice Audit"
+requires-python = ">=3.12,<3.13"
+# Exact pins; requirements.lock / requirements-dev.lock add hashes for every transitive package.
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn==0.53.0",
+    "sqlalchemy==2.0.54",
+    "alembic==1.20.0",
+    "psycopg[binary]==3.3.9",
+    "pydantic==2.13.5",
+    "pydantic-settings==2.15.0",
+    "jinja2==3.1.6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.1.1",
+    "httpx2==2.13.1",
+    "ruff==0.16.8",
+    "mypy==2.3.1",
+    "import-linter==2.17",
+    "pip-audit==2.10.1",
+    "pip-tools==7.7.0",
+    "pre-commit==4.7.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = [
+    "core/i18n/*.json",
+    "core/web/templates/*.html",
+    "core/web/static/css/*.css",
+    "core/web/static/js/*.js",
+    "core/web/static/vendor/bootstrap/*",
+    "core/web/static/vendor/bootstrap/css/*",
+    "core/web/static/vendor/bootstrap/js/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "db: needs the PostgreSQL test database (KTS_TEST_DATABASE_URL); fails, not skips, without it",
+]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# The pre-platform Erply discovery utility is kept as delivered; the platform Erply client is
+# written anew in WP4 (ARCHITECTURE §6) and is checked in full.
+extend-exclude = ["scripts/discovery"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "RUF"]
+ignore = [
+    # Test assertions are the point of tests.
+    "S101",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/unit/test_logging.py" = [
+    # Deliberate fake secret: the test proves it never reaches a log line.
+    "S105",
+]
+"tests/unit/test_web_script.py" = [
+    # The test starts Node with the project's own harness and script.
+    "S603",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+packages = ["app", "migrations", "tests"]
+
+[tool.importlinter]
+root_packages = ["app"]
+# Needed to forbid third-party packages (sqlalchemy, fastapi) in the pure domain layer.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core does not depend on modules, integrations or catalog (D-06)"
+type = "forbidden"
+source_modules = ["app.core"]
+forbidden_modules = ["app.modules", "app.integrations", "app.catalog"]
+
+[[tool.importlinter.contracts]]
+name = "Modules are independent of each other (D-06)"
+type = "independence"
+modules = ["app.modules.logistics_audit", "app.modules.supply_planner"]
+
+[[tool.importlinter.contracts]]
+name = "Supply Planner domain is pure: no DB, web or services (ARCHITECTURE §3)"
+type = "forbidden"
+source_modules = ["app.modules.supply_planner.domain"]
+forbidden_modules = [
+    "sqlalchemy",
+    "fastapi",
+    "starlette",
+    "app.core.db",
+    "app.modules.supply_planner.services",
+]
+allow_indirect_imports = true

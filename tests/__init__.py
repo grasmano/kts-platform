@@ -1,0 +1,1 @@
+"""KTS Platform tests."""

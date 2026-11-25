@@ -1,0 +1,61 @@
+# Development stack: the same services as production (ARCHITECTURE §11), without Caddy and
+# backups, which arrive with compose.prod.yml in WP8. Ports listen on 127.0.0.1 only.
+# The dev database password is not a secret: the container is local and never exposed.
+name: kts-platform
+
+services:
+  postgres:
+    image: postgres:16.16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+    environment:
+      POSTGRES_USER: kts
+      POSTGRES_PASSWORD: ${KTS_DEV_DB_PASSWORD:-kts-dev-only}
+      POSTGRES_DB: kts
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/dev/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      # TCP, not the Unix socket: during first-run initialisation a temporary server answers on
+      # the socket only, while other containers need TCP.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U kts -d kts_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+
+  migrate:
+    build: .
+    command: ["python", "-m", "app.cli", "migrate"]
+    environment:
+      KTS_DATABASE_URL: postgresql+psycopg://kts:${KTS_DEV_DB_PASSWORD:-kts-dev-only}@postgres:5432/kts
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build: .
+    environment:
+      KTS_ENVIRONMENT: dev
+      KTS_DATABASE_URL: postgresql+psycopg://kts:${KTS_DEV_DB_PASSWORD:-kts-dev-only}@postgres:5432/kts
+    ports:
+      - "127.0.0.1:${KTS_DEV_WEB_PORT:-8800}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 512m
+
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    environment:
+      KTS_ENVIRONMENT: dev
+      KTS_DATABASE_URL: postgresql+psycopg://kts:${KTS_DEV_DB_PASSWORD:-kts-dev-only}@postgres:5432/kts
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 768m
+
+volumes:
+  pgdata:

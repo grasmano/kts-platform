@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="{{ lang }}" data-theme="light" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ t("app.title") }}{% endblock %}</title>
+  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/vendor/bootstrap/css/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body data-ui-text='{{ ui_text | tojson }}'>
+  <header class="header navbar sticky-top">
+    <div class="d-flex align-items-center gap-3">
+      <a class="header__title navbar-brand" href="/">{{ t("app.title") }}</a>
+      <nav class="nav nav-underline" aria-label="{{ t('ui.nav.label') }}">
+        <a class="nav-link{% if active == 'home' %} active{% endif %}" href="/"{% if active == 'home' %} aria-current="page"{% endif %}>{{ t("ui.nav.home") }}</a>
+        {% for module in modules %}
+        {% if module.available %}
+        <a class="nav-link{% if active == module.key %} active{% endif %}" href="{{ module.path }}"{% if active == module.key %} aria-current="page"{% endif %}>{{ t(module.title_key) }}</a>
+        {% else %}
+        <span class="nav-link" aria-disabled="true" title="{{ t('ui.module.planned') }}">{{ t(module.title_key) }}</span>
+        {% endif %}
+        {% endfor %}
+      </nav>
+    </div>
+    <div class="d-flex align-items-center gap-3">
+      <span id="backend-status" class="backend-status" role="status" aria-live="polite">
+        <span class="backend-status__dot" aria-hidden="true"></span>
+        <span class="backend-status__text">{{ t("ui.backend.checking") }}</span>
+      </span>
+      <div class="btn-group btn-group-sm" role="group" aria-label="{{ t('ui.language.label') }}">
+        {% for code in languages %}
+        <button type="button" class="btn btn-outline-secondary{% if code == lang %} active{% endif %}"
+                data-lang="{{ code }}"{% if code == lang %} aria-current="true"{% endif %}>{{ code | upper }}</button>
+        {% endfor %}
+      </div>
+      <button type="button" id="theme-toggle" class="btn btn-sm btn-outline-secondary">{{ t("ui.theme.dark") }}</button>
+    </div>
+  </header>
+  <main class="content container-fluid">
+    {% block content %}{% endblock %}
+  </main>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

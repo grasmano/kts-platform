@@ -1,0 +1,96 @@
+/*
+ * Design tokens, ported from kts-logistics-auditor. Templates use only these variables, never
+ * literal colours, so the dark theme is a single override block. The light theme is the default
+ * and follows the customer's public site: light background, dark text, minimal decoration,
+ * plain buttons with clear borders.
+ */
+:root {
+  color-scheme: light;
+
+  --color-bg: #ffffff;
+  --color-surface: #f6f6f4;
+  --color-text: #1a1a1a;
+  --color-text-muted: #5c5c5c;
+  --color-border: #1a1a1a;
+  --color-border-subtle: #d9d9d6;
+  --color-accent: #1a1a1a;
+  --color-accent-contrast: #ffffff;
+
+  --color-status-ok: #2e7d32;
+  --color-status-warning: #945800;
+  --color-status-error: #c62828;
+
+  --font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-size-base: 16px;
+  --font-size-small: 14px;
+  --font-size-title: 24px;
+  --line-height: 1.5;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 40px;
+
+  --radius: 0;
+  --border-width: 1px;
+}
+
+/*
+ * The dark theme (owner, 30.09.2026: the first one was too gloomy): a cool graphite rather than
+ * near-black, blocks a half-tone lighter than the page so they stand apart, soft grey-blue
+ * borders instead of white ones, gentler status colours. The layout does not change.
+ */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-bg: #1b1f26;
+  --color-surface: #252b34;
+  --color-text: #e8eaed;
+  --color-text-muted: #a9b2bf;
+  --color-border: #8a95a5;
+  --color-border-subtle: #39414d;
+  --color-accent: #d4dce8;
+  --color-accent-contrast: #1b1f26;
+
+  --color-status-ok: #6fcf97;
+  --color-status-warning: #f2c46d;
+  --color-status-error: #f28b82;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border-subtle);
+}
+
+.header__title {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.content {
+  padding: var(--space-5) var(--space-4);
+  max-width: 960px;
+}
+
+.content__title {
+  font-size: var(--font-size-title);
+  margin: 0 0 var(--space-3);
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}

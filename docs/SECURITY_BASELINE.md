@@ -295,7 +295,8 @@
 ## 10. Зависимости и цепочка поставки
 
 - Прямые зависимости закреплены точно (`pyproject.toml`). Полный lock-файл с хешами
-  (`uv pip compile --generate-hashes` → `requirements.lock`), установка в образ — с
+  (`pip-compile --generate-hashes` из pip-tools → `requirements.lock` и `requirements-dev.lock`),
+  установка в образ — с
   `--require-hashes`.
 - `pip-audit` (база OSV и PyPI): в CI на каждый push и по расписанию раз в неделю. Найденная
   уязвимость High или Critical блокирует выпуск.

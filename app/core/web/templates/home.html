@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% set active = "home" %}
+{% block content %}
+<h1 class="content__title">{{ t("ui.home.title") }}</h1>
+<p class="muted">{{ t("ui.home.intro") }}</p>
+<h2 class="h5 mt-4">{{ t("ui.home.modules") }}</h2>
+<div class="row g-3">
+  {% for module in modules %}
+  <div class="col-md-6 col-xl-4">
+    <div class="module-card">
+      {% if module.available %}
+      <a class="h6 d-block" href="{{ module.path }}">{{ t(module.title_key) }}</a>
+      {% else %}
+      <span class="h6 d-block">{{ t(module.title_key) }}</span>
+      <span class="module-card__status">{{ t("ui.module.planned") }}</span>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

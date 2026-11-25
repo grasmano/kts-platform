@@ -1,15 +1,44 @@
-# KTS Baltic Platform
+# KTS Platform
 
-This repository is in the discovery phase. It currently contains only a read-only Erply discovery utility; it does not contain a production application, forecasting, a database schema, or a web UI.
+Internal web platform of KTS: shared sign-in, permissions, settings and security for the
+modules Supply Planner (Thermex, with Orders and Containers) and Logistics Invoice Audit.
+Project documents are in Russian; start with `AGENTS.md` and `docs/HANDOFF.md`.
 
-## Erply discovery
+Status: **Gate 1 in progress, WP1 (platform skeleton)**. There is no authentication yet (WP2):
+the development server listens on 127.0.0.1 only, and nothing is deployed.
+
+## Development
+
+Requirements: Python 3.12, Docker Desktop, Node (for the shell script tests).
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements-dev.lock
+.venv\Scripts\python -m pip install --no-deps -e .
+.venv\Scripts\pre-commit install          # gitleaks (Docker) and ruff before each commit
+
+docker compose up -d --wait postgres      # dev database and the kts_test database
+.venv\Scripts\python -m pytest            # database tests fail, not skip, without it
+powershell -ExecutionPolicy Bypass -File tools/check.ps1   # all mandatory checks, as in CI
+
+docker compose up -d --build              # migrate, web on http://127.0.0.1:8800, worker
+```
+
+- Settings come only from `KTS_` environment variables (`app/core/config.py`); the project
+  `.env` is not read by the application.
+- Migrations: `python -m app.cli migrate` (the `migrate` service runs it in Compose).
+- Dependencies: edit `pyproject.toml`, then regenerate both lock files with hashes:
+  `pip-compile --generate-hashes --strip-extras --allow-unsafe -o requirements.lock pyproject.toml`
+  and the same with `--extra dev -o requirements-dev.lock`.
+- Independent review: `tools/codex_review.ps1` (see `docs/AI_DEVELOPMENT_WORKFLOW.md`).
+
+## Erply discovery (pre-platform utility)
 
 1. Copy `.env.example` to `.env` and set the three supplied Erply credentials locally.
 2. Run `python scripts/discovery/erply_discovery.py` from the repository root.
 3. Review `docs/discovery/ERPLY_DISCOVERY.md`.
 
-The script has a fixed allow-list of Erply retrieval requests. It cannot call a create, update, or delete API request. It uses small samples (ten records per product, stock, or purchase probe; five per sales-boundary probe), reports API totals when supplied, and writes only a sanitized Markdown report. Do not commit `.env`, reports containing manually added sensitive details, or API response dumps.
-
-The generated report records fields and counts, not raw product, sales, purchase, customer, credential, or session data. It lists warehouse IDs and names because those are an explicit discovery requirement.
-
-Official API references: [authentication](https://learn-api.erply.com/getting-started/curl), [products](https://learn-api.erply.com/requests/getproducts), [stock](https://learn-api.erply.com/requests/getproductstock), [sales documents](https://learn-api.erply.com/requests/getsalesdocuments), and [purchase documents](https://learn-api.erply.com/requests/getpurchasedocuments).
+The script has a fixed allow-list of Erply retrieval requests. It cannot call a create, update,
+or delete API request. It writes only a sanitized Markdown report. Do not commit `.env`, reports
+containing manually added sensitive details, or API response dumps. The platform's own Erply
+client is built in WP4 under a separate read-only user (D-48).

@@ -1,0 +1,74 @@
+"""Worker process: runs queued background jobs (D-07). Run: ``python -m app.worker``.
+
+Composition root for job handlers: modules register their job types here as they are delivered
+(Erply synchronisation in WP4, recalculation in WP6). Scheduling arrives with the first scheduled
+job (ERP-07, WP4).
+
+The worker survives a database outage: every failure is logged through ``SafeFormatter``
+(without exception text), the loop pauses and retries, and abandoned ``running`` jobs are
+recovered on start and again once the database answers after an error.
+"""
+
+import logging
+import signal
+import threading
+from types import FrameType
+from typing import Protocol
+
+from app.core.config import get_settings
+from app.core.db import create_db_engine
+from app.core.jobs import JobRegistry, Worker
+from app.core.logging import configure_logging
+
+logger = logging.getLogger(__name__)
+
+
+class JobWorker(Protocol):
+    def recover_abandoned(self) -> int: ...
+
+    def run_once(self) -> bool: ...
+
+
+def build_registry() -> JobRegistry:
+    return JobRegistry()
+
+
+def run_loop(worker: JobWorker, stop: threading.Event, poll_seconds: float) -> None:
+    needs_recovery = True
+    while not stop.is_set():
+        try:
+            if needs_recovery:
+                recovered = worker.recover_abandoned()
+                needs_recovery = False
+                logger.info("worker.recovered", extra={"count": recovered})
+            ran = worker.run_once()
+        except Exception as exc:
+            # The database may be restarting: log safely, pause, recover once it answers.
+            logger.error("worker.loop_error", exc_info=exc)
+            needs_recovery = True
+            ran = False
+        if not ran:
+            stop.wait(poll_seconds)
+
+
+def main() -> None:
+    configure_logging()
+    settings = get_settings()
+    engine = create_db_engine(settings, "worker")
+    stop = threading.Event()
+
+    def request_stop(signum: int, _frame: FrameType | None) -> None:
+        logger.info("worker.stopping")
+        stop.set()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    logger.info("worker.started")
+    try:
+        run_loop(Worker(engine, build_registry()), stop, settings.worker_poll_seconds)
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()
