@@ -11,8 +11,9 @@ Claude — основной разработчик. Реализует толь�
 Полностью — `docs/AI_DEVELOPMENT_WORKFLOW.md`, «Цикл». Коротко:
 1. Реализация и тесты.
 2. Ревью Codex: `powershell -ExecutionPolicy Bypass -File tools/codex_review.ps1 -Label <метка>`.
-   Глубокий профиль `-Kind deep` — для архитектуры, безопасности, расчётного ядра, сложных ошибок и
-   production.
+   По умолчанию — Sol (`standard`). Профиль `-Kind deep` (Astra) — только по таблице «Модель по
+   этапам» в `docs/AI_DEVELOPMENT_WORKFLOW.md`: WP2, WP6, Gate 5. Проверочное ревью — на той же
+   модели, что и основное.
 3. Собственный анализ находок. Исправление обоснованных; повтор тестов.
 4. Проверочное ревью:
    `-PromptPath .claude/review-prompts/codex-verify-review.md -FocusPath <файл с находками>`.
