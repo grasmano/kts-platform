@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.audit import journal
 from app.core.audit.journal import Actor
 from app.core.auth import service
-from app.core.auth.models import AuthToken, TokenKind, User, UserSession
+from app.core.auth.models import TokenKind, User, UserSession
 from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine, create_session_factory, session_scope, upgrade_database
 from app.core.errors import AppError
@@ -206,13 +206,7 @@ def reset_mfa_all(settings: Settings) -> None:
         for user_id in user_ids:
             raw: str | None = None
             with session_scope(factory) as db:
-                db.scalars(
-                    select(AuthToken.id)
-                    .where(AuthToken.user_id == user_id, AuthToken.used_at.is_(None))
-                    .order_by(AuthToken.id)
-                    .with_for_update()
-                ).all()
-                user = db.get(User, user_id, with_for_update=True)
+                user = service.lock_for_token_change(db, user_id)
                 if user is None:
                     continue
                 login = user.login
@@ -226,6 +220,17 @@ def reset_mfa_all(settings: Settings) -> None:
                     .values(pending_totp_enc=None, pending_totp_key_id=None)
                 )
                 service.revoke_sessions(db, user_id)
+                # Journalled with the reset of this account, in its transaction: a stop between
+                # two users leaves every reset done so far in the journal.
+                journal.write(
+                    db,
+                    CLI_ACTOR,
+                    module="core",
+                    action="auth.mfa",
+                    object_type="user",
+                    object_id=user_id,
+                    details={"reason": "emergency_reset", "method": "reset-mfa --all"},
+                )
                 if user.is_active:
                     raw = service.issue_token(
                         db, CLI_ACTOR, user, TokenKind.MFA_ENROLLMENT, reason="reset-mfa --all"

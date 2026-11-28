@@ -464,3 +464,112 @@ def test_the_session_row_is_written_only_after_the_user_row_is_locked(
         blocker.close()
         thread.join(30)
     assert stored(engine, user_id).totp_secret_enc is not None
+
+
+# --- verification cycle 3 (docs/reviews/2026-11-28-wp2-security-verify-3.md)
+
+
+def counters(engine: Engine, user_id: int) -> tuple[int, int]:
+    user = stored(engine, user_id)
+    return user.failed_attempts, user.failures_since_login
+
+
+@pytest.mark.parametrize("path", ["/account/mfa/codes", "/account/password"])
+def test_a_successful_reconfirmation_ends_the_run_but_keeps_the_history(
+    engine: Engine, app: FastAPI, client: TestClient, path: str
+) -> None:
+    person = make_person(engine, app, "anna")
+    sign_in(client, person)
+    if path == "/account/password":
+        wrong = {"current": "not-the-password", "password": "x", "confirm": "x"}
+        right = {"current": person.password, "password": "x", "confirm": "y"}  # 422 after it
+    else:
+        wrong = {"password": person.password, "code": NOT_A_CODE}
+        right = {"password": person.password, "code": person.code()}
+    for _ in range(2):
+        assert post_form(client, "/account", path, wrong).status_code == 401
+    assert counters(engine, person.id) == (2, 2)
+    post_form(client, "/account", path, right)
+    # The lock counter starts again; the failures shown since the last login stay (D-54).
+    assert counters(engine, person.id) == (0, 2)
+
+
+def test_a_request_with_a_just_rotated_token_leaves_the_cookie_alone(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    person = make_person(engine, app, "anna")
+    sign_in(client, person)
+    old = client.cookies.get(SESSION_COOKIE)
+    token = csrf_from(client.get("/account").text)
+    # The first request of the browser rotates the token (a factor change)...
+    post_form(
+        client,
+        "/account",
+        "/account/mfa/codes",
+        {"password": person.password, "code": person.code()},
+    )
+    assert client.cookies.get(SESSION_COOKIE) != old
+    # ...then a second one, sent before with the old cookie, arrives late.
+    late = other_client(app)
+    for accept in ("text/html", "application/json"):
+        response = late.post(
+            "/account/sessions/end",
+            data={"session_id": "others", "csrf_token": token},
+            headers={"Cookie": f"{SESSION_COOKIE}={old}", "Accept": accept},
+            follow_redirects=False,
+        )
+        assert response.status_code in {303, 401}
+        assert not any(
+            SESSION_COOKIE in header for header in response.headers.get_list("set-cookie")
+        )
+
+
+def test_the_emergency_reset_journals_each_account_with_its_reset(
+    settings: Settings, engine: Engine, app: FastAPI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    active = make_person(engine, app, "anna")
+    gone = make_person(engine, app, "boris")
+    with Session(engine) as db:
+        db.execute(update(User).where(User.id == gone.id).values(is_active=False))
+        db.commit()
+    reset_mfa_all(settings)
+    capsys.readouterr()
+    entries = [
+        e for e in journal(engine, "auth.mfa") if e.details.get("reason") == "emergency_reset"
+    ]
+    assert {e.object_id for e in entries} == {str(active.id), str(gone.id)}
+
+
+def test_the_admin_mfa_reset_takes_locks_in_the_order_of_a_link_in_use(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    admin = make_person(engine, app, "admin", ("core.admin",))
+    person = make_person(engine, app, "anna")
+    with Session(engine) as db:
+        user = db.get(User, person.id)
+        assert user is not None
+        raw = service.issue_token(db, SYSTEM, user, TokenKind.PASSWORD_RESET, "test")
+        db.commit()
+    sign_in(client, admin)
+    token = csrf_from(client.get(f"/admin/users/{person.id}").text)
+    request = Session(engine)
+    request.execute(text("SET LOCAL lock_timeout = '10s'"))
+    assert service.inspect_token(request, raw, lock=True)[1] is service.TokenState.VALID
+    results: list[int] = []
+    thread = threading.Thread(
+        target=lambda: results.append(
+            client.post(
+                f"/admin/users/{person.id}/mfa-reset",
+                data={"reason": "lost phone", "csrf_token": token},
+            ).status_code
+        )
+    )
+    thread.start()
+    try:
+        wait_until(lambda: waiting_for_a_lock(engine))  # the reset waits for the token...
+        assert service.lock_user(request, person.id) is not None  # ...not holding the user
+    finally:
+        request.commit()
+        request.close()
+        thread.join(30)
+    assert results == [200]

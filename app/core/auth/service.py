@@ -91,6 +91,19 @@ def lock_user(db: Session, user_id: int) -> User | None:
     return db.get(User, user_id, with_for_update=True, populate_existing=True)
 
 
+def lock_for_token_change(db: Session, user_id: int) -> User | None:
+    """Before issuing a one-time link (which cancels the user's unused ones): lock the unused
+    tokens, then the user — the order of a request using a link (``access_submit``), so a reset
+    and a link in use never wait for each other crosswise. Sessions come after the user."""
+    db.scalars(
+        select(AuthToken.id)
+        .where(AuthToken.user_id == user_id, AuthToken.used_at.is_(None))
+        .order_by(AuthToken.id)
+        .with_for_update()
+    ).all()
+    return lock_user(db, user_id)
+
+
 def permissions_for(db: Session, user_id: int) -> frozenset[str]:
     rows = db.scalars(
         select(RolePermission.permission)

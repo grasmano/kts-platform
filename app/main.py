@@ -87,10 +87,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         assert isinstance(exc, NotAuthenticated)
         if wants_html(request) or request.method == "GET":
             # A live session in another sign-in step continues there; otherwise sign in again.
-            response = pages.redirect(exc.step or "/login")
-            if exc.step is None:
-                pages.clear_session_cookie(response)
-            return response
+            # The cookie is left alone: the token may be unknown only because a parallel request
+            # of the same browser has just rotated it, and a deletion arriving after that answer
+            # would sign the browser out. A dead token is harmless; sign-in replaces it.
+            return pages.redirect(exc.step or "/login")
         return error_response(request, ErrorCode.NOT_AUTHENTICATED)
 
     async def on_forbidden(request: Request, exc: Exception) -> Response:

@@ -84,7 +84,7 @@ def test_reenrol_requires_password_and_current_code(
     person = make_person(engine, app, "anna")
     sign_in(client, person)
     refused = post_form(
-        client, "/account", "/account/mfa/reenroll", {"password": person.password, "code": "123456"}
+        client, "/account", "/account/mfa/reenroll", {"password": person.password, "code": "abcdef"}
     )
     assert refused.status_code == 401
     accepted = post_form(

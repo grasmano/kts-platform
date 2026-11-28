@@ -1,6 +1,7 @@
 """Upload checks and formula-safe exports (S08, S09; SECURITY_BASELINE §8)."""
 
 import io
+import time
 import zipfile
 
 import pytest
@@ -244,13 +245,46 @@ def test_two_sheets_on_one_part_are_refused() -> None:
     assert code_of("twice.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
 
 
-def test_a_workbook_declared_elsewhere_in_the_manifest_is_refused() -> None:
-    # openpyxl opens the workbook named by content type; the checks follow _rels/.rels.
-    parts = {"xl/worksheets/sheet1.xml": sheet_rows(1), "xl/other.xml": b"<workbook/>"}
-    elsewhere = MANIFEST.replace(b'PartName="/xl/workbook.xml"', b'PartName="/xl/other.xml"')
-    check_xlsx_upload("ok.xlsx", package("worksheets/sheet1.xml", parts))  # the control passes
-    data = package("worksheets/sheet1.xml", parts, manifest=elsewhere)
-    assert code_of("x.xlsx", data) is ErrorCode.NOT_A_WORKBOOK
+def two_workbooks(manifest: bytes) -> bytes:
+    """A benign xl/workbook.xml (one row) next to xl/other.xml, whose sheet has 200 001 rows.
+    Which one openpyxl opens depends on the manifest."""
+    sheet_link = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{REL}/worksheet" Target="{{target}}"/></Relationships>'
+    )
+    book = (
+        f'<workbook xmlns:r="{REL}"><sheets>'
+        '<sheet name="A" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("[Content_Types].xml", manifest)
+        archive.writestr("_rels/.rels", PACKAGE_RELS)
+        archive.writestr("xl/workbook.xml", book)
+        archive.writestr(
+            "xl/_rels/workbook.xml.rels", sheet_link.format(target="worksheets/sheet1.xml")
+        )
+        archive.writestr("xl/worksheets/sheet1.xml", sheet_rows(1))
+        archive.writestr("xl/other.xml", book)
+        archive.writestr("xl/_rels/other.xml.rels", sheet_link.format(target="worksheets/big.xml"))
+        archive.writestr("xl/worksheets/big.xml", sheet_rows(200_001))
+    return stored.getvalue()
+
+
+OTHER_BY_ATTRIBUTE = MANIFEST.replace(b'PartName="/xl/workbook.xml"', b'PartName="/xl/other.xml"')
+# The same declaration spelled with child elements, which openpyxl's reader also accepts.
+OTHER_BY_CHILD = MANIFEST.replace(
+    f'<Override PartName="/xl/workbook.xml" ContentType="{BOOK_TYPE}"/>'.encode(),
+    f'<Override PartName="/xl/workbook.xml" ContentType="{BOOK_TYPE}">'
+    "<PartName>/xl/other.xml</PartName></Override>".encode(),
+)
+
+
+@pytest.mark.parametrize("manifest", [OTHER_BY_ATTRIBUTE, OTHER_BY_CHILD])
+def test_the_limits_apply_to_the_workbook_the_reader_opens(manifest: bytes) -> None:
+    # Whatever workbook openpyxl picks from the manifest, its sheets are the ones counted.
+    check_xlsx_upload("ok.xlsx", two_workbooks(MANIFEST))  # the control opens the benign one
+    assert code_of("x.xlsx", two_workbooks(manifest)) is ErrorCode.ARCHIVE_SUSPICIOUS
 
 
 @pytest.mark.parametrize("target", ["data/hidden.xml", "/xl/data/hidden.xml"])
@@ -269,12 +303,41 @@ def test_a_sheet_link_outside_the_package_or_to_nothing_is_refused(target: str) 
     assert not isinstance(caught.value.__cause__, zipfile.BadZipFile)
 
 
-def test_a_workbook_part_other_than_the_checked_one_is_refused() -> None:
-    other = PACKAGE_RELS.replace('Target="xl/workbook.xml"', 'Target="xl/workbook2.xml"')
-    parts = {"xl/worksheets/sheet1.xml": sheet_rows(1), "xl/workbook2.xml": b"<workbook/>"}
-    data = package("worksheets/sheet1.xml", parts, package_rels=other)
-    check_xlsx_upload("ok.xlsx", package("worksheets/sheet1.xml", parts))  # the control passes
+def test_a_workbook_without_a_readable_sheet_is_refused() -> None:
+    data = package("worksheets/missing.xml", {"xl/worksheets/sheet1.xml": sheet_rows(1)})
     assert code_of("x.xlsx", data) is ErrorCode.NOT_A_WORKBOOK
+
+
+@pytest.mark.parametrize("number", [" 200001", "+200001", "200001 "])
+def test_a_row_number_in_a_form_the_reader_accepts_counts(number: str) -> None:
+    sheet = sparse_sheet(f'<row r="{number}"><c><v>1</v></c></row>')
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_repeated_row_numbers_still_count_as_physical_rows() -> None:
+    rows = '<row r="1"/>' * 200_001
+    sheet = sparse_sheet(rows)
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_an_absolute_sheet_target_is_counted_on_the_member_the_reader_opens() -> None:
+    # openpyxl only strips the leading "/", without normalising: the literal member is read.
+    data = package(
+        "/xl/x/../hidden.xml",
+        {"xl/x/../hidden.xml": sheet_rows(200_001), "xl/hidden.xml": sheet_rows(1)},
+    )
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_a_long_malformed_dimension_is_checked_quickly() -> None:
+    sheet = sparse_sheet('<row r="1"><c r="A1"><v>1</v></c></row>', "A" * 200_000 + "!")
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    started = time.monotonic()
+    with pytest.raises(AppError):
+        check_xlsx_upload("x.xlsx", data)
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize("part", ["[Content_Types].xml", "xl/worksheets/sheet1.xml"])

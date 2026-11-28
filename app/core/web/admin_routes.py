@@ -226,7 +226,7 @@ def password_reset(
     user_id: int,
     data: Annotated[ReasonForm, Form()],
 ) -> Response:
-    user = db.get(User, user_id)
+    user = service.lock_for_token_change(db, user_id)
     if user is None or not user.is_active:
         return not_found(request)
     raw = service.issue_token(db, auth.actor(request), user, TokenKind.PASSWORD_RESET, data.reason)
@@ -249,7 +249,7 @@ def mfa_reset(
     user_id: int,
     data: Annotated[ReasonForm, Form()],
 ) -> Response:
-    user = db.get(User, user_id)
+    user = service.lock_for_token_change(db, user_id)
     if user is None or not user.is_active:
         return not_found(request)
     actor = auth.actor(request)
