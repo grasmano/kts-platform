@@ -16,11 +16,12 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any, Final
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import journal
 from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
+from app.core.db import session_scope
 from app.modules.logistics_audit.config import Language
 from app.modules.logistics_audit.i18n import load_own_catalog, translate
 
@@ -52,6 +53,10 @@ class AuditAction(StrEnum):
     IMPORT_DELETED = "import.deleted"
     RETENTION_CHANGED = "retention.changed"
     RETENTION_CLEARED = "retention.cleared"
+    # Access to personal data (SECURITY_BASELINE §11.1, audit §10.6): the shipment card shows
+    # an order's postal code and references; the report carries them all.
+    SHIPMENT_VIEWED = "shipment.viewed"
+    REPORT_EXPORTED = "report.exported"
 
 
 class Outcome(StrEnum):
@@ -124,6 +129,29 @@ def record(
         object_id=object_id,
         details=details,
     )
+
+
+def record_separately(
+    factory: sessionmaker[Session],
+    action: AuditAction,
+    outcome: Outcome,
+    actor: Actor,
+    *,
+    object_type: str | None = None,
+    object_id: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """For a read (a GET): the entry has its own transaction, the request writes nothing."""
+    with session_scope(factory) as session:
+        record(
+            session,
+            action,
+            outcome,
+            actor,
+            object_type=object_type,
+            object_id=object_id,
+            details=details,
+        )
 
 
 def describe(entry: AuditLog, language: Language) -> str:

@@ -89,6 +89,10 @@ ignore = [
     # The test starts Node with the project's own harness and script.
     "S603",
 ]
+"tests/modules/logistics_audit/test_web_*.py" = [
+    # The tests start Node with the module's own harnesses and scripts.
+    "S603",
+]
 
 [tool.mypy]
 python_version = "3.12"

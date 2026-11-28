@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/app.css">
+  {% block head %}{% endblock %}
 </head>
 <body data-ui-text='{{ ui_text | tojson }}'>
   <header class="header navbar sticky-top">
@@ -54,5 +55,6 @@
     {% block content %}{% endblock %}
   </main>
   <script src="/static/js/app.js"></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

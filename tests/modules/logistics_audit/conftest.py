@@ -6,22 +6,28 @@
 - The services connect as the application does on the server: login kts_web, role kts_app.
 """
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import Engine, MetaData, func, insert, select, text
 from sqlalchemy.engine import make_url
 
 from app.core.db import create_db_engine as platform_engine
 from app.core.db import create_session_factory
+from app.main import create_app
 from app.modules import logistics_audit
 from app.modules.logistics_audit import rates_cli, tariff_cli
 from app.modules.logistics_audit.config import Settings
 from app.modules.logistics_audit.db import SCHEMA, Base
-from tests.conftest import APP_LOGIN, APP_LOGIN_PASSWORD, test_settings
+from tests.conftest import APP_LOGIN, APP_LOGIN_PASSWORD, TEST_ORIGIN, test_settings
+from tests.integration.conftest import make_person, sign_in
+from tests.integration.conftest import totp_clock as totp_clock  # the TOTP test clock
 from tests.modules.logistics_audit import db
 
 logistics_audit.register()
@@ -92,3 +98,31 @@ def cli_on_test_database(monkeypatch: pytest.MonkeyPatch, module_engine: Engine)
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(data_dir=tmp_path, rates_dir=tmp_path / "rates")
+
+
+# The module's administrator: every permission of the module (view, operate, admin).
+OPERATOR_ROLE = "logistics_audit.admin"
+CSRF_ATTRIBUTE = re.compile(r'data-csrf-token="([^"]+)"')
+
+
+@pytest.fixture
+def app(engine: Engine, module_engine: Engine, settings: Settings) -> FastAPI:
+    """The platform application on the test database, the module's folders in the test's
+    temporary directory. ``engine`` empties the platform's tables (users, sessions)."""
+    application = create_app(test_settings(), module_engine)
+    application.state.logistics_audit_settings = settings
+    return application
+
+
+@pytest.fixture
+def client(app: FastAPI, engine: Engine) -> Iterator[TestClient]:
+    """Signed in as the module's administrator, with the session's CSRF token on every request,
+    as the module's scripts send it: the old tests' requests pass the platform's guards."""
+    with TestClient(app, base_url=TEST_ORIGIN, headers={"Origin": TEST_ORIGIN}) as test_client:
+        sign_in(test_client, make_person(engine, app, "operator", (OPERATOR_ROLE,)))
+        page = test_client.get("/logistics-audit/")
+        assert page.status_code == 200, page.text
+        found = CSRF_ATTRIBUTE.search(page.text)
+        assert found is not None
+        test_client.headers["x-csrf-token"] = found.group(1)
+        yield test_client

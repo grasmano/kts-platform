@@ -39,7 +39,7 @@ class Endpoint:
 
 
 # Routes that are not API routes (static files only); anything else fails the enumerator.
-NON_API_ROUTES = {"/static"}
+NON_API_ROUTES = {"/static", "/logistics-audit/static"}
 # Routes the enumerator must find; an empty or partial walk would make every check vacuous.
 KNOWN = {
     ("POST", "/login"),
@@ -49,6 +49,11 @@ KNOWN = {
     ("POST", "/admin/users/{user_id}/roles"),
     ("POST", "/admin/audit/export"),
     ("GET", "/admin/users"),
+    # Logistics Invoice Audit (WP3): its page, a read, the upload and a settings change.
+    ("GET", "/logistics-audit/"),
+    ("GET", "/api/logistics-audit/analyses/{run_id}/shipments/{shipment_id}"),
+    ("POST", "/api/logistics-audit/imports"),
+    ("PUT", "/api/logistics-audit/settings/retention"),
 }
 
 

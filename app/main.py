@@ -31,6 +31,8 @@ from app.core.web.auth_routes import router as auth_router
 from app.core.web.routes import STATIC_DIR
 from app.core.web.routes import router as shell_router
 from app.modules import logistics_audit
+from app.modules.logistics_audit.web import api as logistics_audit_api
+from app.modules.logistics_audit.web import page as logistics_audit_page
 
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
 logistics_audit.register()
@@ -40,8 +42,8 @@ MODULES: tuple[ModuleEntry, ...] = (
     ModuleEntry(
         key="logistics_audit",
         title_key="ui.module.logistics_audit",
-        path="/logistics-audit/",
-        available=False,
+        path=logistics_audit_page.PAGE_PATH,
+        available=True,
     ),
     ModuleEntry(
         key="supply_planner",
@@ -51,8 +53,8 @@ MODULES: tuple[ModuleEntry, ...] = (
     ),
 )
 
-# Routes that accept uploads get the larger body limit (SECURITY_BASELINE §13). None yet.
-UPLOAD_PREFIXES: tuple[str, ...] = ()
+# Routes that accept uploads get the larger body limit (SECURITY_BASELINE §13).
+UPLOAD_PREFIXES: tuple[str, ...] = (logistics_audit_api.UPLOAD_PATH,)
 
 
 def render_error_page(
@@ -143,6 +145,13 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(auth_router)
     app.include_router(account_router)
     app.include_router(admin_router)
+    app.mount(
+        logistics_audit_page.STATIC_PATH,
+        logistics_audit_page.static_files(),
+        name="logistics_audit_static",
+    )
+    app.include_router(logistics_audit_page.router)
+    app.include_router(logistics_audit_api.router)
     app.add_middleware(LanguageRefresh, provider=app.state.default_language_provider)
     app.add_middleware(SecurityMiddleware, upload_prefixes=UPLOAD_PREFIXES)
     return app
