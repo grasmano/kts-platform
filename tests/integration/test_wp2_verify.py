@@ -5,10 +5,12 @@ Expected values come from SECURITY_BASELINE (§3, §3.1, §4, §7) and from the 
 not from the code under test.
 """
 
+import functools
 import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 
 import pyotp
 import pytest
@@ -19,6 +21,7 @@ from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.cli import reset_mfa_all, rotate_totp_key
+from app.core.audit import journal as journal_module
 from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
 from app.core.auth import service
@@ -382,7 +385,7 @@ def test_rotation_drops_the_pending_secret_of_an_idle_session(
         assert idle is not None and idle.pending_totp_enc is None
 
 
-def waiting_for_a_lock(engine: Engine) -> bool:
+def lock_waits(engine: Engine) -> int:
     with Session(engine) as db:
         count = db.scalar(
             text(
@@ -390,7 +393,15 @@ def waiting_for_a_lock(engine: Engine) -> bool:
                 "WHERE wait_event_type = 'Lock' AND datname = current_database()"
             )
         )
-        return bool(count)
+        return int(count or 0)
+
+
+def at_least(engine: Engine, waiters: int) -> bool:
+    return lock_waits(engine) >= waiters
+
+
+def waiting_for_a_lock(engine: Engine) -> bool:
+    return lock_waits(engine) > 0
 
 
 def wait_until(condition: Callable[[], bool], seconds: float = 15) -> None:
@@ -573,3 +584,79 @@ def test_the_admin_mfa_reset_takes_locks_in_the_order_of_a_link_in_use(
         request.close()
         thread.join(30)
     assert results == [200]
+
+
+# --- verification cycle 4 (docs/reviews/2026-11-28-wp2-security-verify-4.md)
+
+
+def test_a_failed_journal_entry_rolls_back_that_account_reset(
+    settings: Settings,
+    engine: Engine,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = make_person(engine, app, "anna")
+    second = make_person(engine, app, "boris")
+    write = journal_module.write
+
+    def failing_for_boris(db: Session, actor: Actor, **entry: Any) -> None:
+        if entry.get("action") == "auth.mfa" and entry.get("object_id") == second.id:
+            raise RuntimeError("journal unavailable")
+        write(db, actor, **entry)
+
+    monkeypatch.setattr(journal_module, "write", failing_for_boris)
+    with pytest.raises(RuntimeError):
+        reset_mfa_all(settings)
+    capsys.readouterr()
+    # The account whose event failed keeps its factor: the reset and its event are one.
+    assert stored(engine, second.id).totp_secret_enc is not None
+    assert stored(engine, first.id).totp_secret_enc is None
+    resets = [
+        e for e in journal(engine, "auth.mfa") if e.details.get("reason") == "emergency_reset"
+    ]
+    assert [e.object_id for e in resets] == [str(first.id)]
+
+
+def test_issuing_and_using_links_of_one_user_wait_for_one_lock(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    admin = make_person(engine, app, "admin", ("core.admin",))
+    person = make_person(engine, app, "anna", with_totp=False)
+    with Session(engine) as db:
+        user = db.get(User, person.id)
+        assert user is not None
+        raw = service.issue_token(db, SYSTEM, user, TokenKind.MFA_ENROLLMENT, "test")
+        db.commit()
+    link_user = other_client(app)
+    link_page = link_user.get(f"/access/{raw}")
+    sign_in(client, admin)
+    admin_token = csrf_from(client.get(f"/admin/users/{person.id}").text)
+    holder = Session(engine)
+    service.lock_user_links(holder, person.id)  # e.g. a reset that has just issued a link
+
+    def use_the_link() -> None:
+        link_user.post(
+            f"/access/{raw}",
+            data={"password": person.password, "csrf_token": csrf_from(link_page.text)},
+        )
+
+    def reset_the_password() -> None:
+        client.post(
+            f"/admin/users/{person.id}/password-reset",
+            data={"reason": "forgotten", "csrf_token": admin_token},
+        )
+
+    calls = [use_the_link, reset_the_password]
+    threads = [threading.Thread(target=call) for call in calls]
+    try:
+        for waiting, thread in enumerate(threads, start=1):
+            thread.start()
+            # Each request waits for the user's link lock: one more waiter per request.
+            wait_until(functools.partial(at_least, engine, waiting))
+    finally:
+        holder.commit()
+        holder.close()
+        for thread in threads:
+            thread.join(30)
+    assert not any(thread.is_alive() for thread in threads)

@@ -91,10 +91,24 @@ def lock_user(db: Session, user_id: int) -> User | None:
     return db.get(User, user_id, with_for_update=True, populate_existing=True)
 
 
+LINKS_LOCK_CLASS: Final = 7301  # advisory lock class: the one-time links of one user
+
+
+def lock_user_links(db: Session, user_id: int) -> None:
+    """Serialise everything that issues or uses a one-time link of this user, until the
+    transaction ends. Taken first, before any row: a link issued by a parallel reset after this
+    request started is then never locked crosswise with it (row locks alone cannot cover a
+    token that did not exist yet). Order everywhere: this lock, tokens, user, sessions."""
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(:cls, :uid)"), {"cls": LINKS_LOCK_CLASS, "uid": user_id}
+    )
+
+
 def lock_for_token_change(db: Session, user_id: int) -> User | None:
-    """Before issuing a one-time link (which cancels the user's unused ones): lock the unused
-    tokens, then the user — the order of a request using a link (``access_submit``), so a reset
-    and a link in use never wait for each other crosswise. Sessions come after the user."""
+    """Before issuing a one-time link (which cancels the user's unused ones): the user's link
+    lock, the unused tokens, then the user — the order of a request using a link
+    (``lock_token_for_use``). Sessions come after the user."""
+    lock_user_links(db, user_id)
     db.scalars(
         select(AuthToken.id)
         .where(AuthToken.user_id == user_id, AuthToken.used_at.is_(None))
@@ -241,7 +255,8 @@ def inspect_token(db: Session, raw: str, *, lock: bool) -> tuple[AuthToken | Non
         return None, TokenState.UNKNOWN
     query = select(AuthToken).where(AuthToken.token_hash == tokens.digest(raw))
     if lock:
-        query = query.with_for_update()
+        # Re-read under the lock: an earlier unlocked read may have left an older state.
+        query = query.with_for_update().execution_options(populate_existing=True)
     found = db.scalars(query).first()
     if found is None:
         return None, TokenState.UNKNOWN
@@ -253,6 +268,15 @@ def inspect_token(db: Session, raw: str, *, lock: bool) -> tuple[AuthToken | Non
     if user is None or not user.is_active:
         return found, TokenState.INACTIVE_USER
     return found, TokenState.VALID
+
+
+def lock_token_for_use(db: Session, raw: str) -> tuple[AuthToken | None, TokenState]:
+    """The token for a submission, locked: first the user's link lock (``lock_user_links``),
+    then the token row. Of two parallel submissions only the first can use it."""
+    found, _state = inspect_token(db, raw, lock=False)
+    if found is not None:
+        lock_user_links(db, found.user_id)
+    return inspect_token(db, raw, lock=True)
 
 
 def consume_token(token: AuthToken) -> None:

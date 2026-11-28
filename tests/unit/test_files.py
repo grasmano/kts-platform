@@ -4,9 +4,12 @@ import io
 import time
 import zipfile
 
+import openpyxl
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 
+from app.core import files
 from app.core.errors import AppError, ErrorCode
 from app.core.files import check_xlsx_upload, safe_cell, xlsx_bytes
 
@@ -378,3 +381,111 @@ def test_export_has_no_formulas() -> None:
     assert sheet["A2"].data_type == "s"
     assert sheet["A2"].value == '\'=HYPERLINK("http://evil")'
     assert sheet["A3"].value == 5
+
+
+# --- verification cycle 4: what openpyxl loads whole is bounded before it is loaded
+
+
+def styled_workbook(sheets: int = 1) -> bytes:
+    """A real workbook with shared strings and a stylesheet, as Excel-like tools write it."""
+    book = Workbook()
+    first = book.active
+    assert first is not None
+    first["A1"] = "text"
+    first["A1"].font = Font(bold=True)
+    first["A2"] = 5
+    for index in range(1, sheets):
+        book.create_sheet(f"S{index}")["A1"] = f"sheet {index}"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_the_stepwise_load_reads_what_load_workbook_reads() -> None:
+    data = styled_workbook(3)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        ours = files._load_book(data, archive)
+    theirs = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+    try:
+        assert ours.sheetnames == theirs.sheetnames
+        for name in theirs.sheetnames:
+            assert list(ours[name].values) == list(theirs[name].values)
+    finally:
+        ours.close()
+        theirs.close()
+
+
+def test_the_stepwise_load_follows_the_pinned_openpyxl() -> None:
+    # _load_book repeats ExcelReader.read of this version; a new version must be re-checked.
+    assert openpyxl.__version__ == "3.1.5"
+
+
+def test_a_macro_type_given_as_a_child_element_is_refused() -> None:
+    macro = "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+    manifest = MANIFEST.replace(
+        f'<Override PartName="/xl/workbook.xml" ContentType="{BOOK_TYPE}"/>'.encode(),
+        f'<Override PartName="/xl/workbook.xml" ContentType="{BOOK_TYPE}">'
+        f"<ContentType>{macro}</ContentType></Override>".encode(),
+    )
+    data = package(
+        "worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet_rows(1)}, manifest=manifest
+    )
+    assert code_of("x.xlsx", data) is ErrorCode.MACROS_NOT_ALLOWED
+
+
+def no_stylesheet(*_args: object) -> None:
+    raise AssertionError("the stylesheet was loaded before the limits were checked")
+
+
+STRINGS_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+STYLES_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"
+
+
+def with_strings_and_styles() -> bytes:
+    """One sheet whose cell refers to a shared string, plus a stylesheet."""
+    manifest = MANIFEST.replace(
+        b"</Types>",
+        f'<Override PartName="/xl/sharedStrings.xml" ContentType="{STRINGS_TYPE}"/>'
+        f'<Override PartName="/xl/styles.xml" ContentType="{STYLES_TYPE}"/></Types>'.encode(),
+    )
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    sheet = sparse_sheet('<row r="1"><c r="A1" t="s"><v>0</v></c></row>')
+    strings = f'<sst xmlns="{main}" count="1" uniqueCount="1"><si><t>text</t></si></sst>'
+    # A stylesheet as openpyxl writes it (fonts, fills, borders, the default style).
+    with zipfile.ZipFile(io.BytesIO(styled_workbook())) as written:
+        styles = written.read("xl/styles.xml").decode()
+    parts = {
+        "xl/worksheets/sheet1.xml": sheet,
+        "xl/sharedStrings.xml": strings.encode(),
+        "xl/styles.xml": styles.encode(),
+    }
+    return package("worksheets/sheet1.xml", parts, manifest=manifest)
+
+
+def test_the_package_with_strings_and_styles_passes_and_reads_its_string() -> None:
+    data = with_strings_and_styles()
+    check_xlsx_upload("ok.xlsx", data)
+    book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    try:
+        assert next(book.worksheets[0].iter_rows(values_only=True)) == ("text",)
+    finally:
+        book.close()
+
+
+@pytest.mark.parametrize(
+    ("limit", "value"),
+    [("MAX_SHARED_STRINGS", 0), ("MAX_SHARED_STRINGS_BYTES", 10), ("MAX_PART_BYTES", 100)],
+)
+def test_parts_loaded_whole_are_bounded_before_they_are_loaded(
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: int
+) -> None:
+    monkeypatch.setattr(files, limit, value)
+    monkeypatch.setattr(files, "apply_stylesheet", no_stylesheet)
+    assert code_of("x.xlsx", with_strings_and_styles()) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_too_many_sheets_are_refused_before_the_stylesheet_is_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(files, "apply_stylesheet", no_stylesheet)
+    assert code_of("x.xlsx", styled_workbook(21)) is ErrorCode.ARCHIVE_SUSPICIOUS

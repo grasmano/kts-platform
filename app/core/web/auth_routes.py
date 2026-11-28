@@ -282,7 +282,7 @@ def access_submit(
     pages.ensure_prelogin_csrf(request)
     if not ip_quota_ok(request, db, quota):
         return pages.render(request, "access.html", status_code=429, invalid=True)
-    found, state = service.inspect_token(db, token, lock=True)
+    found, state = service.lock_token_for_use(db, token)
     if found is None or state is not service.TokenState.VALID:
         # The answer is the same for every case; the journal keeps the reason, never the token.
         user = service.lock_user(db, found.user_id) if found is not None else None

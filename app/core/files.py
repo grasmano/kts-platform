@@ -16,6 +16,11 @@ be read differently. Two counts must both stay within the limit:
 - the physical ``row`` elements of every part openpyxl opens as a sheet, counted without
   reading their numbers, so repeated or decreasing row numbers cannot hide parsing work.
 
+openpyxl loads the shared strings and the stylesheet whole, also in read-only mode, so its load
+runs step by step (``_load_book``) and the memory-building steps are preceded by limits: the
+shared strings in bytes and entries, every other part parsed whole in bytes, the number of
+sheets before the stylesheet and the sheets are read.
+
 Exports: every text cell that a spreadsheet would read as a formula is written as text.
 """
 
@@ -27,7 +32,10 @@ from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as SafeElementTree
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
+from openpyxl.packaging import relationship as openpyxl_relationship
+from openpyxl.reader import excel as openpyxl_excel
+from openpyxl.styles.stylesheet import apply_stylesheet
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from app.core.errors import AppError, ErrorCode
@@ -41,6 +49,12 @@ MACRO_PARTS: Final = ("xl/vbaProject.bin",)
 MAX_MANIFEST_BYTES: Final = 2 * 1024 * 1024
 MAX_SHEETS: Final = 20
 MAX_ROWS: Final = 200_000
+# Parts openpyxl builds whole in memory, also in read-only mode (SECURITY_BASELINE §8). The web
+# container has 512 MB: the shared strings are bounded in bytes and in entries, every other part
+# parsed whole (stylesheet, workbook, relationships, properties) in bytes.
+MAX_SHARED_STRINGS_BYTES: Final = 40 * 1024 * 1024
+MAX_SHARED_STRINGS: Final = 1_000_000
+MAX_PART_BYTES: Final = 5 * 1024 * 1024
 FORMULA_PREFIXES: Final = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -92,26 +106,74 @@ def _parse(archive: zipfile.ZipFile, part: str, budget: int) -> Element:
     return root
 
 
+def _is_macro_type(value: str) -> bool:
+    lowered = value.lower()
+    return "macroenabled" in lowered or "vbaproject" in lowered
+
+
 def _check_content_types(archive: zipfile.ZipFile) -> None:
-    """Every declared content type is read from the parsed manifest (any encoding)."""
+    """Macros are refused wherever the manifest names them: in any attribute and in any element
+    text (openpyxl also takes a content type from a child element of ``Override``). The types as
+    openpyxl parsed them are checked again in ``_load_book``."""
     root = _parse(archive, "[Content_Types].xml", MAX_MANIFEST_BYTES)
     for element in root.iter():
-        content_type = element.attrib.get("ContentType", "")
-        if "macroenabled" in content_type.lower() or "vbaproject" in content_type.lower():
+        if any(_is_macro_type(v) for v in [*element.attrib.values(), element.text or ""]):
             raise AppError(ErrorCode.MACROS_NOT_ALLOWED)
+
+
+def _check_part_size(archive: zipfile.ZipFile, part: str, limit: int) -> None:
+    if part in archive.namelist() and archive.getinfo(part).file_size > limit:
+        raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+
+
+def _load_book(data: bytes, archive: zipfile.ZipFile) -> Any:
+    """openpyxl's own load (``ExcelReader.read`` of the pinned 3.1.5), step by step, with the
+    limits checked before each step that builds objects in memory: the shared strings and the
+    stylesheet are loaded whole, also in read-only mode. Every decision — which manifest entry,
+    which workbook, which sheets, which parts — is openpyxl's; only the checks are added."""
+    # openpyxl's reader internals are untyped in its stubs: used through Any, pinned by version.
+    excel: Any = openpyxl_excel
+    rels_path_of: Any = openpyxl_relationship.get_rels_path
+    reader: Any = excel.ExcelReader(
+        io.BytesIO(data), read_only=True, keep_vba=False, data_only=True, keep_links=False
+    )
+    reader.read_manifest()
+    for entry in [*reader.package.Default, *reader.package.Override]:
+        if _is_macro_type(entry.ContentType or ""):
+            raise AppError(ErrorCode.MACROS_NOT_ALLOWED)
+    strings = reader.package.find(excel.SHARED_STRINGS)
+    strings_path = strings.PartName[1:] if strings is not None else None
+    if strings_path is not None and strings_path in archive.namelist():
+        _check_part_size(archive, strings_path, MAX_SHARED_STRINGS_BYTES)
+        _count_elements(archive, strings_path, "si", MAX_SHARED_STRINGS)
+    book_part = excel._find_workbook_part(reader.package).PartName[1:]
+    _check_part_size(archive, book_part, MAX_PART_BYTES)
+    _check_part_size(archive, rels_path_of(book_part), MAX_PART_BYTES)
+    reader.read_strings()
+    reader.read_workbook()
+    declared = list(reader.parser.find_sheets())
+    if len(declared) > MAX_SHEETS:
+        raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+    # Everything else openpyxl parses whole (stylesheet, properties, ...) is size-bounded; only
+    # the sheets, streamed and counted below, and the shared strings, counted above, may be big.
+    streamed = {rel.target for _sheet, rel in declared} | {strings_path}
+    for info in archive.infolist():
+        if info.filename not in streamed and info.filename.endswith((".xml", ".rels")):
+            _check_part_size(archive, info.filename, MAX_PART_BYTES)
+    reader.read_properties()
+    reader.read_custom()
+    reader.read_theme()
+    apply_stylesheet(reader.archive, reader.wb)
+    reader.read_worksheets()
+    reader.parser.assign_names()
+    return reader.wb
 
 
 def _check_sheets_and_rows(data: bytes, archive: zipfile.ZipFile) -> None:
     """Sheets and rows as the importers' reader sees them (see the module docstring)."""
+    book: Any = None
     try:
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
-    except DefusedXmlException as exc:
-        raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
-    except Exception as exc:  # any reader failure: not a workbook that can be read
-        raise AppError(ErrorCode.NOT_A_WORKBOOK) from exc
-    try:
-        if len(book.sheetnames) > MAX_SHEETS:
-            raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+        book = _load_book(data, archive)
         # Read-only sheets; the openpyxl type stubs do not model them (``_worksheet_path``).
         sheets: list[Any] = [s for s in book.worksheets if isinstance(s, ReadOnlyWorksheet)]
         if not sheets:
@@ -119,7 +181,7 @@ def _check_sheets_and_rows(data: bytes, archive: zipfile.ZipFile) -> None:
         physical = 0
         for sheet in sheets:
             # The exact archive member openpyxl opens for this sheet, once per sheet.
-            physical += _count_row_elements(archive, sheet._worksheet_path, MAX_ROWS - physical)
+            physical += _count_elements(archive, sheet._worksheet_path, "row", MAX_ROWS - physical)
         read = 0
         for sheet in sheets:
             read += _rows_read(sheet, MAX_ROWS - read)
@@ -127,10 +189,11 @@ def _check_sheets_and_rows(data: bytes, archive: zipfile.ZipFile) -> None:
         raise
     except DefusedXmlException as exc:
         raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
-    except Exception as exc:  # the reader failed on a sheet
+    except Exception as exc:  # any reader failure: not a workbook that can be read
         raise AppError(ErrorCode.NOT_A_WORKBOOK) from exc
     finally:
-        book.close()
+        if book is not None:
+            book.close()
 
 
 def _rows_read(sheet: Any, remaining: int) -> int:
@@ -147,22 +210,23 @@ def _rows_read(sheet: Any, remaining: int) -> int:
     return max(yielded, reported)
 
 
-def _count_row_elements(archive: zipfile.ZipFile, part: str, remaining: int) -> int:
-    """Physical ``row`` elements of one sheet part, streamed, without reading their numbers."""
-    rows = 0
+def _count_elements(archive: zipfile.ZipFile, part: str, tag: str, remaining: int) -> int:
+    """Elements ``tag`` of one part (sheet rows, shared strings), streamed, without reading
+    their content; refused past ``remaining``."""
+    count = 0
     with archive.open(part) as handle:
         try:
             for _event, element in SafeElementTree.iterparse(handle, events=("end",)):
-                if element.tag.rsplit("}", 1)[-1] == "row":
-                    rows += 1
-                    if rows > remaining:
+                if element.tag.rsplit("}", 1)[-1] == tag:
+                    count += 1
+                    if count > remaining:
                         raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
                 element.clear()
         except DefusedXmlException as exc:
             raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
         except (ParseError, LookupError, ValueError) as exc:
             raise AppError(ErrorCode.NOT_A_WORKBOOK) from exc
-    return rows
+    return count
 
 
 def safe_cell(value: Any) -> Any:
