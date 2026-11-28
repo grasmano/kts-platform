@@ -266,18 +266,18 @@ def _chartsheet_parts(
     members to the strict limit. The relationship files are bounded before this runs."""
     rels_path_of: Any = openpyxl_relationship.get_rels_path
     dependents_of: Any = openpyxl_relationship.get_dependents
-    found: set[str] = set()
-    pending = list(chartsheets)
+    # A member is marked found when it is queued: the queue and the result hold each member at
+    # most once, and only one resolved relationship file is in memory at a time.
+    found = set(chartsheets)
+    pending = list(found)
     while pending:
-        part = pending.pop()
-        if part in found:
+        rels = rels_path_of(pending.pop())
+        if rels not in members:
             continue
-        found.add(part)
-        rels = rels_path_of(part)
-        if rels in members:
-            pending.extend(
-                rel.target for rel in dependents_of(archive, rels) if rel.target in members
-            )
+        for rel in dependents_of(archive, rels):
+            if rel.target in members and rel.target not in found:
+                found.add(rel.target)
+                pending.append(rel.target)
     return found
 
 

@@ -923,3 +923,41 @@ def test_resolving_relationships_at_the_limits_stays_small() -> None:
             tracemalloc.stop()
     assert len(list(resolved)) == files.MAX_ELEMENTS_PER_RELS - 1
     assert peak < 16 * 1024 * 1024
+
+
+def test_the_chartsheet_walk_holds_each_member_once() -> None:
+    # A chain of drawings, each relationship file full of repeated links to one part through a
+    # long folder and ending with the link to the next drawing: a walk that queued every link
+    # would keep the repeats of every file at once; this one keeps each member once.
+    folder = "xl/" + "d" * 200
+    drawings = 20
+    root = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    repeated = '<Relationship Id="a" Type="b" Target="c.xml"/>' * (files.MAX_ELEMENTS_PER_RELS - 2)
+    members = {
+        "xl/chartsheets/sheet1.xml": b"<chartsheet/>",
+        CHART_LINKS: rels_to(("drawing", f"../{folder[3:]}/d0.xml")),
+        f"{folder}/c.xml": b"<c/>",
+    }
+    for n in range(drawings):
+        following = f'<Relationship Id="n" Type="b" Target="d{n + 1}.xml"/>'
+        members[f"{folder}/d{n}.xml"] = DRAWING
+        members[f"{folder}/_rels/d{n}.xml.rels"] = (
+            f"{root}{repeated}{following}</Relationships>".encode()
+        )
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    with zipfile.ZipFile(io.BytesIO(stored.getvalue())) as archive:
+        tracemalloc.start()
+        try:
+            found = files._chartsheet_parts(
+                archive, set(archive.namelist()), ["xl/chartsheets/sheet1.xml"]
+            )
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    expected = {"xl/chartsheets/sheet1.xml", f"{folder}/c.xml"}
+    expected |= {f"{folder}/d{n}.xml" for n in range(drawings)}
+    assert found == expected
+    assert peak < 16 * 1024 * 1024
