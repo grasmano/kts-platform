@@ -8,7 +8,9 @@ the ``core`` schema, which is created first.
 from alembic import context
 from sqlalchemy import Engine, text
 
-import app.core.jobs.models  # noqa: F401  # registers core tables on Base.metadata
+import app.core.audit.models  # registers core tables on Base.metadata
+import app.core.auth.models
+import app.core.jobs.models  # noqa: F401
 from app.core.db import CORE_SCHEMA, Base
 
 config = context.config

@@ -16,7 +16,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Language
@@ -30,9 +30,19 @@ class ErrorCode(StrEnum):
     DATABASE_UNAVAILABLE = "E1001"
     NOT_FOUND = "E1002"
     VALIDATION_FAILED = "E1003"
+    FOREIGN_ORIGIN = "E1004"
     METHOD_NOT_ALLOWED = "E1005"
+    NOT_AUTHENTICATED = "E1006"
+    FORBIDDEN = "E1007"
+    RATE_LIMITED = "E1008"
+    BODY_TOO_LARGE = "E1009"
     JOB_ABANDONED = "E1010"
     JOB_TYPE_UNKNOWN = "E1011"
+    MFA_KEY_UNAVAILABLE = "E1012"
+    FILE_TOO_LARGE = "E1013"
+    NOT_A_WORKBOOK = "E1014"
+    ARCHIVE_SUSPICIOUS = "E1015"
+    MACROS_NOT_ALLOWED = "E1016"
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {
@@ -40,9 +50,19 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.DATABASE_UNAVAILABLE: 503,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.VALIDATION_FAILED: 422,
+    ErrorCode.FOREIGN_ORIGIN: 403,
     ErrorCode.METHOD_NOT_ALLOWED: 405,
+    ErrorCode.NOT_AUTHENTICATED: 401,
+    ErrorCode.FORBIDDEN: 403,
+    ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.BODY_TOO_LARGE: 413,
     ErrorCode.JOB_ABANDONED: 500,
     ErrorCode.JOB_TYPE_UNKNOWN: 500,
+    ErrorCode.MFA_KEY_UNAVAILABLE: 500,
+    ErrorCode.FILE_TOO_LARGE: 413,
+    ErrorCode.NOT_A_WORKBOOK: 415,
+    ErrorCode.ARCHIVE_SUSPICIOUS: 422,
+    ErrorCode.MACROS_NOT_ALLOWED: 422,
 }
 
 
@@ -72,10 +92,18 @@ def describe(code: ErrorCode, language: Language, **params: Any) -> ErrorView:
 
 
 def request_language(request: Request) -> Language:
-    default: Language = getattr(request.app.state, "default_language", "ru")
+    provider = getattr(request.app.state, "default_language_provider", None)
+    default: Language = (
+        provider() if provider else getattr(request.app.state, "default_language", "ru")
+    )
     return pick_language(
         request.cookies.get("lang"), request.headers.get("accept-language"), default
     )
+
+
+def wants_html(request: Request) -> bool:
+    """A browser navigation (Accept: text/html) gets an error page; scripts get JSON."""
+    return "text/html" in request.headers.get("accept", "")
 
 
 def error_response(
@@ -83,9 +111,13 @@ def error_response(
     code: ErrorCode,
     extra_headers: Mapping[str, str] | None = None,
     **params: Any,
-) -> JSONResponse:
+) -> Response:
     view = describe(code, request_language(request), **params)
     headers = {**(extra_headers or {}), "Cache-Control": "no-store"}
+    renderer = getattr(request.app.state, "html_error_renderer", None)
+    if renderer is not None and wants_html(request):
+        page: Response = renderer(request, view, HTTP_STATUS[code], headers)
+        return page
     return JSONResponse(
         status_code=HTTP_STATUS[code],
         content={"error": {"code": view.code, "message": view.message, "hint": view.hint}},
@@ -94,15 +126,15 @@ def error_response(
 
 
 def install_error_handlers(app: FastAPI) -> None:
-    async def on_app_error(request: Request, exc: Exception) -> JSONResponse:
+    async def on_app_error(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, AppError)
         return error_response(request, exc.code, **exc.params)
 
-    async def on_validation(request: Request, exc: Exception) -> JSONResponse:
+    async def on_validation(request: Request, exc: Exception) -> Response:
         # Field values are never echoed back or logged: they may hold anything.
         return error_response(request, ErrorCode.VALIDATION_FAILED)
 
-    async def on_http(request: Request, exc: Exception) -> JSONResponse:
+    async def on_http(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, StarletteHTTPException)
         if exc.status_code == 404:
             return error_response(request, ErrorCode.NOT_FOUND)
@@ -114,7 +146,7 @@ def install_error_handlers(app: FastAPI) -> None:
             )
         return error_response(request, ErrorCode.INTERNAL)
 
-    async def on_unexpected(request: Request, exc: Exception) -> JSONResponse:
+    async def on_unexpected(request: Request, exc: Exception) -> Response:
         logger.error("http.unhandled_error", exc_info=exc, extra={"error_code": "E1000"})
         return error_response(request, ErrorCode.INTERNAL)
 

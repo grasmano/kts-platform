@@ -6,15 +6,28 @@ wires each module's routes, navigation entry and job handlers into the platform 
 Run: ``uvicorn app.main:create_app --factory``.
 """
 
-from fastapi import FastAPI
+from collections.abc import Mapping
+
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
+from starlette.concurrency import run_in_threadpool
 
+from app.core.audit import journal
+from app.core.auth.deps import CsrfFailed, Forbidden, NotAuthenticated, anonymous_actor
 from app.core.config import Settings, get_settings
-from app.core.db import create_db_engine
-from app.core.errors import install_error_handlers
+from app.core.db import create_db_engine, create_session_factory
+from app.core.errors import ErrorCode, ErrorView, error_response, install_error_handlers, wants_html
+from app.core.language import DefaultLanguage, LanguageRefresh
 from app.core.logging import configure_logging
+from app.core.middleware import SecurityMiddleware
 from app.core.modules import ModuleEntry
+from app.core.security.totp import KeyRing
+from app.core.web import pages
+from app.core.web.account_routes import router as account_router
+from app.core.web.admin_routes import router as admin_router
+from app.core.web.auth_routes import router as auth_router
 from app.core.web.routes import STATIC_DIR
 from app.core.web.routes import router as shell_router
 
@@ -34,21 +47,98 @@ MODULES: tuple[ModuleEntry, ...] = (
     ),
 )
 
+# Routes that accept uploads get the larger body limit (SECURITY_BASELINE §13). None yet.
+UPLOAD_PREFIXES: tuple[str, ...] = ()
+
+
+def render_error_page(
+    request: Request, view: ErrorView, status_code: int, headers: Mapping[str, str]
+) -> Response:
+    response = pages.render(request, "error.html", status_code=status_code, view=view)
+    for name, value in headers.items():
+        response.headers[name] = value
+    return response
+
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
     settings = settings or get_settings()
     if engine is None:
         configure_logging()
         engine = create_db_engine(settings, "web")
+    if settings.totp_keys is None or not settings.totp_keys.get_secret_value().strip():
+        raise RuntimeError("KTS_TOTP_KEYS is not set: second-factor secrets cannot be protected")
 
     # API documentation stays closed (SECURITY_BASELINE §15, item 7).
     app = FastAPI(title="KTS Platform", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.engine = engine
+    app.state.sessions = create_session_factory(engine)
+    app.state.keyring = KeyRing.parse(settings.totp_keys.get_secret_value())
     app.state.default_language = settings.default_language
+    app.state.default_language_provider = DefaultLanguage(
+        app.state.sessions, settings.default_language
+    )
     app.state.modules = MODULES
+    app.state.html_error_renderer = render_error_page
 
     install_error_handlers(app)
+
+    async def on_not_authenticated(request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, NotAuthenticated)
+        if wants_html(request) or request.method == "GET":
+            # A live session in another sign-in step continues there; otherwise sign in again.
+            response = pages.redirect(exc.step or "/login")
+            if exc.step is None:
+                pages.clear_session_cookie(response)
+            return response
+        return error_response(request, ErrorCode.NOT_AUTHENTICATED)
+
+    async def on_forbidden(request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, Forbidden)
+        route = request.scope.get("route")
+        # The request's own session is closed by now (rolled back): this is the only connection.
+        await run_in_threadpool(
+            journal.write_separately,
+            request.app.state.sessions,
+            exc.actor or anonymous_actor(request),
+            module="core",
+            action="auth.access_denied",
+            outcome="denied",
+            details={
+                "permission": exc.permission,
+                "path_template": getattr(route, "path", None),
+                "method": request.method,
+            },
+        )
+        return error_response(request, ErrorCode.FORBIDDEN)
+
+    async def on_csrf_failed(request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, CsrfFailed)
+        route = request.scope.get("route")
+        await run_in_threadpool(
+            journal.write_separately,
+            request.app.state.sessions,
+            anonymous_actor(request),
+            module="core",
+            action="auth.csrf_failed",
+            outcome="denied",
+            details={
+                "path_template": getattr(route, "path", None),
+                "method": request.method,
+                "reason": exc.reason,
+            },
+        )
+        return error_response(request, ErrorCode.FOREIGN_ORIGIN)
+
+    app.add_exception_handler(NotAuthenticated, on_not_authenticated)
+    app.add_exception_handler(Forbidden, on_forbidden)
+    app.add_exception_handler(CsrfFailed, on_csrf_failed)
+
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(shell_router)
+    app.include_router(auth_router)
+    app.include_router(account_router)
+    app.include_router(admin_router)
+    app.add_middleware(LanguageRefresh, provider=app.state.default_language_provider)
+    app.add_middleware(SecurityMiddleware, upload_prefixes=UPLOAD_PREFIXES)
     return app

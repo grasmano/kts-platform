@@ -1,40 +1,281 @@
-"""Administrative commands. Run: ``python -m app.cli <command>``.
+"""Administrative commands on the server. Run: ``python -m app.cli <command>``.
 
-WP1: ``migrate``. WP2 adds the first administrator, ending all sessions and the MFA commands.
-A failing command exits with code 1 and logs the failure through ``SafeFormatter``: the driver's
-or Alembic's exception text, which may carry a host or a URL, is never printed.
+- ``migrate`` — apply database migrations.
+- ``create-admin --login L --name N`` — the first administrator: prints a one-time setup link
+  (the password is chosen by the person through the link, never typed into the terminal).
+- ``end-sessions`` — end every session of every user.
+- ``verify-mfa-secrets`` — decrypt every TOTP secret; prints only counts (S14, SECURITY §14).
+- ``reset-mfa --all`` — emergency: invalidate all TOTP secrets and recovery codes, end sessions,
+  print one enrolment link per user (SECURITY §3, lost key).
+- ``rotate-totp-key`` — after a new key is put first in ``KTS_TOTP_KEYS``: re-encrypt every TOTP
+  secret with it. Old key versions stay in the offline copies until dependent backups expire
+  (SECURITY §6.1).
+
+A failing command exits with code 1 and logs through ``SafeFormatter``: exception text, which
+may carry a host or a URL, is never printed.
 """
 
 import argparse
 import logging
 import sys
+from collections.abc import Callable
+from datetime import timedelta
 
-from app.core.config import get_settings
-from app.core.db import create_db_engine, upgrade_database
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.audit import journal
+from app.core.audit.journal import Actor
+from app.core.auth import service
+from app.core.auth.models import AuthToken, TokenKind, User, UserSession
+from app.core.config import Settings, get_settings
+from app.core.db import create_db_engine, create_session_factory, session_scope, upgrade_database
+from app.core.errors import AppError
 from app.core.logging import configure_logging
+from app.core.security.totp import KeyRing
+from app.core.types import utc_now
 
 logger = logging.getLogger(__name__)
+CLI_ACTOR = Actor(user_id=None, login="system:cli")
+MFA_CHECKED = "core.mfa_secrets_checked"  # journal action of the TOTP key commands
 
 
-def migrate() -> None:
-    engine = create_db_engine(get_settings(), "migrate")
+def migrate(settings: Settings) -> None:
+    engine = create_db_engine(settings, "migrate")
     try:
         upgrade_database(engine)
     finally:
         engine.dispose()
 
 
+def with_session(settings: Settings, work: Callable[[Session], None]) -> None:
+    engine = create_db_engine(settings, "worker")
+    try:
+        with session_scope(create_session_factory(engine)) as db:
+            work(db)
+    finally:
+        engine.dispose()
+
+
+def keyring(settings: Settings) -> KeyRing:
+    if settings.totp_keys is None:
+        raise RuntimeError("KTS_TOTP_KEYS is not set")
+    return KeyRing.parse(settings.totp_keys.get_secret_value())
+
+
+def link(settings: Settings, raw: str) -> str:
+    return f"{settings.public_origin.rstrip('/')}/access/{raw}"
+
+
+def create_admin(settings: Settings, login: str, name: str) -> None:
+    def work(db: Session) -> None:
+        if service.find_user(db, login) is not None:
+            print("A user with this login already exists.")
+            raise SystemExit(1)
+        user, raw = service.create_user(db, CLI_ACTOR, login, name, ["core.admin"])
+        print(f"Administrator {user.login} created. One-time setup link (24 h):")
+        print(link(settings, raw))
+
+    with_session(settings, work)
+
+
+def end_sessions(settings: Settings) -> None:
+    def work(db: Session) -> None:
+        result = db.execute(
+            update(UserSession).where(UserSession.revoked_at.is_(None)).values(revoked_at=utc_now())
+        )
+        count = int(getattr(result, "rowcount", 0) or 0)
+        journal.write(
+            db,
+            CLI_ACTOR,
+            module="core",
+            action="auth.session_ended",
+            details={"scope": "everyone", "count": count},
+        )
+        print(f"Sessions ended: {count}")
+
+    with_session(settings, work)
+
+
+def verify_mfa_secrets(settings: Settings) -> int:
+    ring = keyring(settings)
+    counts = {"ok": 0, "failed": 0}
+
+    def work(db: Session) -> None:
+        users = db.scalars(select(User).where(User.totp_secret_enc.is_not(None))).all()
+        for user in users:
+            try:
+                assert user.totp_secret_enc is not None and user.totp_key_id is not None
+                ring.decrypt(user.totp_secret_enc, user.totp_key_id)
+                counts["ok"] += 1
+            except AppError:
+                counts["failed"] += 1
+        journal.write(db, CLI_ACTOR, module="core", action=MFA_CHECKED, details=counts)
+
+    with_session(settings, work)
+    print(f"TOTP secrets decrypted: {counts['ok']}; failed: {counts['failed']}")
+    return 0 if counts["failed"] == 0 else 1
+
+
+def with_factory(settings: Settings, work: Callable[[sessionmaker[Session]], None]) -> None:
+    engine = create_db_engine(settings, "worker")
+    try:
+        work(create_session_factory(engine))
+    finally:
+        engine.dispose()
+
+
+def rotate_totp_key(settings: Settings) -> None:
+    """Re-encrypt every TOTP secret, and every secret of an enrolment in progress, with the
+    current key.
+
+    One short transaction per row, each holding a single row lock taken before the row is read:
+    a parallel enrolment or re-binding is never overwritten with a secret read before it
+    changed, and the command never holds one lock while waiting for another, so it cannot
+    deadlock with a web request. A failure leaves the rows before it rotated; every key stays in
+    the ring, so a rerun finishes the work.
+    """
+    ring = keyring(settings)
+    idle = timedelta(minutes=settings.session_idle_minutes)
+    counts = {"ok": 0, "failed": 0}
+
+    def work(factory: sessionmaker[Session]) -> None:
+        with factory() as db:
+            user_ids = db.scalars(
+                select(User.id).where(User.totp_secret_enc.is_not(None)).order_by(User.id)
+            ).all()
+            session_ids = db.scalars(
+                select(UserSession.id)
+                .where(UserSession.pending_totp_enc.is_not(None))
+                .order_by(UserSession.id)
+            ).all()
+        for user_id in user_ids:
+            with session_scope(factory) as db:
+                user = db.get(User, user_id, with_for_update=True)
+                if user is None or user.totp_secret_enc is None or user.totp_key_id is None:
+                    continue
+                if user.totp_key_id != ring.current_id:
+                    secret = ring.decrypt(user.totp_secret_enc, user.totp_key_id)  # fails loudly
+                    user.totp_secret_enc, user.totp_key_id = ring.encrypt(secret)
+                counts["ok"] += 1
+        # An enrolment opened by a one-time link cannot be restarted (the link is spent), so its
+        # secret is re-encrypted. A session that can no longer be used — revoked, past its term
+        # or idle too long, the conditions of sign-in — loses its pending secret instead.
+        for session_id in session_ids:
+            with session_scope(factory) as db:
+                record = db.get(UserSession, session_id, with_for_update=True)
+                if (
+                    record is None
+                    or record.pending_totp_enc is None
+                    or record.pending_totp_key_id is None
+                ):
+                    continue
+                now = utc_now()
+                if (
+                    record.revoked_at is not None
+                    or record.expires_at <= now
+                    or record.last_seen_at + idle <= now
+                ):
+                    record.pending_totp_enc = None
+                    record.pending_totp_key_id = None
+                elif record.pending_totp_key_id != ring.current_id:
+                    secret = ring.decrypt(record.pending_totp_enc, record.pending_totp_key_id)
+                    record.pending_totp_enc, record.pending_totp_key_id = ring.encrypt(secret)
+        with session_scope(factory) as db:
+            journal.write(db, CLI_ACTOR, module="core", action=MFA_CHECKED, details=counts)
+
+    with_factory(settings, work)
+    print(f"TOTP secrets now under key {ring.current_id}: {counts['ok']}")
+
+
+def reset_mfa_all(settings: Settings) -> None:
+    """Emergency reset after a lost key (SECURITY §3).
+
+    Every account loses its factor, also deactivated ones: a later reactivation must not bring
+    back a factor from before the reset. Links go only to active users.
+
+    One transaction per user, locking in the order a web request with a one-time link uses:
+    the user's unused tokens, the user, then the user's sessions. A link is printed only after
+    its transaction committed. A failure leaves the users before it reset with valid links; a
+    rerun resets everybody again and their earlier links are cancelled.
+    """
+
+    def work(factory: sessionmaker[Session]) -> None:
+        with factory() as db:
+            user_ids = db.scalars(select(User.id).order_by(User.login)).all()
+        for user_id in user_ids:
+            raw: str | None = None
+            with session_scope(factory) as db:
+                db.scalars(
+                    select(AuthToken.id)
+                    .where(AuthToken.user_id == user_id, AuthToken.used_at.is_(None))
+                    .order_by(AuthToken.id)
+                    .with_for_update()
+                ).all()
+                user = db.get(User, user_id, with_for_update=True)
+                if user is None:
+                    continue
+                login = user.login
+                service.clear_second_factor(db, user)
+                # Secrets of enrolments in progress go too: they are encrypted with the lost key.
+                db.execute(
+                    update(UserSession)
+                    .where(
+                        UserSession.user_id == user_id, UserSession.pending_totp_enc.is_not(None)
+                    )
+                    .values(pending_totp_enc=None, pending_totp_key_id=None)
+                )
+                service.revoke_sessions(db, user_id)
+                if user.is_active:
+                    raw = service.issue_token(
+                        db, CLI_ACTOR, user, TokenKind.MFA_ENROLLMENT, reason="reset-mfa --all"
+                    )
+            if raw is not None:
+                print(f"{login}\t{link(settings, raw)}")
+        with session_scope(factory) as db:
+            journal.write(
+                db,
+                CLI_ACTOR,
+                module="core",
+                action="core.mfa_reset_all",
+                details={"count": len(user_ids)},
+            )
+
+    with_factory(settings, work)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="apply database migrations up to head")
+    admin = commands.add_parser("create-admin", help="create the first administrator")
+    admin.add_argument("--login", required=True)
+    admin.add_argument("--name", required=True)
+    commands.add_parser("end-sessions", help="end every session of every user")
+    commands.add_parser("verify-mfa-secrets", help="decrypt every TOTP secret, print counts")
+    commands.add_parser("rotate-totp-key", help="re-encrypt TOTP secrets with the current key")
+    reset = commands.add_parser("reset-mfa", help="emergency reset of every second factor")
+    reset.add_argument("--all", action="store_true", required=True)
     args = parser.parse_args(argv)
 
     configure_logging()
+    settings = get_settings()
     try:
         if args.command == "migrate":
-            migrate()
+            migrate(settings)
             logger.info("cli.migrate_done")
+        elif args.command == "create-admin":
+            create_admin(settings, args.login, args.name)
+        elif args.command == "end-sessions":
+            end_sessions(settings)
+        elif args.command == "verify-mfa-secrets":
+            return verify_mfa_secrets(settings)
+        elif args.command == "rotate-totp-key":
+            rotate_totp_key(settings)
+        elif args.command == "reset-mfa":
+            reset_mfa_all(settings)
+    except SystemExit:
+        raise
     except Exception as exc:
         logger.error("cli.command_failed", exc_info=exc)
         return 1

@@ -22,13 +22,16 @@ def test_every_registered_file_matches_its_checksum() -> None:
         assert hashlib.sha256(content).hexdigest() == expected, relative
 
 
+DATA_FILES = {"app/core/security/common-passwords.txt"}
+
+
 def test_every_vendored_file_is_registered() -> None:
     on_disk = {
         path.relative_to(PROJECT_ROOT).as_posix()
         for path in VENDOR_DIR.rglob("*")
         if path.is_file()
     }
-    assert on_disk == set(registered())
+    assert on_disk | DATA_FILES == set(registered())
 
 
 def test_vendored_bootstrap_is_the_registered_version() -> None:

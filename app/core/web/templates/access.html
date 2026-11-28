@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% block content %}
+<div class="auth-card">
+  {% if invalid %}
+  <h1 class="content__title">{{ t("ui.access.invalid_title") }}</h1>
+  <p>{{ t("ui.access.invalid") }}</p>
+  {% else %}
+  <h1 class="content__title">{{ t("ui.access.title." ~ kind) }}</h1>
+  {{ messages(errors=errors) }}
+  <form method="post" action="/access/{{ token }}" autocomplete="off">
+    {{ csrf() }}
+    {% if kind == "mfa_enrollment" %}
+    <p>{{ t("ui.access.mfa_intro") }}</p>
+    <div class="mb-3">
+      <label class="form-label" for="password">{{ t("ui.auth.password") }}</label>
+      <input class="form-control" id="password" name="password" type="password" maxlength="128" required autocomplete="current-password">
+    </div>
+    {% else %}
+    <p>{{ t("ui.password.rules") }}</p>
+    <div class="mb-3">
+      <label class="form-label" for="password">{{ t("ui.password.new") }}</label>
+      <input class="form-control" id="password" name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password">
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="confirm">{{ t("ui.password.confirm") }}</label>
+      <input class="form-control" id="confirm" name="confirm" type="password" minlength="12" maxlength="128" required autocomplete="new-password">
+    </div>
+    {% endif %}
+    <button type="submit" class="btn btn-primary">{{ t("ui.auth.continue") }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

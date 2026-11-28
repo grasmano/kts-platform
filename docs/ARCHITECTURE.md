@@ -100,7 +100,8 @@ kts-platform/
     catalog/
     modules/logistics_audit/   перенесённые importers/ и services/, api/, web/
     modules/supply_planner/    domain/ services/ api/ web/
-    cli.py                 первый администратор, завершить сессии, тарифы и курсы модуля L, sync now
+    cli.py                 migrate, create-admin, end-sessions, verify-mfa-secrets, rotate-totp-key,
+                           reset-mfa --all; позже тарифы и курсы модуля L, sync now
   migrations/              Alembic, одна цепочка
   tests/  unit/ integration/ security/ acceptance/ js/ realdata/ (realdata — в .gitignore)
   deploy/  Dockerfile, compose.yml, compose.prod.yml, Caddyfile, backup/, runbook.md, server-checklist.md

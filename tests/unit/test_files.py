@@ -1,0 +1,317 @@
+"""Upload checks and formula-safe exports (S08, S09; SECURITY_BASELINE §8)."""
+
+import io
+import zipfile
+
+import pytest
+from openpyxl import Workbook, load_workbook
+
+from app.core.errors import AppError, ErrorCode
+from app.core.files import check_xlsx_upload, safe_cell, xlsx_bytes
+
+
+def workbook_bytes() -> bytes:
+    buffer = io.BytesIO()
+    Workbook().save(buffer)
+    return buffer.getvalue()
+
+
+def zip_with(entries: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def code_of(name: str, data: bytes, **kwargs: int) -> ErrorCode:
+    with pytest.raises(AppError) as caught:
+        check_xlsx_upload(name, data, **kwargs)
+    return caught.value.code
+
+
+def test_a_real_workbook_passes() -> None:
+    check_xlsx_upload("report.xlsx", workbook_bytes())
+
+
+def test_too_large_file_is_refused() -> None:
+    assert code_of("big.xlsx", workbook_bytes(), max_bytes=100) is ErrorCode.FILE_TOO_LARGE
+
+
+def test_renamed_non_zip_is_refused() -> None:
+    assert code_of("fake.xlsx", b"%PDF-1.7 not a workbook") is ErrorCode.NOT_A_WORKBOOK
+
+
+def test_wrong_extension_is_refused() -> None:
+    assert code_of("macro.xlsm", workbook_bytes()) is ErrorCode.NOT_A_WORKBOOK
+
+
+def test_workbook_with_macros_is_refused() -> None:
+    data = zip_with(
+        {
+            "xl/workbook.xml": b"<workbook/>",
+            "xl/vbaProject.bin": b"\x00" * 10,
+            "[Content_Types].xml": b"<Types/>",
+        }
+    )
+    assert code_of("renamed.xlsx", data) is ErrorCode.MACROS_NOT_ALLOWED
+
+
+MACRO_MANIFEST = (
+    '<?xml version="1.0" encoding="{encoding}"?>'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Override PartName="/xl/workbook.xml" '
+    'ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/></Types>'
+)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_macro_content_type_is_refused_in_any_encoding(encoding: str) -> None:
+    manifest = MACRO_MANIFEST.format(encoding=encoding).encode(encoding)
+    data = zip_with({"xl/workbook.xml": b"<workbook/>", "[Content_Types].xml": manifest})
+    assert code_of("renamed.xlsx", data) is ErrorCode.MACROS_NOT_ALLOWED
+
+
+def test_macro_declared_after_the_first_megabyte_is_found() -> None:
+    padding = "<!-- " + "x" * (1024 * 1024 + 10) + " -->"
+    manifest = MACRO_MANIFEST.format(encoding="utf-8").replace("<Types ", padding + "<Types ")
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("[Content_Types].xml", manifest.encode())
+    assert code_of("renamed.xlsx", stored.getvalue()) is ErrorCode.MACROS_NOT_ALLOWED
+
+
+def test_entity_expansion_in_a_manifest_is_refused() -> None:
+    bomb = (
+        b'<?xml version="1.0"?><!DOCTYPE t [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;&a;">]>'
+        b"<Types>&b;</Types>"
+    )
+    data = zip_with({"xl/workbook.xml": b"<workbook/>", "[Content_Types].xml": bomb})
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def workbook_with_sheets(count: int) -> bytes:
+    book = Workbook()
+    for index in range(1, count):
+        book.create_sheet(f"S{index}")
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_twenty_sheets_pass_and_twenty_one_are_refused() -> None:
+    check_xlsx_upload("ok.xlsx", workbook_with_sheets(20))
+    assert code_of("many.xlsx", workbook_with_sheets(21)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PACKAGE_RELS = (
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    f'<Relationship Id="rId1" Type="{REL}/officeDocument" Target="xl/workbook.xml"/>'
+    "</Relationships>"
+)
+
+
+def sheet_rows(count: int) -> bytes:
+    rows = "".join(f'<row r="{n}"/>' for n in range(1, count + 1))
+    return (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<sheetData>{rows}</sheetData></worksheet>"
+    ).encode()
+
+
+CT = "http://schemas.openxmlformats.org/package/2006/content-types"
+SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+BOOK_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+# A manifest openpyxl accepts: the workbook declared by content type, as Excel writes it.
+MANIFEST = (
+    f'<Types xmlns="{CT}">'
+    '<Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    f'<Override PartName="/xl/workbook.xml" ContentType="{BOOK_TYPE}"/>'
+    f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{SHEET_TYPE}"/>'
+    "</Types>"
+).encode()
+
+
+def package(
+    sheet_target: str,
+    parts: dict[str, bytes],
+    *,
+    manifest: bytes = MANIFEST,
+    package_rels: str = PACKAGE_RELS,
+    sheets: int = 1,
+) -> bytes:
+    """A minimal workbook whose ``sheets`` sheets all reach ``sheet_target`` through their own
+    relationships (one sheet: an ordinary workbook)."""
+    declared = "".join(
+        f'<sheet name="S{n}" sheetId="{n}" r:id="rId{n}"/>' for n in range(1, sheets + 1)
+    )
+    links = "".join(
+        f'<Relationship Id="rId{n}" Type="{REL}/worksheet" Target="{sheet_target}"/>'
+        for n in range(1, sheets + 1)
+    )
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as archive:  # no ratio check involved
+        archive.writestr("[Content_Types].xml", manifest)
+        archive.writestr("_rels/.rels", package_rels)
+        archive.writestr(
+            "xl/workbook.xml", f'<workbook xmlns:r="{REL}"><sheets>{declared}</sheets></workbook>'
+        )
+        archive.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f"{links}</Relationships>",
+        )
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return stored.getvalue()
+
+
+def test_more_than_200000_rows_are_refused() -> None:
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet_rows(200_001)})
+    assert code_of("rows.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_200000_rows_pass() -> None:
+    check_xlsx_upload(
+        "rows.xlsx",
+        package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet_rows(200_000)}),
+    )
+
+
+def sparse_sheet(rows: str, dimension: str | None = None) -> bytes:
+    head = f'<dimension ref="{dimension}"/>' if dimension else ""
+    return (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"{head}<sheetData>{rows}</sheetData></worksheet>"
+    ).encode()
+
+
+def rows_read_by_openpyxl(data: bytes) -> int:
+    """What an importer can get from openpyxl in read-only mode: the rows ``iter_rows`` yields,
+    or ``max_row`` for a reader that walks the sheet by its reported size."""
+    book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    try:
+        sheet = book.worksheets[0]
+        yielded = sum(1 for _ in sheet.iter_rows(values_only=True))
+        return max(yielded, sheet.max_row or 0)
+    finally:
+        book.close()
+
+
+@pytest.mark.parametrize(
+    ("sheet", "read"),
+    [
+        # One row element numbered 10: openpyxl yields rows 1-9 as empty rows too.
+        (sparse_sheet('<row r="10"><c r="A10"><v>1</v></c></row>'), 10),
+        # A declared bottom below the last row: openpyxl reports it as the sheet's max_row.
+        (sparse_sheet('<row r="1"><c r="A1"><v>1</v></c></row>', "A1:A12"), 12),
+    ],
+)
+def test_the_importer_reads_gaps_and_the_declared_range(sheet: bytes, read: int) -> None:
+    # The premise of the row limit, checked against openpyxl itself, not the validator.
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    assert rows_read_by_openpyxl(data) == read
+
+
+@pytest.mark.parametrize(
+    "sheet",
+    [
+        sparse_sheet('<row r="200001"><c r="A200001"><v>1</v></c></row>'),
+        sparse_sheet('<row r="1"><c r="A1"><v>1</v></c></row>', "A1:C200001"),
+    ],
+)
+def test_rows_the_importer_would_fill_in_count_against_the_limit(sheet: bytes) -> None:
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    assert code_of("sparse.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_a_sparse_sheet_ending_at_the_limit_passes() -> None:
+    sheet = sparse_sheet('<row r="200000"><c r="A200000"><v>1</v></c></row>', "A1:A200000")
+    check_xlsx_upload(
+        "ok.xlsx", package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    )
+
+
+def test_two_sheets_on_one_part_are_refused() -> None:
+    # openpyxl would read the part once per sheet: 2 x 100 001 rows > 200 000.
+    data = package(
+        "worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet_rows(100_001)}, sheets=2
+    )
+    assert code_of("twice.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_a_workbook_declared_elsewhere_in_the_manifest_is_refused() -> None:
+    # openpyxl opens the workbook named by content type; the checks follow _rels/.rels.
+    parts = {"xl/worksheets/sheet1.xml": sheet_rows(1), "xl/other.xml": b"<workbook/>"}
+    elsewhere = MANIFEST.replace(b'PartName="/xl/workbook.xml"', b'PartName="/xl/other.xml"')
+    check_xlsx_upload("ok.xlsx", package("worksheets/sheet1.xml", parts))  # the control passes
+    data = package("worksheets/sheet1.xml", parts, manifest=elsewhere)
+    assert code_of("x.xlsx", data) is ErrorCode.NOT_A_WORKBOOK
+
+
+@pytest.mark.parametrize("target", ["data/hidden.xml", "/xl/data/hidden.xml"])
+def test_rows_of_a_sheet_outside_the_worksheets_folder_are_counted(target: str) -> None:
+    # The sheet is found through the workbook relationships, not by its file name.
+    data = package(target, {"xl/data/hidden.xml": sheet_rows(200_001)})
+    assert code_of("rows.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+@pytest.mark.parametrize("target", ["../../outside.xml", "worksheets/missing.xml"])
+def test_a_sheet_link_outside_the_package_or_to_nothing_is_refused(target: str) -> None:
+    data = package(target, {"xl/worksheets/sheet1.xml": sheet_rows(1)})
+    with pytest.raises(AppError) as caught:
+        check_xlsx_upload("x.xlsx", data)
+    assert caught.value.code is ErrorCode.NOT_A_WORKBOOK
+    assert not isinstance(caught.value.__cause__, zipfile.BadZipFile)
+
+
+def test_a_workbook_part_other_than_the_checked_one_is_refused() -> None:
+    other = PACKAGE_RELS.replace('Target="xl/workbook.xml"', 'Target="xl/workbook2.xml"')
+    parts = {"xl/worksheets/sheet1.xml": sheet_rows(1), "xl/workbook2.xml": b"<workbook/>"}
+    data = package("worksheets/sheet1.xml", parts, package_rels=other)
+    check_xlsx_upload("ok.xlsx", package("worksheets/sheet1.xml", parts))  # the control passes
+    assert code_of("x.xlsx", data) is ErrorCode.NOT_A_WORKBOOK
+
+
+@pytest.mark.parametrize("part", ["[Content_Types].xml", "xl/worksheets/sheet1.xml"])
+def test_an_unknown_xml_encoding_is_a_file_error(part: str) -> None:
+    odd = b'<?xml version="1.0" encoding="x-no-such-encoding"?><Types/>'
+    parts = {"xl/worksheets/sheet1.xml": sheet_rows(1)}
+    if part == "[Content_Types].xml":
+        data = package("worksheets/sheet1.xml", parts, manifest=odd)
+    else:
+        data = package("worksheets/sheet1.xml", {part: odd})
+    assert code_of("x.xlsx", data) is ErrorCode.NOT_A_WORKBOOK
+
+
+def test_zip_bomb_is_refused() -> None:
+    data = zip_with({"xl/workbook.xml": b"<workbook/>", "xl/bomb.xml": b"0" * (5 * 1024 * 1024)})
+    assert code_of("bomb.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_workbook_without_content_types_is_refused() -> None:
+    assert (
+        code_of("x.xlsx", zip_with({"xl/workbook.xml": b"<workbook/>"})) is ErrorCode.NOT_A_WORKBOOK
+    )
+
+
+def test_zip_without_a_workbook_is_refused() -> None:
+    assert code_of("other.xlsx", zip_with({"readme.txt": b"hello"})) is ErrorCode.NOT_A_WORKBOOK
+
+
+@pytest.mark.parametrize("value", ['=HYPERLINK("http://evil")', "+1+1", "-2", "@SUM(A1)", "\tx"])
+def test_formula_like_text_is_written_as_text(value: str) -> None:
+    assert safe_cell(value) == "'" + value
+
+
+def test_export_has_no_formulas() -> None:
+    data = xlsx_bytes(["a"], [['=HYPERLINK("http://evil")'], [5]], "sheet")
+    sheet = load_workbook(io.BytesIO(data)).active
+    assert sheet is not None
+    assert sheet["A2"].data_type == "s"
+    assert sheet["A2"].value == '\'=HYPERLINK("http://evil")'
+    assert sheet["A3"].value == 5

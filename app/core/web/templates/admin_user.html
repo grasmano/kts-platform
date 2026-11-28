@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% set active = "/admin/users" %}
+{% block content %}
+<h1 class="content__title">{{ user.display_name }} · {{ user.login }}</h1>
+{{ messages(error=error, notice=notice) }}
+<dl class="row">
+  <dt class="col-sm-3">{{ t("ui.admin.status") }}</dt><dd class="col-sm-9">{% if not user.is_active %}{{ t("ui.admin.inactive") }}{% elif locked %}{{ t("ui.admin.locked") }}{% else %}{{ t("ui.admin.active") }}{% endif %}</dd>
+  <dt class="col-sm-3">{{ t("ui.admin.second_factor") }}</dt><dd class="col-sm-9">{% if user.totp_secret_enc %}{{ t("ui.admin.mfa_on") }}{% else %}{{ t("ui.admin.mfa_off") }}{% endif %}</dd>
+  <dt class="col-sm-3">{{ t("ui.admin.last_login") }}</dt><dd class="col-sm-9">{{ user.last_login_at | dt }}{% if user.last_login_ip %} · {{ user.last_login_ip }}{% endif %}</dd>
+  <dt class="col-sm-3">{{ t("ui.admin.last_failure") }}</dt><dd class="col-sm-9">{{ user.last_failed_at | dt }}</dd>
+  <dt class="col-sm-3">{{ t("ui.admin.pending_links") }}</dt><dd class="col-sm-9">{% for token in pending_tokens %}{{ t("ui.admin.link_title." ~ token.kind) }} ({{ token.expires_at | dt }}){% if not loop.last %}; {% endif %}{% else %}—{% endfor %}</dd>
+</dl>
+
+<section class="mb-4">
+  <h2 class="h5">{{ t("ui.admin.profile") }}</h2>
+  <form method="post" action="/admin/users/{{ user.id }}" autocomplete="off">
+    {{ csrf() }}
+    <div class="mb-2"><label class="form-label" for="login">{{ t("ui.auth.login") }}</label><input class="form-control" id="login" name="login" maxlength="64" required value="{{ user.login }}"></div>
+    <div class="mb-2"><label class="form-label" for="display_name">{{ t("ui.admin.name") }}</label><input class="form-control" id="display_name" name="display_name" maxlength="128" required value="{{ user.display_name }}"></div>
+    <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="is_active" id="is_active"{% if user.is_active %} checked{% endif %}><label class="form-check-label" for="is_active">{{ t("ui.admin.active") }}</label></div>
+    <button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button>
+  </form>
+</section>
+
+<section class="mb-4">
+  <h2 class="h5">{{ t("ui.admin.roles") }}</h2>
+  <form method="post" action="/admin/users/{{ user.id }}/roles">
+    {{ csrf() }}
+    {% for role in all_roles %}
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="roles" value="{{ role.key }}" id="role-{{ role.id }}"{% if role.key in user_roles %} checked{% endif %}><label class="form-check-label" for="role-{{ role.id }}">{{ t("role." ~ role.key) }}</label></div>
+    {% endfor %}
+    <p class="form-text">{{ t("ui.admin.roles_note") }}</p>
+    <button class="btn btn-primary" type="submit">{{ t("ui.admin.save_roles") }}</button>
+  </form>
+</section>
+
+<section class="mb-4">
+  <h2 class="h5">{{ t("ui.admin.access") }}</h2>
+  <p class="muted">{{ t("ui.admin.access_note") }}</p>
+  <form method="post" action="/admin/users/{{ user.id }}/password-reset" class="mb-2">
+    {{ csrf() }}
+    <div class="row g-2"><div class="col-md-6"><input class="form-control" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('ui.admin.reason') }}" aria-label="{{ t('ui.admin.reason') }}"></div>
+    <div class="col-md-6"><button class="btn btn-outline-secondary" type="submit">{{ t("ui.admin.reset_password") }}</button></div></div>
+  </form>
+  {% if user.id != auth.user_id %}
+  <form method="post" action="/admin/users/{{ user.id }}/mfa-reset" class="mb-2">
+    {{ csrf() }}
+    <div class="row g-2"><div class="col-md-6"><input class="form-control" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('ui.admin.reason') }}" aria-label="{{ t('ui.admin.reason') }}"></div>
+    <div class="col-md-6"><button class="btn btn-outline-secondary" type="submit">{{ t("ui.admin.reset_mfa") }}</button></div></div>
+  </form>
+  {% endif %}
+  {% if locked %}
+  <form method="post" action="/admin/users/{{ user.id }}/unlock" class="mb-2">{{ csrf() }}<button class="btn btn-outline-secondary" type="submit">{{ t("ui.admin.unlock") }}</button></form>
+  {% endif %}
+</section>
+
+<section class="mb-4">
+  <h2 class="h5">{{ t("ui.account.sessions") }}</h2>
+  <table class="table table-sm">
+    <thead><tr><th>{{ t("ui.account.signed_in") }}</th><th>{{ t("ui.account.last_seen") }}</th><th>IP</th><th>{{ t("ui.account.browser") }}</th></tr></thead>
+    <tbody>{% for s in sessions %}<tr><td>{{ s.created_at | dt }}</td><td>{{ s.last_seen_at | dt }}</td><td>{{ s.ip or "—" }}</td><td>{{ s.user_agent or "—" }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <form method="post" action="/admin/users/{{ user.id }}/sessions/end">{{ csrf() }}<button class="btn btn-outline-secondary" type="submit">{{ t("ui.admin.end_sessions") }}</button></form>
+</section>
+{% endblock %}

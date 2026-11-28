@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% set active = "/admin/users" %}
+{% block content %}
+<h1 class="content__title">{{ t("ui.admin.link_title." ~ kind) }}</h1>
+<p>{{ t("ui.admin.link_for", login=user.login) }}</p>
+<p><code class="access-link">{{ link }}</code></p>
+<div class="alert alert-warning" role="note">{{ t("ui.admin.link_rules") }}</div>
+<a class="btn btn-outline-secondary" href="/admin/users/{{ user.id }}">{{ t("ui.admin.back_to_user") }}</a>
+{% endblock %}

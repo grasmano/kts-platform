@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine
 
-from app.core.config import Settings
 from app.core.web.routes import STATIC_DIR
 from app.main import create_app
+from tests.conftest import TEST_ORIGIN, test_settings
 
 # An address nothing listens on: the shell must work and readiness must say "not ready".
 UNREACHABLE_URL = "postgresql+psycopg://nobody:nothing@127.0.0.1:9/none?connect_timeout=1"
@@ -20,18 +20,24 @@ UNREACHABLE_URL = "postgresql+psycopg://nobody:nothing@127.0.0.1:9/none?connect_
 
 @pytest.fixture
 def app() -> FastAPI:
-    settings = Settings(environment="test", database_url=SecretStr(UNREACHABLE_URL))
+    settings = test_settings(database_url=SecretStr(UNREACHABLE_URL))
     return create_app(settings, create_engine(UNREACHABLE_URL, pool_pre_ping=False))
 
 
 @pytest.fixture
 def client(app: FastAPI) -> Iterator[TestClient]:
-    with TestClient(app, raise_server_exceptions=False) as test_client:
+    with TestClient(app, base_url=TEST_ORIGIN, raise_server_exceptions=False) as test_client:
         yield test_client
 
 
-def test_home_renders_in_russian_by_default(client: TestClient) -> None:
-    response = client.get("/")
+def test_home_without_sign_in_redirects_to_login(client: TestClient) -> None:
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_login_renders_in_russian_by_default(client: TestClient) -> None:
+    response = client.get("/login")
     assert response.status_code == 200
     assert '<html lang="ru"' in response.text
     assert "Платформа KTS" in response.text
@@ -40,26 +46,27 @@ def test_home_renders_in_russian_by_default(client: TestClient) -> None:
 
 def test_language_cookie_switches_to_english(client: TestClient) -> None:
     client.cookies.set("lang", "en")
-    response = client.get("/")
+    response = client.get("/login")
     assert '<html lang="en"' in response.text
     assert "KTS Platform" in response.text
 
 
-def test_planned_modules_are_shown_without_links(client: TestClient) -> None:
-    html = client.get("/").text
-    assert 'href="/logistics-audit/"' not in html
-    assert 'href="/supply-planner/"' not in html
-    assert html.count('aria-disabled="true"') == 2
+def test_login_page_shows_no_navigation(client: TestClient) -> None:
+    html = client.get("/login").text
+    assert "/admin/" not in html and 'aria-disabled="true"' not in html
 
 
-def test_home_link_is_marked_active(client: TestClient) -> None:
-    assert 'class="nav-link active" href="/" aria-current="page"' in client.get("/").text
+@pytest.mark.parametrize("keys", [None, SecretStr(""), SecretStr("  ")])
+def test_app_refuses_to_start_without_totp_keys(keys: SecretStr | None) -> None:
+    settings = test_settings(database_url=SecretStr(UNREACHABLE_URL), totp_keys=keys)
+    with pytest.raises(RuntimeError, match="KTS_TOTP_KEYS"):
+        create_app(settings, create_engine(UNREACHABLE_URL, pool_pre_ping=False))
 
 
 def test_page_has_no_inline_script_or_handlers(client: TestClient) -> None:
     # CSP allows scripts from 'self' only (SECURITY_BASELINE §7, §13): every script is a file,
     # data for scripts goes through data-* attributes.
-    html = client.get("/").text
+    html = client.get("/login").text
     scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, flags=re.S)
     assert len(scripts) == 2
     for attrs, body in scripts:
@@ -69,7 +76,7 @@ def test_page_has_no_inline_script_or_handlers(client: TestClient) -> None:
 
 
 def test_script_text_is_a_safely_quoted_data_attribute(client: TestClient) -> None:
-    html = client.get("/").text
+    html = client.get("/login").text
     found = re.search(r"<body data-ui-text='([^']*)'>", html)
     assert found is not None
     value = found.group(1)

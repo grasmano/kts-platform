@@ -6,3 +6,4 @@
 *.woff2 binary
 # Vendored third-party files keep their exact bytes: docs/THIRD_PARTY.md records their SHA-256.
 app/core/web/static/vendor/** -text
+app/core/security/common-passwords.txt -text

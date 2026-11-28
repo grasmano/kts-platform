@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% block content %}
+<div class="auth-card">
+  <h1 class="content__title">{{ t("ui.auth.login_title") }}</h1>
+  {{ messages(error=error, notice="ui.auth.notice.password_set" if notice == "password_set" else None) }}
+  <form method="post" action="/login" autocomplete="on">
+    {{ csrf() }}
+    <div class="mb-3">
+      <label class="form-label" for="login">{{ t("ui.auth.login") }}</label>
+      <input class="form-control" id="login" name="login" maxlength="64" required autocomplete="username">
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="password">{{ t("ui.auth.password") }}</label>
+      <input class="form-control" id="password" name="password" type="password" maxlength="128" required autocomplete="current-password">
+    </div>
+    <button type="submit" class="btn btn-primary">{{ t("ui.auth.submit") }}</button>
+  </form>
+  <p class="muted mt-3">{{ t("ui.auth.forgot") }}</p>
+</div>
+{% endblock %}

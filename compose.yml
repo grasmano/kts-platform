@@ -11,6 +11,8 @@ services:
       POSTGRES_PASSWORD: ${KTS_DEV_DB_PASSWORD:-kts-dev-only}
       POSTGRES_DB: kts
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      # The application's own login, created by deploy/dev/initdb/02-app-login.sh.
+      KTS_DEV_APP_DB_PASSWORD: ${KTS_DEV_APP_DB_PASSWORD:-kts-app-dev-only}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/dev/initdb:/docker-entrypoint-initdb.d:ro
@@ -38,7 +40,11 @@ services:
     build: .
     environment:
       KTS_ENVIRONMENT: dev
-      KTS_DATABASE_URL: postgresql+psycopg://kts:${KTS_DEV_DB_PASSWORD:-kts-dev-only}@postgres:5432/kts
+      # The unprivileged application login; migrations keep the owner login above.
+      KTS_DATABASE_URL: postgresql+psycopg://kts_web:${KTS_DEV_APP_DB_PASSWORD:-kts-app-dev-only}@postgres:5432/kts
+      # A local dev key for TOTP secrets; generate one, never reuse it anywhere (README).
+      KTS_TOTP_KEYS: ${KTS_DEV_TOTP_KEYS:-}
+      KTS_PUBLIC_ORIGIN: http://127.0.0.1:${KTS_DEV_WEB_PORT:-8800}
     ports:
       - "127.0.0.1:${KTS_DEV_WEB_PORT:-8800}:8000"
     depends_on:
@@ -51,7 +57,8 @@ services:
     command: ["python", "-m", "app.worker"]
     environment:
       KTS_ENVIRONMENT: dev
-      KTS_DATABASE_URL: postgresql+psycopg://kts:${KTS_DEV_DB_PASSWORD:-kts-dev-only}@postgres:5432/kts
+      KTS_DATABASE_URL: postgresql+psycopg://kts_web:${KTS_DEV_APP_DB_PASSWORD:-kts-app-dev-only}@postgres:5432/kts
+      KTS_TOTP_KEYS: ${KTS_DEV_TOTP_KEYS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% block content %}
+<div class="auth-card">
+  <h1 class="content__title">{{ t("ui.mfa.title") }}</h1>
+  {{ messages(error=error) }}
+  <form method="post" action="/login/mfa" autocomplete="off">
+    {{ csrf() }}
+    <div class="mb-3">
+      <label class="form-label" for="code">{{ t("ui.mfa.code") }}</label>
+      <input class="form-control" id="code" name="code" maxlength="32" required autocomplete="one-time-code">
+      <div class="form-text">{{ t("ui.mfa.recovery_hint") }}</div>
+    </div>
+    <button type="submit" class="btn btn-primary">{{ t("ui.auth.submit") }}</button>
+  </form>
+</div>
+{% endblock %}

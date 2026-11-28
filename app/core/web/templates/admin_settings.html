@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% set active = "/admin/settings" %}
+{% block content %}
+<h1 class="content__title">{{ t("ui.admin.settings") }}</h1>
+{{ messages(error=error) }}
+{% for item, value, versions in items %}
+<section class="mb-4">
+  <h2 class="h5">{{ t(item.title_key) }}</h2>
+  <form method="post" action="/admin/settings/{{ item.key }}" class="row g-2 mb-2">
+    {{ csrf() }}
+    <div class="col-md-3">
+      {% if item.choices %}
+      <select class="form-select" name="value" aria-label="{{ t(item.title_key) }}">{% for c in item.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      {% else %}
+      <input class="form-control" name="value" maxlength="256" value="{{ value }}" aria-label="{{ t(item.title_key) }}">
+      {% endif %}
+    </div>
+    <div class="col-md-5"><input class="form-control" name="comment" maxlength="256" placeholder="{{ t('ui.settings.comment') }}" aria-label="{{ t('ui.settings.comment') }}"></div>
+    <div class="col-md-4"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+  </form>
+  <table class="table table-sm">
+    <thead><tr><th>{{ t("ui.settings.value") }}</th><th>{{ t("ui.settings.valid_from") }}</th><th>{{ t("ui.settings.author") }}</th><th>{{ t("ui.settings.comment") }}</th></tr></thead>
+    <tbody>{% for v in versions %}<tr><td>{{ v.value }}</td><td>{{ v.valid_from | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.comment or "" }}</td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("ui.settings.default", value=item.default) }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endfor %}
+{% endblock %}

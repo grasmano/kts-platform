@@ -4,8 +4,8 @@ Internal web platform of KTS: shared sign-in, permissions, settings and security
 modules Supply Planner (Thermex, with Orders and Containers) and Logistics Invoice Audit.
 Project documents are in Russian; start with `AGENTS.md` and `docs/HANDOFF.md`.
 
-Status: **Gate 1 in progress, WP1 (platform skeleton)**. There is no authentication yet (WP2):
-the development server listens on 127.0.0.1 only, and nothing is deployed.
+Status: **Gate 1 in progress: WP1 (skeleton) done, WP2 (security) under review.** The development
+server listens on 127.0.0.1 only; nothing is deployed.
 
 ## Development
 
@@ -21,8 +21,15 @@ docker compose up -d --wait postgres      # dev database and the kts_test databa
 .venv\Scripts\python -m pytest            # database tests fail, not skip, without it
 powershell -ExecutionPolicy Bypass -File tools/check.ps1   # all mandatory checks, as in CI
 
+# Once per machine: a dev-only TOTP encryption key in your shell environment (never committed)
+$env:KTS_DEV_TOTP_KEYS = "dev1:" + (.venv\Scripts\python -c "from app.core.security.totp import new_key; print(new_key())")
 docker compose up -d --build              # migrate, web on http://127.0.0.1:8800, worker
+docker compose exec web python -m app.cli create-admin --login admin --name "Admin"
 ```
+
+The last command prints a one-time link: open it, set a password, scan the QR code with an
+authenticator app. There is no other way in: no default password, no sign-in without a second
+factor.
 
 - Settings come only from `KTS_` environment variables (`app/core/config.py`); the project
   `.env` is not read by the application.

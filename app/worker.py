@@ -15,9 +15,11 @@ import threading
 from types import FrameType
 from typing import Protocol
 
+from sqlalchemy import text
+
 from app.core.config import get_settings
 from app.core.db import create_db_engine
-from app.core.jobs import JobRegistry, Worker
+from app.core.jobs import JobContext, JobRegistry, Worker
 from app.core.logging import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -29,8 +31,17 @@ class JobWorker(Protocol):
     def run_once(self) -> bool: ...
 
 
+def purge_audit_log(context: JobContext) -> None:
+    """Journal retention (SECURITY_BASELINE §9): only through the database function, which
+    removes rows older than the retention and journals the purge itself."""
+    context.set_step("purge")
+    context.session.execute(text("SELECT core.purge_audit_log()"))
+
+
 def build_registry() -> JobRegistry:
-    return JobRegistry()
+    registry = JobRegistry()
+    registry.register("core.audit_retention", purge_audit_log)
+    return registry
 
 
 def run_loop(worker: JobWorker, stop: threading.Event, poll_seconds: float) -> None:

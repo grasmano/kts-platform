@@ -36,6 +36,19 @@ class Settings(BaseSettings):
     worker_statement_timeout_ms: int = Field(default=600_000, gt=0)
     idle_in_transaction_timeout_ms: int = Field(default=60_000, gt=0)
     db_pool_size: int = Field(default=5, ge=1, le=50)
+    # The database role the application acts as (``SET ROLE`` at connect, SECURITY_BASELINE §9).
+    # Empty: the login role itself. Migrations always run as the login (owner) role.
+    db_app_role: str = Field(default="kts_app", pattern=r"^[a-z_][a-z0-9_]{0,62}$|^$")
+
+    # Encryption keys for TOTP secrets: "<key_id>:<Fernet key>" separated by commas, the first
+    # is current, the rest only decrypt (rotation, SECURITY_BASELINE §6, §6.1). A secret.
+    totp_keys: SecretStr | None = None
+
+    # The site's own origin, for the CSRF Origin/Referer check (SECURITY_BASELINE §7).
+    public_origin: str = Field(default="http://127.0.0.1:8800", max_length=200)
+    # Session cookies are always Secure (__Host- prefix); browsers accept that on 127.0.0.1.
+    session_idle_minutes: int = Field(default=30, ge=5, le=120)
+    session_absolute_hours: int = Field(default=12, ge=1, le=24)
 
 
 @lru_cache

@@ -15,6 +15,14 @@
 Проверка версии на известные уязвимости — при каждом выпуске (§10). Chart.js добавляется сюда,
 только если выбран бонус BON-02 (D-03).
 
+## Данные
+
+| Компонент | Версия | Лицензия | Источник | Файл | SHA-256 |
+|---|---|---|---|---|---|
+| SecLists, «10k most common passwords» | срез 25.11.2026 | MIT | github.com/danielmiessler/SecLists, `Passwords/Common-Credentials/10k-most-common.txt` | `app/core/security/common-passwords.txt` | `68782d6a4a19a4768d5f15dd66bd534e7a33055cc755411e33f16d18c50fdcce` |
+
+Список проверяет, что пароль не из распространённых (`SECURITY_BASELINE.md` §3).
+
 ## Пакеты Python
 
 Прямые зависимости закреплены точно в `pyproject.toml`. Полный состав с хешами — в

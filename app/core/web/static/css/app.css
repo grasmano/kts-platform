@@ -40,3 +40,24 @@
   color: var(--color-text-muted);
   pointer-events: none;
 }
+
+.auth-card {
+  max-width: 460px;
+}
+
+.enroll-qr {
+  width: 220px;
+  height: 220px;
+  border: var(--border-width) solid var(--color-border-subtle);
+  background: #ffffff;
+}
+
+.enroll-secret,
+.access-link {
+  word-break: break-all;
+}
+
+.recovery-codes {
+  columns: 2;
+  padding-left: var(--space-3);
+}

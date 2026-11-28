@@ -20,4 +20,7 @@ RUN groupadd --system --gid 10001 kts \
 USER kts
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# Forwarded headers are trusted only from FORWARDED_ALLOW_IPS (uvicorn default: 127.0.0.1 and ::1,
+# the container itself), never from any sender: the client IP keys the per-IP attempt quota and
+# the journal (SECURITY_BASELINE §3). compose.prod.yml (WP8) sets it to the Caddy address.
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

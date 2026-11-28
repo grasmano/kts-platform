@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% set active = "/admin/users" %}
+{% block content %}
+<h1 class="content__title">{{ t("ui.admin.new_user") }}</h1>
+{{ messages(error=error) }}
+<form method="post" action="/admin/users" autocomplete="off">
+  {{ csrf() }}
+  <div class="mb-2"><label class="form-label" for="login">{{ t("ui.auth.login") }}</label><input class="form-control" id="login" name="login" maxlength="64" required pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]{1,63}"></div>
+  <div class="mb-2"><label class="form-label" for="display_name">{{ t("ui.admin.name") }}</label><input class="form-control" id="display_name" name="display_name" maxlength="128" required></div>
+  <fieldset class="mb-3"><legend class="h6">{{ t("ui.admin.roles") }}</legend>
+    {% for role in all_roles %}
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="roles" value="{{ role.key }}" id="role-{{ role.id }}"><label class="form-check-label" for="role-{{ role.id }}">{{ t("role." ~ role.key) }}</label></div>
+    {% endfor %}
+  </fieldset>
+  <button class="btn btn-primary" type="submit">{{ t("ui.admin.create") }}</button>
+</form>
+{% endblock %}

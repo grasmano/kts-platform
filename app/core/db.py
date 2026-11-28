@@ -51,6 +51,10 @@ def create_db_engine(settings: Settings, role: Role = "web") -> Engine:
         f"-c idle_in_transaction_session_timeout={settings.idle_in_transaction_timeout_ms} "
         "-c timezone=UTC"
     )
+    # The application acts as the restricted role kts_app: no DDL, journal append-only
+    # (SECURITY_BASELINE §9). Migrations keep the owner role. The name is validated in Settings.
+    if role != "migrate" and settings.db_app_role:
+        options += f" -c role={settings.db_app_role}"
     return create_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,

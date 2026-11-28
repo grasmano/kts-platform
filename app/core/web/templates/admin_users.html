@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% set active = "/admin/users" %}
+{% block content %}
+<h1 class="content__title">{{ t("ui.admin.users") }}</h1>
+<a class="btn btn-primary mb-3" href="/admin/users/new">{{ t("ui.admin.new_user") }}</a>
+<table class="table table-sm">
+  <thead><tr><th>{{ t("ui.auth.login") }}</th><th>{{ t("ui.admin.name") }}</th><th>{{ t("ui.admin.status") }}</th><th>{{ t("ui.admin.second_factor") }}</th><th>{{ t("ui.admin.last_login") }}</th><th>{{ t("ui.admin.last_failure") }}</th><th>{{ t("ui.admin.roles") }}</th></tr></thead>
+  <tbody>
+    {% for user in users %}
+    <tr>
+      <td><a href="/admin/users/{{ user.id }}">{{ user.login }}</a></td>
+      <td>{{ user.display_name }}</td>
+      <td>{% if not user.is_active %}{{ t("ui.admin.inactive") }}{% elif locked[user.id] %}{{ t("ui.admin.locked") }}{% else %}{{ t("ui.admin.active") }}{% endif %}</td>
+      <td>{% if user.totp_secret_enc %}{{ t("ui.admin.mfa_on") }}{% else %}{{ t("ui.admin.mfa_off") }}{% endif %}</td>
+      <td>{{ user.last_login_at | dt }}</td>
+      <td>{{ user.last_failed_at | dt }}</td>
+      <td>{% for role in roles[user.id] %}{{ t("role." ~ role) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

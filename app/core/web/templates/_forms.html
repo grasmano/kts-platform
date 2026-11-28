@@ -1,0 +1,6 @@
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
+{% macro messages(errors=None, error=None, notice=None) %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
+{% if errors %}<div class="alert alert-danger" role="alert"><ul class="mb-0">{% for e in errors %}<li>{{ t(e) }}</li>{% endfor %}</ul></div>{% endif %}
+{% if notice %}<div class="alert alert-success" role="status">{{ t(notice) }}</div>{% endif %}
+{% endmacro %}

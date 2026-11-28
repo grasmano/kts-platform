@@ -11,8 +11,9 @@
 </head>
 <body data-ui-text='{{ ui_text | tojson }}'>
   <header class="header navbar sticky-top">
-    <div class="d-flex align-items-center gap-3">
+    <div class="d-flex align-items-center gap-3 flex-wrap">
       <a class="header__title navbar-brand" href="/">{{ t("app.title") }}</a>
+      {% if auth and auth.state == "active" %}
       <nav class="nav nav-underline" aria-label="{{ t('ui.nav.label') }}">
         <a class="nav-link{% if active == 'home' %} active{% endif %}" href="/"{% if active == 'home' %} aria-current="page"{% endif %}>{{ t("ui.nav.home") }}</a>
         {% for module in modules %}
@@ -22,7 +23,11 @@
         <span class="nav-link" aria-disabled="true" title="{{ t('ui.module.planned') }}">{{ t(module.title_key) }}</span>
         {% endif %}
         {% endfor %}
+        {% for path, key in admin_links %}
+        <a class="nav-link{% if active == path %} active{% endif %}" href="{{ path }}"{% if active == path %} aria-current="page"{% endif %}>{{ t(key) }}</a>
+        {% endfor %}
       </nav>
+      {% endif %}
     </div>
     <div class="d-flex align-items-center gap-3">
       <span id="backend-status" class="backend-status" role="status" aria-live="polite">
@@ -36,6 +41,13 @@
         {% endfor %}
       </div>
       <button type="button" id="theme-toggle" class="btn btn-sm btn-outline-secondary">{{ t("ui.theme.dark") }}</button>
+      {% if auth and auth.state == "active" %}
+      <a class="btn btn-sm btn-outline-secondary" href="/account">{{ auth.display_name }}</a>
+      <form method="post" action="/logout" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-sm btn-outline-secondary">{{ t("ui.auth.logout") }}</button>
+      </form>
+      {% endif %}
     </div>
   </header>
   <main class="content container-fluid">

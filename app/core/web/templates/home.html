@@ -2,6 +2,12 @@
 {% set active = "home" %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.home.title") }}</h1>
+{% if welcome %}
+<div class="alert alert-info" role="status">
+  {% if previous_at %}{{ t("ui.auth.previous_login", at=previous_at | dt, ip=previous_ip or "—") }}{% else %}{{ t("ui.auth.first_login") }}{% endif %}{# gitleaks:allow: a date, not a key #}
+  {% if failures %} {{ t("ui.auth.failures_since", count=failures) }}{% endif %}
+</div>
+{% endif %}
 <p class="muted">{{ t("ui.home.intro") }}</p>
 <h2 class="h5 mt-4">{{ t("ui.home.modules") }}</h2>
 <div class="row g-3">

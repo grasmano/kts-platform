@@ -9,19 +9,38 @@ the database tests, it never skips them.
 import os
 from collections.abc import Iterator
 
+import psycopg
 import pytest
+from psycopg import sql
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
 
 from app.core.config import Settings
 from app.core.db import SCHEMAS, create_db_engine, database_is_ready, upgrade_database
+from app.core.security.totp import new_key
 
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://kts:kts-dev-only@127.0.0.1:55432/kts_test"
+# The application's own login: not a superuser, a member of kts_app (SECURITY_BASELINE §9).
+APP_LOGIN = "kts_web"
+# The same cluster serves the dev database: the login shares the dev password (not a secret).
+APP_LOGIN_PASSWORD = os.environ.get("KTS_DEV_APP_DB_PASSWORD", "kts-app-dev-only")
 
 
-def test_settings() -> Settings:
+# A throwaway key ring for tests only: two versions, "t2" current, "t1" readable (rotation).
+TEST_TOTP_KEYS = f"t2:{new_key()},t1:{new_key()}"
+TEST_ORIGIN = "https://testserver"
+
+
+def test_settings(**overrides: object) -> Settings:
     url = os.environ.get("KTS_TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
-    return Settings(environment="test", database_url=SecretStr(url))
+    values: dict[str, object] = {
+        "environment": "test",
+        "database_url": SecretStr(url),
+        "totp_keys": SecretStr(TEST_TOTP_KEYS),
+        "public_origin": TEST_ORIGIN,
+    }
+    values.update(overrides)
+    return Settings(**values)  # type: ignore[arg-type]
 
 
 test_settings.__test__ = False  # type: ignore[attr-defined]  # a helper, not a test
@@ -61,6 +80,19 @@ def migrated_engine(settings: Settings) -> Iterator[Engine]:
         )
     reset_schemas(engine)
     upgrade_database(engine)
+    with engine.begin() as connection:
+        exists = connection.scalar(
+            text("SELECT 1 FROM pg_roles WHERE rolname = :n"), {"n": APP_LOGIN}
+        )
+        if not exists:
+            # DDL takes no bind parameters: the password goes in as a literal quoted by the
+            # driver, so a quote or backslash in it is safe.
+            statement = sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE kts_app").format(
+                sql.Identifier(APP_LOGIN), sql.Literal(APP_LOGIN_PASSWORD)
+            )
+            driver = connection.connection.driver_connection
+            assert isinstance(driver, psycopg.Connection)
+            driver.execute(statement)
     yield engine
     engine.dispose()
 
@@ -69,5 +101,11 @@ def migrated_engine(settings: Settings) -> Iterator[Engine]:
 def engine(migrated_engine: Engine) -> Iterator[Engine]:
     """A migrated database with empty tables for each test."""
     with migrated_engine.begin() as connection:
-        connection.execute(text("TRUNCATE core.job_run RESTART IDENTITY"))
+        connection.execute(
+            text(
+                "TRUNCATE core.job_run, core.app_user, core.user_session, core.user_role, "
+                "core.auth_token, core.recovery_code, core.login_attempt, core.audit_log, "
+                "core.setting_version RESTART IDENTITY CASCADE"
+            )
+        )
     yield migrated_engine

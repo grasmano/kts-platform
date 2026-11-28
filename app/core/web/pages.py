@@ -1,0 +1,131 @@
+"""Page rendering shared by all shell and module pages.
+
+Every page gets: the language and ``t``, the module navigation filtered by permissions, the
+signed-in user (or none), the CSRF token for its forms, and the texts its script needs.
+"""
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Final
+from zoneinfo import ZoneInfo
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+
+from app.core.auth.deps import PRELOGIN_CSRF_COOKIE, SESSION_COOKIE, AuthContext
+from app.core.auth.permissions import (
+    ADMIN_AREA,
+    CORE_AUDIT_LOG,
+    CORE_INTEGRATIONS,
+    CORE_SETTINGS,
+    CORE_USERS,
+)
+from app.core.config import Language
+from app.core.errors import request_language
+from app.core.i18n import LANGUAGES, template, translate
+from app.core.modules import ModuleEntry
+from app.core.security import tokens
+
+WEB_DIR: Final = Path(__file__).resolve().parent
+STATIC_DIR: Final = WEB_DIR / "static"
+TEMPLATES: Final = Jinja2Templates(directory=WEB_DIR / "templates")
+# Business dates and times are shown in Europe/Tallinn (D-21); storage stays UTC.
+BUSINESS_TZ: Final = ZoneInfo("Europe/Tallinn")
+
+
+def format_datetime(value: datetime | None) -> str:
+    if value is None:
+        return "—"
+    return value.astimezone(BUSINESS_TZ).strftime("%d.%m.%Y %H:%M")
+
+
+TEMPLATES.env.filters["dt"] = format_datetime
+
+SCRIPT_TEXT_KEYS: Final = (
+    "ui.backend.checking",
+    "ui.backend.ok",
+    "ui.backend.down",
+    "ui.backend.unreachable",
+    "ui.theme.dark",
+    "ui.theme.light",
+)
+
+ADMIN_LINKS: Final = (
+    (CORE_USERS, "/admin/users", "ui.admin.users"),
+    (CORE_AUDIT_LOG, "/admin/audit", "ui.admin.audit"),
+    (CORE_SETTINGS, "/admin/settings", "ui.admin.settings"),
+    (CORE_INTEGRATIONS, "/admin/errors", "ui.admin.errors"),
+)
+
+NO_STORE: Final = {"Cache-Control": "no-store"}
+
+
+def context(request: Request, **extra: Any) -> dict[str, Any]:
+    language: Language = request_language(request)
+    auth: AuthContext | None = getattr(request.state, "auth", None)
+    modules: list[ModuleEntry] = list(getattr(request.app.state, "modules", []))
+    permissions = auth.permissions if auth else frozenset()
+
+    def t(key: str, **params: Any) -> str:
+        return translate(key, language, **params)
+
+    csrf = auth.current_csrf() if auth else getattr(request.state, "prelogin_csrf", None)
+    return {
+        "lang": language,
+        "languages": LANGUAGES,
+        "t": t,
+        "modules": modules if auth and auth.state == "active" else [],
+        "auth": auth,
+        "permissions": permissions,
+        "admin_links": [
+            (path, key) for permission, path, key in ADMIN_LINKS if permission in permissions
+        ],
+        "show_admin": bool(ADMIN_AREA & permissions),
+        "csrf_token": csrf,
+        "ui_text": {key: template(key, language) for key in SCRIPT_TEXT_KEYS},
+        **extra,
+    }
+
+
+def render(request: Request, name: str, status_code: int = 200, **extra: Any) -> HTMLResponse:
+    response = TEMPLATES.TemplateResponse(
+        request, name, context(request, **extra), status_code=status_code, headers=NO_STORE
+    )
+    prelogin = getattr(request.state, "prelogin_csrf_new", None)
+    if prelogin:
+        set_cookie(response, PRELOGIN_CSRF_COOKIE, prelogin, max_age=3600)
+    return response
+
+
+def ensure_prelogin_csrf(request: Request) -> None:
+    """Pages shown before sign-in carry a double-submit CSRF token (SECURITY §7)."""
+    current = request.cookies.get(PRELOGIN_CSRF_COOKIE)
+    if current and 20 <= len(current) <= 128:
+        request.state.prelogin_csrf = current
+        return
+    value = tokens.new_token()
+    request.state.prelogin_csrf = value
+    request.state.prelogin_csrf_new = value
+
+
+def set_cookie(response: Response, name: str, value: str, max_age: int | None = None) -> None:
+    # __Host- prefix: Secure, Path=/, no Domain (SECURITY §4).
+    response.set_cookie(
+        name, value, max_age=max_age, path="/", secure=True, httponly=True, samesite="lax"
+    )
+
+
+def set_session_cookie(response: Response, raw_token: str) -> None:
+    set_cookie(response, SESSION_COOKIE, raw_token)
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+
+
+def redirect(path: str) -> RedirectResponse:
+    # Only our own paths: never redirect to a value taken from the request.
+    if not path.startswith("/") or path.startswith("//"):
+        path = "/"
+    return RedirectResponse(path, status_code=303, headers=NO_STORE)
