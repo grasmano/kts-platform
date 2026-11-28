@@ -42,3 +42,5 @@
 | 2026-11-28 | `2026-11-28-wp2-security-verify-5-request.md` — фокус цикла 5 (владелец 28.11.2026: `gpt-6.2-sol`, high) | — |
 | 2026-11-28 | `2026-11-28-wp2-security-verify-5.md` — WP2, цикл 5 (`gpt-6.2-sol`, high, CLI 0.172.0, база `9ffbe4f`) | CHANGES REQUESTED: 3 из 4 закрыты, 1 частично; 3 [P1] (загрузка XLSX), 1 [P2]; исправлено |
 | 2026-11-28 | `2026-11-28-wp2-security-verify-6-request.md` — фокус цикла 6 (владелец 28.11.2026: `gpt-6.2-sol`, high) | — |
+| 2026-11-28 | `2026-11-28-wp2-security-verify-6.md` — WP2, цикл 6 (`gpt-6.2-sol`, high, CLI 0.172.0, база `9ffbe4f`) | NEEDS OWNER DECISION: 3 из 4 закрыты, 1 частично; 3 [P1] — только ресурсы XLSX (Codex рекомендует перенос в WP3); исправлено |
+| 2026-11-28 | `2026-11-28-wp2-security-verify-7-request.md` — фокус цикла 7 (владелец 28.11.2026: `gpt-6.2-sol`, high; последний цикл WP2, затем закрытие и перенос ресурсов XLSX в WP3) | — |

@@ -595,8 +595,95 @@ def test_counting_elements_keeps_memory_flat() -> None:
     with zipfile.ZipFile(io.BytesIO(stored.getvalue())) as archive:
         tracemalloc.start()
         try:
-            assert files._count_elements(archive, "xl/sharedStrings.xml", "si", 10) == 1
+            units = files._check_xml_budget(
+                archive, "xl/sharedStrings.xml", "si", 10, 1_000_000, 10
+            )
+            assert units == 1
             _current, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
     assert peak < 5 * 1024 * 1024
+
+
+# --- verification cycle 6: roles and element budgets before openpyxl builds anything
+
+
+def test_a_member_in_two_roles_gets_the_strictest_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The sheet's target is also the stylesheet, which openpyxl reads whole by its fixed name:
+    # being a worksheet must not exempt it from the limit of parts read whole.
+    def sheet_is_the_stylesheet(data: bytes) -> bytes:
+        source = zipfile.ZipFile(io.BytesIO(data))
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "xl/_rels/workbook.xml.rels":
+                    content = content.replace(b"worksheets/sheet1.xml", b"styles.xml")
+                target.writestr(name, content)
+        return out.getvalue()
+
+    monkeypatch.setattr(files, "MAX_PART_BYTES", PART_LIMIT)
+    data = sheet_is_the_stylesheet(padded(with_strings_and_styles(), "xl/styles.xml", PART_LIMIT))
+    forbid_from(monkeypatch, "read_properties")
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def with_strings(strings_xml: str) -> bytes:
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    data = with_strings_and_styles()
+    source = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "xl/sharedStrings.xml":
+                content = f'<sst xmlns="{main}">{strings_xml}</sst>'.encode()
+            target.writestr(name, content)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("budget", "strings_xml"),
+    [
+        # One shared string with many runs: openpyxl holds its whole subtree until it ends.
+        ("MAX_ELEMENTS_PER_STRING", "<si>" + "<r><t>a</t></r>" * 10 + "</si>"),
+        # Elements outside any shared string: openpyxl's iterparse never releases them.
+        ("MAX_ELEMENTS_OUTSIDE_STRINGS", "<si><t>a</t></si>" + "<x/>" * 10),
+    ],
+)
+def test_the_shared_strings_xml_is_bounded_before_they_are_read(
+    monkeypatch: pytest.MonkeyPatch, budget: str, strings_xml: str
+) -> None:
+    check_xlsx_upload("ok.xlsx", with_strings(strings_xml))  # the control passes
+    monkeypatch.setattr(files, budget, 5)
+    forbid_from(monkeypatch, "read_strings")
+    assert code_of("x.xlsx", with_strings(strings_xml)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+@pytest.mark.parametrize(
+    ("setting", "sheet"),
+    [
+        # Elements before sheetData: openpyxl keeps them while it looks for the dimension.
+        (
+            ("MAX_ELEMENTS_OUTSIDE_ROWS", 5),
+            sparse_sheet('<row r="1"><c r="A1"><v>1</v></c></row>').replace(
+                b"<sheetData>", b'<x:pad xmlns:x="urn:pad"/>' * 10 + b"<sheetData>"
+            ),
+        ),
+        # One row with many cells: held together until the row ends.
+        (
+            ("MAX_ELEMENTS_PER_ROW", 5),
+            sparse_sheet('<row r="1">' + "<c><v>1</v></c>" * 10 + "</row>"),
+        ),
+        # Physical rows past the limit.
+        (("MAX_ROWS", 5), sheet_rows(10)),
+    ],
+)
+def test_a_worksheet_is_bounded_before_openpyxl_opens_it(
+    monkeypatch: pytest.MonkeyPatch, setting: tuple[str, int], sheet: bytes
+) -> None:
+    data = package("worksheets/sheet1.xml", {"xl/worksheets/sheet1.xml": sheet})
+    check_xlsx_upload("ok.xlsx", data)  # the control passes
+    monkeypatch.setattr(files, *setting)
+    forbid_from(monkeypatch, "read_properties")  # also read_worksheets, which opens the sheets
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
