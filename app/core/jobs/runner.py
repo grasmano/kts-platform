@@ -18,6 +18,7 @@ import hashlib
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Final
 
 from sqlalchemy import Engine, func, select, text, update
@@ -272,7 +273,7 @@ class Worker:
             raise AppError(ErrorCode.JOB_ABANDONED)
 
     def _finish(
-        self, job_id: int, status: JobStatus, code: ErrorCode | None, step: str | None
+        self, job_id: int, status: JobStatus, code: StrEnum | None, step: str | None
     ) -> bool:
         """Close a ``running`` job. A job already closed elsewhere is left as it is.
 

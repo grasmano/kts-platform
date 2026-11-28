@@ -8,7 +8,7 @@
 - A denial (403) is written in its own transaction: the request's own work is rolled back.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -45,6 +45,28 @@ DETAIL_KEYS: Final[dict[str, frozenset[str]]] = {
     "core.mfa_reset_all": frozenset({"count"}),
 }
 
+# Allowed detail keys of module actions, per (module, action). Registered by the composition
+# root (``app.main``): the core imports no module (D-06).
+_MODULE_DETAIL_KEYS: dict[tuple[str, str], frozenset[str]] = {}
+
+
+def register_detail_keys(module: str, actions: Mapping[str, Iterable[str]]) -> None:
+    if module == "core":
+        raise ValueError("core actions are defined in DETAIL_KEYS")
+    for action, keys in actions.items():
+        allowed = frozenset(keys)
+        known = _MODULE_DETAIL_KEYS.get((module, action))
+        if known is not None and known != allowed:
+            raise ValueError(f"{module}:{action} is already registered differently")
+        _MODULE_DETAIL_KEYS[(module, action)] = allowed
+
+
+def allowed_keys(module: str, action: str) -> frozenset[str]:
+    if module == "core":
+        return DETAIL_KEYS.get(action, frozenset())
+    return _MODULE_DETAIL_KEYS.get((module, action), frozenset())
+
+
 # Keys whose values are money or prices: only the fact of a change is journalled.
 FINANCIAL_KEYS: Final = frozenset(
     {"purchase_price", "fifo_cost", "unit_cost", "amount", "total", "price", "cost"}
@@ -76,8 +98,10 @@ def _clean(value: Any) -> Any:
     return str(value)[:256]
 
 
-def filter_details(action: str, details: Mapping[str, Any] | None) -> dict[str, Any]:
-    allowed = DETAIL_KEYS.get(action, frozenset())
+def filter_details(
+    action: str, details: Mapping[str, Any] | None, module: str = "core"
+) -> dict[str, Any]:
+    allowed = allowed_keys(module, action)
     kept: dict[str, Any] = {}
     dropped = 0
     for key, value in (details or {}).items():
@@ -113,7 +137,7 @@ def write(
             outcome=outcome,
             ip=actor.ip,
             request_id=actor.request_id,
-            details=filter_details(action, details),
+            details=filter_details(action, details, module),
         )
     )
 

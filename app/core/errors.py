@@ -66,10 +66,47 @@ HTTP_STATUS: dict[ErrorCode, int] = {
 }
 
 
-class AppError(Exception):
-    """An expected failure with a catalogued, user-facing explanation."""
+# Codes of the modules: value -> (HTTP status, catalogue key prefix). Registered by the
+# composition root (``app.main``): the core imports no module (D-06).
+_MODULE_CODES: dict[str, tuple[int, str]] = {}
 
-    def __init__(self, code: ErrorCode, **params: Any) -> None:
+
+def register_error_codes(statuses: Mapping[StrEnum, int], key_prefix: str) -> None:
+    """Make a module's codes known to the error handler. Only codes outside the core range are
+    registered; a module enum member with a core value is that core code."""
+    core_values = {code.value for code in ErrorCode}
+    for code, status in statuses.items():
+        if code.value in core_values:
+            raise ValueError(f"{code.value} is a core code")
+        known = _MODULE_CODES.get(code.value)
+        if known is not None and known != (status, key_prefix):
+            raise ValueError(f"{code.value} is already registered differently")
+        _MODULE_CODES[code.value] = (status, key_prefix)
+
+
+def _resolve(code: StrEnum) -> tuple[str, int, str]:
+    """The code value, HTTP status and catalogue key prefix of any code. An unregistered code is
+    reported as an internal error rather than with a text nobody wrote."""
+    try:
+        core = ErrorCode(code.value)
+    except ValueError:
+        entry = _MODULE_CODES.get(code.value)
+        if entry is None:
+            logger.error("error.code_unregistered", extra={"error_code": "E1000"})
+            return ErrorCode.INTERNAL.value, HTTP_STATUS[ErrorCode.INTERNAL], ""
+        return code.value, entry[0], entry[1]
+    return core.value, HTTP_STATUS[core], ""
+
+
+def http_status(code: StrEnum) -> int:
+    return _resolve(code)[1]
+
+
+class AppError(Exception):
+    """An expected failure with a catalogued, user-facing explanation. The code is a core
+    ``ErrorCode`` or a module code registered with ``register_error_codes``."""
+
+    def __init__(self, code: StrEnum, **params: Any) -> None:
         # The exception text is the code only, so it is safe to reach the technical log.
         super().__init__(code.value)
         self.code = code
@@ -83,11 +120,12 @@ class ErrorView:
     hint: str
 
 
-def describe(code: ErrorCode, language: Language, **params: Any) -> ErrorView:
+def describe(code: StrEnum, language: Language, **params: Any) -> ErrorView:
+    value, _status, prefix = _resolve(code)
     return ErrorView(
-        code=code.value,
-        message=translate(f"error.{code.value}.message", language, **params),
-        hint=translate(f"error.{code.value}.hint", language, **params),
+        code=value,
+        message=translate(f"{prefix}error.{value}.message", language, **params),
+        hint=translate(f"{prefix}error.{value}.hint", language, **params),
     )
 
 
@@ -108,7 +146,7 @@ def wants_html(request: Request) -> bool:
 
 def error_response(
     request: Request,
-    code: ErrorCode,
+    code: StrEnum,
     extra_headers: Mapping[str, str] | None = None,
     **params: Any,
 ) -> Response:
@@ -116,10 +154,10 @@ def error_response(
     headers = {**(extra_headers or {}), "Cache-Control": "no-store"}
     renderer = getattr(request.app.state, "html_error_renderer", None)
     if renderer is not None and wants_html(request):
-        page: Response = renderer(request, view, HTTP_STATUS[code], headers)
+        page: Response = renderer(request, view, http_status(code), headers)
         return page
     return JSONResponse(
-        status_code=HTTP_STATUS[code],
+        status_code=http_status(code),
         content={"error": {"code": view.code, "message": view.message, "hint": view.hint}},
         headers=headers,
     )

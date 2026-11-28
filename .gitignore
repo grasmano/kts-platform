@@ -47,3 +47,6 @@ dist/
 .vscode/
 .codex/
 .claude/settings.local.json
+
+# Module data in development (uploaded files, saved NBP answers): never in Git.
+var/

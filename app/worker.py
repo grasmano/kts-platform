@@ -21,8 +21,12 @@ from app.core.config import get_settings
 from app.core.db import create_db_engine
 from app.core.jobs import JobContext, JobRegistry, Worker
 from app.core.logging import configure_logging
+from app.modules import logistics_audit
 
 logger = logging.getLogger(__name__)
+
+# The modules' error codes, texts and journal keys (D-06: the core imports no module).
+logistics_audit.register()
 
 
 class JobWorker(Protocol):

@@ -70,8 +70,9 @@ def settings() -> Settings:
 
 
 @pytest.fixture(scope="session")
-def migrated_engine(settings: Settings) -> Iterator[Engine]:
-    engine = create_db_engine(settings, "migrate")
+def migrated_engine() -> Iterator[Engine]:
+    # Not the ``settings`` fixture: a module's tests may define their own ``settings``.
+    engine = create_db_engine(test_settings(), "migrate")
     if not database_is_ready(engine):
         pytest.fail(
             "PostgreSQL test database is not reachable: start it with "

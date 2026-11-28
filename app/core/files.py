@@ -26,6 +26,7 @@ Exports: every text cell that a spreadsheet would read as a formula is written a
 """
 
 import io
+import warnings
 import zipfile
 from collections.abc import Iterable, Sequence
 from typing import Any, Final
@@ -85,6 +86,7 @@ READ_WHOLE_BY_NAME: Final = frozenset(
     {ARC_CONTENT_TYPES, ARC_ROOT_RELS, ARC_CORE, ARC_APP, ARC_CUSTOM, ARC_STYLE, ARC_THEME}
 )
 FORMULA_PREFIXES: Final = ("=", "+", "-", "@", "\t", "\r")
+DATA_VALIDATION_WARNING: Final = "Data Validation extension is not supported"
 
 
 def check_xlsx_upload(name: str, data: bytes, max_bytes: int = MAX_UPLOAD_BYTES) -> None:
@@ -283,6 +285,21 @@ def _chartsheet_parts(
 
 def _check_sheets_and_rows(data: bytes, archive: zipfile.ZipFile) -> None:
     """Sheets and rows as the importers' reader sees them (see the module docstring)."""
+    try:
+        with warnings.catch_warnings():
+            # Real order sheets carry an Excel 2010 data-validation list, which openpyxl reports
+            # it drops; it restricts typing in Excel and changes no stored value.
+            warnings.filterwarnings("ignore", message=DATA_VALIDATION_WARNING, category=UserWarning)
+            _read_book(data, archive)
+    except AppError:
+        raise
+    except DefusedXmlException as exc:
+        raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
+    except Exception as exc:  # any reader failure: not a workbook that can be read
+        raise AppError(ErrorCode.NOT_A_WORKBOOK) from exc
+
+
+def _read_book(data: bytes, archive: zipfile.ZipFile) -> None:
     book: Any = None
     try:
         book = _load_book(data, archive)
@@ -292,12 +309,6 @@ def _check_sheets_and_rows(data: bytes, archive: zipfile.ZipFile) -> None:
         read = 0
         for sheet in sheets:
             read += _rows_read(sheet, MAX_ROWS - read)
-    except AppError:
-        raise
-    except DefusedXmlException as exc:
-        raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
-    except Exception as exc:  # any reader failure: not a workbook that can be read
-        raise AppError(ErrorCode.NOT_A_WORKBOOK) from exc
     finally:
         if book is not None:
             book.close()

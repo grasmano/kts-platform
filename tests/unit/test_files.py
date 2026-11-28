@@ -37,7 +37,9 @@ def zip_with(entries: dict[str, bytes]) -> bytes:
 def code_of(name: str, data: bytes, **kwargs: int) -> ErrorCode:
     with pytest.raises(AppError) as caught:
         check_xlsx_upload(name, data, **kwargs)
-    return caught.value.code
+    code = caught.value.code
+    assert isinstance(code, ErrorCode)  # the platform's check raises platform codes
+    return code
 
 
 def test_a_real_workbook_passes() -> None:

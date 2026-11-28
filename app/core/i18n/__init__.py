@@ -21,12 +21,37 @@ LANGUAGES: Final[tuple[Language, ...]] = get_args(Language)
 logger = logging.getLogger(__name__)
 
 
-@cache
-def load_catalog(language: Language) -> dict[str, str | None]:
-    path = CATALOG_DIR / f"{language}.json"
+# Module catalogues: key prefix -> directory with ``<language>.json``. Registered by the
+# composition root (``app.main``): the core imports no module (D-06).
+_MODULE_CATALOGS: dict[str, Path] = {}
+
+
+def register_catalog(prefix: str, directory: Path) -> None:
+    """Add a module's catalogue: its keys are looked up as ``<prefix><key>``."""
+    if not prefix.endswith(".") or prefix.startswith("."):
+        raise ValueError("a catalogue prefix ends with a dot, like 'logistics_audit.'")
+    known = _MODULE_CATALOGS.get(prefix)
+    if known is not None and known != directory:
+        raise ValueError(f"catalogue prefix {prefix} is already registered")
+    _MODULE_CATALOGS[prefix] = directory
+    load_catalog.cache_clear()
+
+
+def _read(path: Path) -> dict[str, str | None]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"catalogue {path.name} must be a JSON object")
+    return data
+
+
+@cache
+def load_catalog(language: Language) -> dict[str, str | None]:
+    data = _read(CATALOG_DIR / f"{language}.json")
+    for prefix, directory in _MODULE_CATALOGS.items():
+        for key, value in _read(directory / f"{language}.json").items():
+            if prefix + key in data:
+                raise ValueError(f"catalogue key {prefix + key} is defined twice")
+            data[prefix + key] = value
     return data
 
 

@@ -30,6 +30,10 @@ from app.core.web.admin_routes import router as admin_router
 from app.core.web.auth_routes import router as auth_router
 from app.core.web.routes import STATIC_DIR
 from app.core.web.routes import router as shell_router
+from app.modules import logistics_audit
+
+# The modules' error codes, texts and journal keys (D-06: the core imports no module).
+logistics_audit.register()
 
 # Navigation entries. ``available`` turns true when the module's gate is delivered.
 MODULES: tuple[ModuleEntry, ...] = (

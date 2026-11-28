@@ -10,8 +10,10 @@ from sqlalchemy import Engine, text
 
 import app.core.audit.models  # registers core tables on Base.metadata
 import app.core.auth.models
-import app.core.jobs.models  # noqa: F401
+import app.core.jobs.models
+import app.modules.logistics_audit.models  # noqa: F401  (registers the module's tables)
 from app.core.db import CORE_SCHEMA, Base
+from app.modules.logistics_audit.db import Base as LogisticsAuditBase
 
 config = context.config
 
@@ -25,7 +27,8 @@ def run_migrations_online() -> None:
         connection.commit()
         context.configure(
             connection=connection,
-            target_metadata=Base.metadata,
+            # One metadata per declarative base: the core's and each module's (own schema).
+            target_metadata=[Base.metadata, LogisticsAuditBase.metadata],
             include_schemas=True,
             version_table_schema=CORE_SCHEMA,
             compare_type=True,
