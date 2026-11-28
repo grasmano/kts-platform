@@ -91,7 +91,11 @@ def lock_user(db: Session, user_id: int) -> User | None:
     return db.get(User, user_id, with_for_update=True, populate_existing=True)
 
 
-LINKS_LOCK_CLASS: Final = 7301  # advisory lock class: the one-time links of one user
+def _links_key(user_id: int) -> int:
+    """A 64-bit advisory lock key for the links of one user: the full BIGINT id range fits, and
+    the namespace keeps it apart from the per-IP quota keys."""
+    digest = hashlib.sha256(f"kts.auth.links:{user_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
 
 
 def lock_user_links(db: Session, user_id: int) -> None:
@@ -99,9 +103,7 @@ def lock_user_links(db: Session, user_id: int) -> None:
     transaction ends. Taken first, before any row: a link issued by a parallel reset after this
     request started is then never locked crosswise with it (row locks alone cannot cover a
     token that did not exist yet). Order everywhere: this lock, tokens, user, sessions."""
-    db.execute(
-        text("SELECT pg_advisory_xact_lock(:cls, :uid)"), {"cls": LINKS_LOCK_CLASS, "uid": user_id}
-    )
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _links_key(user_id)})
 
 
 def lock_for_token_change(db: Session, user_id: int) -> User | None:

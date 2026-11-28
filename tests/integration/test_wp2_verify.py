@@ -660,3 +660,14 @@ def test_issuing_and_using_links_of_one_user_wait_for_one_lock(
         for thread in threads:
             thread.join(30)
     assert not any(thread.is_alive() for thread in threads)
+
+
+# --- verification cycle 5 (docs/reviews/2026-11-28-wp2-security-verify-5.md)
+
+
+@pytest.mark.parametrize("user_id", [1, 2**31, 2**63 - 1])
+def test_the_link_lock_takes_the_full_bigint_id_range(engine: Engine, user_id: int) -> None:
+    # core.app_user.id is BIGINT: the advisory key must not be limited to 32 bits.
+    with Session(engine) as db:
+        service.lock_user_links(db, user_id)
+        db.rollback()

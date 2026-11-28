@@ -2,9 +2,11 @@
 
 import io
 import time
+import tracemalloc
 import zipfile
 
 import openpyxl
+import openpyxl.reader.excel
 import pytest
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
@@ -472,20 +474,129 @@ def test_the_package_with_strings_and_styles_passes_and_reads_its_string() -> No
         book.close()
 
 
-@pytest.mark.parametrize(
-    ("limit", "value"),
-    [("MAX_SHARED_STRINGS", 0), ("MAX_SHARED_STRINGS_BYTES", 10), ("MAX_PART_BYTES", 100)],
-)
-def test_parts_loaded_whole_are_bounded_before_they_are_loaded(
-    monkeypatch: pytest.MonkeyPatch, limit: str, value: int
-) -> None:
-    monkeypatch.setattr(files, limit, value)
+def padded(data: bytes, member: str, size: int) -> bytes:
+    """The package with ``member`` grown to more than ``size`` bytes (an XML comment at the end,
+    or plain bytes for a non-XML member), everything else unchanged."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == member:
+                filler = b"x" * (size + 1)
+                content += b"<!--" + filler + b"-->" if name.endswith((".xml", ".rels")) else filler
+            target.writestr(name, content)
+        if member not in source.namelist():
+            target.writestr(member, b"x" * (size + 1))
+    return out.getvalue()
+
+
+STEPS = ("read_strings", "read_workbook", "read_properties", "read_worksheets")
+
+
+def forbid_from(monkeypatch: pytest.MonkeyPatch, first: str) -> None:
+    """Every load step from ``first`` on fails the test if it starts."""
+    reader = openpyxl.reader.excel.ExcelReader
+    for step in STEPS[STEPS.index(first) :]:
+
+        def started(*_args: object, step: str = step) -> None:
+            raise AssertionError(f"{step} started before the limit was checked")
+
+        monkeypatch.setattr(reader, step, started)
     monkeypatch.setattr(files, "apply_stylesheet", no_stylesheet)
-    assert code_of("x.xlsx", with_strings_and_styles()) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+PART_LIMIT = 4000  # above every part of the test package, below a padded one
+
+
+@pytest.mark.parametrize(
+    ("setting", "member", "not_started"),
+    [
+        # The shared strings are bounded before openpyxl reads them.
+        (("MAX_SHARED_STRINGS", 0), None, "read_strings"),
+        (("MAX_SHARED_STRINGS_BYTES", 10), None, "read_strings"),
+        # The workbook and its relationships before the workbook is read.
+        (("MAX_PART_BYTES", PART_LIMIT), "xl/workbook.xml", "read_strings"),
+        (("MAX_PART_BYTES", PART_LIMIT), "xl/_rels/workbook.xml.rels", "read_strings"),
+        # Every other member, XML or not, before properties, stylesheet and sheets are read.
+        (("MAX_PART_BYTES", PART_LIMIT), "xl/styles.xml", "read_properties"),
+        (("MAX_PART_BYTES", PART_LIMIT), "docProps/core.xml", "read_properties"),
+        (("MAX_PART_BYTES", PART_LIMIT), "xl/media/image1.png", "read_properties"),
+    ],
+)
+def test_each_limit_is_checked_before_its_load_step_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    setting: tuple[str, int],
+    member: str | None,
+    not_started: str,
+) -> None:
+    name, value = setting
+    data = with_strings_and_styles()
+    check_xlsx_upload("ok.xlsx", data)  # the control passes
+    monkeypatch.setattr(files, name, value)
+    if member is not None:
+        check_xlsx_upload("ok.xlsx", data)  # ...also under the lowered part limit
+        data = padded(data, member, PART_LIMIT)
+    forbid_from(monkeypatch, not_started)
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
 
 
 def test_too_many_sheets_are_refused_before_the_stylesheet_is_loaded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(files, "apply_stylesheet", no_stylesheet)
+    forbid_from(monkeypatch, "read_properties")
     assert code_of("x.xlsx", styled_workbook(21)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def with_chartsheet(chartsheet_size: int) -> bytes:
+    """A worksheet and a chartsheet; openpyxl reads a chartsheet whole, also in read-only."""
+    data = with_strings_and_styles()
+    source = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    chart = f'<chartsheet xmlns="{main}"><!--{"x" * chartsheet_size}--></chartsheet>'
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "xl/workbook.xml":
+                content = content.replace(
+                    b"</sheets>", b'<sheet name="C" sheetId="2" r:id="rId9"/></sheets>'
+                )
+            if name == "xl/_rels/workbook.xml.rels":
+                content = content.replace(
+                    b"</Relationships>",
+                    f'<Relationship Id="rId9" Type="{REL}/chartsheet" '
+                    'Target="chartsheets/sheet1.xml"/></Relationships>'.encode(),
+                )
+            target.writestr(name, content)
+        target.writestr("xl/chartsheets/sheet1.xml", chart)
+        # openpyxl 3.1.5 fails on a chartsheet without relationships.
+        target.writestr(
+            "xl/chartsheets/_rels/sheet1.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
+        )
+    return out.getvalue()
+
+
+def test_a_chartsheet_is_bounded_like_any_part_read_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files, "MAX_PART_BYTES", PART_LIMIT)
+    check_xlsx_upload("ok.xlsx", with_chartsheet(10))  # the control passes
+    forbid_from(monkeypatch, "read_properties")
+    assert code_of("x.xlsx", with_chartsheet(PART_LIMIT)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_counting_elements_keeps_memory_flat() -> None:
+    # One shared string with half a million child elements: a tree would keep them all.
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    strings = f'<sst xmlns="{main}"><si>{"<r/>" * 500_000}</si></sst>'.encode()
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("xl/sharedStrings.xml", strings)
+    with zipfile.ZipFile(io.BytesIO(stored.getvalue())) as archive:
+        tracemalloc.start()
+        try:
+            assert files._count_elements(archive, "xl/sharedStrings.xml", "si", 10) == 1
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    assert peak < 5 * 1024 * 1024

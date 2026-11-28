@@ -29,9 +29,12 @@ import zipfile
 from collections.abc import Iterable, Sequence
 from typing import Any, Final
 from xml.etree.ElementTree import Element, ParseError
+from xml.sax import SAXException
+from xml.sax.handler import ContentHandler
 
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as SafeElementTree
+from defusedxml import sax as SafeSax
 from openpyxl import Workbook
 from openpyxl.packaging import relationship as openpyxl_relationship
 from openpyxl.reader import excel as openpyxl_excel
@@ -154,11 +157,12 @@ def _load_book(data: bytes, archive: zipfile.ZipFile) -> Any:
     declared = list(reader.parser.find_sheets())
     if len(declared) > MAX_SHEETS:
         raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
-    # Everything else openpyxl parses whole (stylesheet, properties, ...) is size-bounded; only
-    # the sheets, streamed and counted below, and the shared strings, counted above, may be big.
-    streamed = {rel.target for _sheet, rel in declared} | {strings_path}
+    # Only worksheets are streamed (and counted below); the shared strings have their own limit.
+    # Every other member, whatever its name, may be read whole — stylesheet, properties, theme,
+    # a chartsheet with its drawings, charts and images — and is size-bounded before any is.
+    streamed = {rel.target for _sheet, rel in declared if "chartsheet" not in rel.Type}
     for info in archive.infolist():
-        if info.filename not in streamed and info.filename.endswith((".xml", ".rels")):
+        if info.filename not in streamed and info.filename != strings_path:
             _check_part_size(archive, info.filename, MAX_PART_BYTES)
     reader.read_properties()
     reader.read_custom()
@@ -210,23 +214,32 @@ def _rows_read(sheet: Any, remaining: int) -> int:
     return max(yielded, reported)
 
 
+class _ElementCounter(ContentHandler):
+    def __init__(self, tag: str, remaining: int) -> None:
+        super().__init__()
+        self.tag = tag
+        self.remaining = remaining
+        self.count = 0
+
+    def startElement(self, name: str, attrs: Any) -> None:  # the SAX API
+        if name.rsplit(":", 1)[-1] == self.tag:
+            self.count += 1
+            if self.count > self.remaining:
+                raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+
+
 def _count_elements(archive: zipfile.ZipFile, part: str, tag: str, remaining: int) -> int:
-    """Elements ``tag`` of one part (sheet rows, shared strings), streamed, without reading
-    their content; refused past ``remaining``."""
-    count = 0
+    """Elements ``tag`` of one part (sheet rows, shared strings), counted from SAX events: no
+    tree is built, so memory stays flat whatever the part holds; refused past ``remaining``."""
+    counter = _ElementCounter(tag, remaining)
     with archive.open(part) as handle:
         try:
-            for _event, element in SafeElementTree.iterparse(handle, events=("end",)):
-                if element.tag.rsplit("}", 1)[-1] == tag:
-                    count += 1
-                    if count > remaining:
-                        raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
-                element.clear()
+            SafeSax.parse(handle, counter)
         except DefusedXmlException as exc:
             raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
-        except (ParseError, LookupError, ValueError) as exc:
+        except (SAXException, LookupError, ValueError) as exc:
             raise AppError(ErrorCode.NOT_A_WORKBOOK) from exc
-    return count
+    return counter.count
 
 
 def safe_cell(value: Any) -> Any:
