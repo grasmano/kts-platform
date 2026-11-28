@@ -34,6 +34,8 @@ from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.core.security.totp import KeyRing
 from app.core.types import utc_now
+from app.modules import logistics_audit
+from app.modules.logistics_audit import rates_cli, tariff_cli
 
 logger = logging.getLogger(__name__)
 CLI_ACTOR = Actor(user_id=None, login="system:cli")
@@ -249,7 +251,20 @@ def reset_mfa_all(settings: Settings) -> None:
     with_factory(settings, work)
 
 
+# The module's error codes and texts (D-06: the core imports no module).
+logistics_audit.register()
+
+# Module commands: the rest of the command line goes to the module's own tool (WP3, audit §10.7).
+MODULE_COMMANDS: dict[str, Callable[[list[str]], int]] = {
+    "la-tariffs": lambda rest: tariff_cli.main(rest),
+    "la-rates": lambda rest: rates_cli.main(rest),
+}
+
+
 def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] in MODULE_COMMANDS:
+        return MODULE_COMMANDS[arguments[0]](arguments[1:])
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="apply database migrations up to head")
@@ -261,7 +276,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("rotate-totp-key", help="re-encrypt TOTP secrets with the current key")
     reset = commands.add_parser("reset-mfa", help="emergency reset of every second factor")
     reset.add_argument("--all", action="store_true", required=True)
-    args = parser.parse_args(argv)
+    commands.add_parser("la-tariffs", help="DPD audit price lists: load, activate, list")
+    commands.add_parser("la-rates", help="DPD audit NBP exchange rates: fetch, load, list")
+    args = parser.parse_args(arguments)
 
     configure_logging()
     settings = get_settings()

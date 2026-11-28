@@ -10,6 +10,7 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import cli as platform_cli
 from app.core import errors as core_errors
 from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
@@ -156,3 +157,11 @@ def test_cyrillic_folds_in_the_database_as_the_search_folds_it(module_engine: En
     with module_engine.connect() as connection:
         folded = connection.execute(select(func.lower("ЗАКАЗ-Ёж"))).scalar()
     assert folded == "ЗАКАЗ-Ёж".lower() == "заказ-ёж"
+
+
+def test_the_platform_cli_runs_the_module_tools(capsys: pytest.CaptureFixture[str]) -> None:
+    assert platform_cli.main(["la-tariffs", "list"]) == 0
+    assert platform_cli.main(["la-rates", "list"]) == 0
+    out = capsys.readouterr().out
+    assert translate("cli.tariff.none", "ru") in out
+    assert translate("cli.rates.none", "ru") in out
