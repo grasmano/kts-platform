@@ -4,12 +4,16 @@ import io
 import time
 import tracemalloc
 import zipfile
+from typing import Any
 
 import openpyxl
 import openpyxl.reader.excel
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.packaging import relationship as openpyxl_relationship
+from openpyxl.reader.strings import read_string_table
 from openpyxl.styles import Font
+from openpyxl.worksheet._reader import WorkSheetParser
 
 from app.core import files
 from app.core.errors import AppError, ErrorCode
@@ -491,7 +495,8 @@ def padded(data: bytes, member: str, size: int) -> bytes:
     return out.getvalue()
 
 
-STEPS = ("read_strings", "read_workbook", "read_properties", "read_worksheets")
+# The order of _load_book: the workbook before the shared strings, so that every role is known.
+STEPS = ("read_workbook", "read_strings", "read_properties", "read_worksheets")
 
 
 def forbid_from(monkeypatch: pytest.MonkeyPatch, first: str) -> None:
@@ -515,9 +520,9 @@ PART_LIMIT = 4000  # above every part of the test package, below a padded one
         # The shared strings are bounded before openpyxl reads them.
         (("MAX_SHARED_STRINGS", 0), None, "read_strings"),
         (("MAX_SHARED_STRINGS_BYTES", 10), None, "read_strings"),
-        # The workbook and its relationships before the workbook is read.
-        (("MAX_PART_BYTES", PART_LIMIT), "xl/workbook.xml", "read_strings"),
-        (("MAX_PART_BYTES", PART_LIMIT), "xl/_rels/workbook.xml.rels", "read_strings"),
+        # The workbook and the relationship files before the workbook is read.
+        (("MAX_PART_BYTES", PART_LIMIT), "xl/workbook.xml", "read_workbook"),
+        (("MAX_PART_BYTES", PART_LIMIT), "xl/_rels/workbook.xml.rels", "read_workbook"),
         # Every other member, XML or not, before properties, stylesheet and sheets are read.
         (("MAX_PART_BYTES", PART_LIMIT), "xl/styles.xml", "read_properties"),
         (("MAX_PART_BYTES", PART_LIMIT), "docProps/core.xml", "read_properties"),
@@ -548,33 +553,46 @@ def test_too_many_sheets_are_refused_before_the_stylesheet_is_loaded(
     assert code_of("x.xlsx", styled_workbook(21)) is ErrorCode.ARCHIVE_SUSPICIOUS
 
 
-def with_chartsheet(chartsheet_size: int) -> bytes:
-    """A worksheet and a chartsheet; openpyxl reads a chartsheet whole, also in read-only."""
-    data = with_strings_and_styles()
-    source = zipfile.ZipFile(io.BytesIO(data))
-    out = io.BytesIO()
+def rels_to(*links: tuple[str, str]) -> bytes:
+    """A relationship file with one relationship per (type, target)."""
+    body = "".join(
+        f'<Relationship Id="rId{n}" Type="{REL}/{kind}" Target="{target}"/>'
+        for n, (kind, target) in enumerate(links, 1)
+    )
+    return (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f"{body}</Relationships>"
+    ).encode()
+
+
+def with_chartsheet(
+    chartsheet_size: int = 10,
+    *,
+    target: str = "chartsheets/sheet1.xml",
+    parts: dict[str, bytes] | None = None,
+) -> bytes:
+    """A worksheet and a chartsheet declared at ``target`` (relative to xl/); openpyxl reads a
+    chartsheet whole, also in read-only. ``parts`` adds or replaces members (its links)."""
+    source = zipfile.ZipFile(io.BytesIO(with_strings_and_styles()))
+    members = {name: source.read(name) for name in source.namelist()}
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    members["xl/workbook.xml"] = members["xl/workbook.xml"].replace(
+        b"</sheets>", b'<sheet name="C" sheetId="2" r:id="rId9"/></sheets>'
+    )
+    members["xl/_rels/workbook.xml.rels"] = members["xl/_rels/workbook.xml.rels"].replace(
+        b"</Relationships>",
+        f'<Relationship Id="rId9" Type="{REL}/chartsheet" '
+        f'Target="{target}"/></Relationships>'.encode(),
+    )
     chart = f'<chartsheet xmlns="{main}"><!--{"x" * chartsheet_size}--></chartsheet>'
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
-        for name in source.namelist():
-            content = source.read(name)
-            if name == "xl/workbook.xml":
-                content = content.replace(
-                    b"</sheets>", b'<sheet name="C" sheetId="2" r:id="rId9"/></sheets>'
-                )
-            if name == "xl/_rels/workbook.xml.rels":
-                content = content.replace(
-                    b"</Relationships>",
-                    f'<Relationship Id="rId9" Type="{REL}/chartsheet" '
-                    'Target="chartsheets/sheet1.xml"/></Relationships>'.encode(),
-                )
-            target.writestr(name, content)
-        target.writestr("xl/chartsheets/sheet1.xml", chart)
-        # openpyxl 3.1.5 fails on a chartsheet without relationships.
-        target.writestr(
-            "xl/chartsheets/_rels/sheet1.xml.rels",
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
-        )
+    members["xl/chartsheets/sheet1.xml"] = chart.encode()
+    # openpyxl 3.1.5 fails on a chartsheet without relationships.
+    members["xl/chartsheets/_rels/sheet1.xml.rels"] = rels_to()
+    members.update(parts or {})
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as written:
+        for name, content in members.items():
+            written.writestr(name, content)
     return out.getvalue()
 
 
@@ -687,3 +705,221 @@ def test_a_worksheet_is_bounded_before_openpyxl_opens_it(
     monkeypatch.setattr(files, *setting)
     forbid_from(monkeypatch, "read_properties")  # also read_worksheets, which opens the sheets
     assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+# --- WP3, deferred from WP2 (D-55): every role bounded before any read; units by full name
+
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+WORKSHEET = "xl/worksheets/sheet1.xml"
+STRINGS = "xl/sharedStrings.xml"
+CHART_LINKS = "xl/chartsheets/_rels/sheet1.xml.rels"
+DRAWING = (
+    b'<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"/>'
+)
+
+
+@pytest.mark.parametrize(
+    ("member", "target", "parts"),
+    [
+        # The worksheet is also declared as the chartsheet.
+        (WORKSHEET, "worksheets/sheet1.xml", {}),
+        # The worksheet, or the shared strings, is the chartsheet's drawing.
+        (
+            WORKSHEET,
+            "chartsheets/sheet1.xml",
+            {CHART_LINKS: rels_to(("drawing", "../worksheets/sheet1.xml"))},
+        ),
+        (
+            STRINGS,
+            "chartsheets/sheet1.xml",
+            {CHART_LINKS: rels_to(("drawing", "../sharedStrings.xml"))},
+        ),
+        # The worksheet is a chart of the chartsheet's drawing: every part reached is followed.
+        (
+            WORKSHEET,
+            "chartsheets/sheet1.xml",
+            {
+                CHART_LINKS: rels_to(("drawing", "../drawings/drawing1.xml")),
+                "xl/drawings/drawing1.xml": DRAWING,
+                "xl/drawings/_rels/drawing1.xml.rels": rels_to(
+                    ("chart", "../worksheets/sheet1.xml")
+                ),
+            },
+        ),
+    ],
+)
+def test_a_part_a_chartsheet_reads_whole_is_bounded_in_its_other_roles(
+    monkeypatch: pytest.MonkeyPatch, member: str, target: str, parts: dict[str, bytes]
+) -> None:
+    monkeypatch.setattr(files, "MAX_PART_BYTES", PART_LIMIT)
+    # The control: in its streamed role alone (worksheet, shared strings) the grown part passes.
+    check_xlsx_upload("ok.xlsx", padded(with_strings_and_styles(), member, PART_LIMIT))
+    data = padded(with_chartsheet(target=target, parts=parts), member, PART_LIMIT)
+    forbid_from(monkeypatch, "read_strings")
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def strings_at(member: str) -> bytes:
+    """One sheet whose cell refers to a shared string; the manifest puts the table at ``member``."""
+    manifest = MANIFEST.replace(
+        b"</Types>",
+        f'<Override PartName="/{member}" ContentType="{STRINGS_TYPE}"/></Types>'.encode(),
+    )
+    sheet = sparse_sheet('<row r="1"><c r="A1" t="s"><v>0</v></c></row>')
+    table = f'<sst xmlns="{MAIN}"><si><t>text</t></si></sst>'.encode()
+    return package("worksheets/sheet1.xml", {WORKSHEET: sheet, member: table}, manifest=manifest)
+
+
+@pytest.mark.parametrize(
+    "member", ["xl/styles.xml", "xl/theme/theme1.xml", "docProps/core.xml", "docProps/app.xml"]
+)
+def test_shared_strings_at_a_part_read_whole_by_name_are_bounded_before_they_are_read(
+    monkeypatch: pytest.MonkeyPatch, member: str
+) -> None:
+    monkeypatch.setattr(files, "MAX_PART_BYTES", PART_LIMIT)
+    # The control: at their usual place, grown shared strings stay within their own limit.
+    check_xlsx_upload("ok.xlsx", padded(strings_at(STRINGS), STRINGS, PART_LIMIT))
+    forbid_from(monkeypatch, "read_strings")
+    data = padded(strings_at(member), member, PART_LIMIT)
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_openpyxl_takes_strings_and_rows_by_full_name_at_any_depth() -> None:
+    # The premise of the unit matching, checked against openpyxl itself: a "si" or "row" in
+    # another namespace is skipped (never released), one inside another is one more unit.
+    strings = (
+        f'<sst xmlns="{MAIN}"><x:si xmlns:x="urn:other"><t>a</t></x:si>'
+        "<si><si><t>b</t></si></si></sst>"
+    )
+    assert read_string_table(io.BytesIO(strings.encode())) == ["b", ""]
+    sheet = sparse_sheet('<x:row xmlns:x="urn:other"/><row r="1"><row r="2"/></row>')
+    parser: Any = WorkSheetParser(io.BytesIO(sheet), [])
+    assert [number for number, _cells in parser.parse()] == [2, 1]
+
+
+@pytest.mark.parametrize(
+    ("setting", "strings_xml"),
+    [
+        # Elements of a "si" in another namespace count outside the shared strings.
+        (
+            ("MAX_ELEMENTS_OUTSIDE_STRINGS", 5),
+            '<x:si xmlns:x="urn:other">' + "<x:r/>" * 10 + "</x:si><si><t>a</t></si>",
+        ),
+        # A shared string inside a shared string counts as one more.
+        (("MAX_SHARED_STRINGS", 1), "<si><si><t>a</t></si></si>"),
+    ],
+)
+def test_shared_strings_are_counted_by_their_full_name(
+    monkeypatch: pytest.MonkeyPatch, setting: tuple[str, int], strings_xml: str
+) -> None:
+    check_xlsx_upload("ok.xlsx", with_strings(strings_xml))  # the control passes
+    monkeypatch.setattr(files, *setting)
+    forbid_from(monkeypatch, "read_strings")
+    assert code_of("x.xlsx", with_strings(strings_xml)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+@pytest.mark.parametrize(
+    ("setting", "rows"),
+    [
+        # Elements of a "row" in another namespace count outside the rows.
+        (
+            ("MAX_ELEMENTS_OUTSIDE_ROWS", 5),
+            '<x:row xmlns:x="urn:other">'
+            + "<x:c/>" * 10
+            + '</x:row><row r="1"><c r="A1"><v>1</v></c></row>',
+        ),
+        # A row inside a row counts as one more physical row.
+        (("MAX_ROWS", 1), '<row r="1"><row r="2"><c r="A2"><v>1</v></c></row></row>'),
+    ],
+)
+def test_rows_are_counted_by_their_full_name(
+    monkeypatch: pytest.MonkeyPatch, setting: tuple[str, int], rows: str
+) -> None:
+    data = package("worksheets/sheet1.xml", {WORKSHEET: sparse_sheet(rows)})
+    check_xlsx_upload("ok.xlsx", data)  # the control passes
+    monkeypatch.setattr(files, *setting)
+    forbid_from(monkeypatch, "read_properties")  # also read_worksheets, which opens the sheets
+    assert code_of("x.xlsx", data) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+# --- WP3 D-55 verification: resolving relationships is bounded before any is resolved
+
+
+def test_a_member_name_over_the_limit_is_refused_before_anything_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def named(length: int) -> bytes:
+        name = "xl/" + "d" * (length - len("xl//x.xml")) + "/x.xml"
+        assert len(name) == length
+        return package("worksheets/sheet1.xml", {WORKSHEET: sheet_rows(1), name: b"<x/>"})
+
+    check_xlsx_upload("ok.xlsx", named(files.MAX_NAME_CHARS))  # the control passes
+    forbid_from(monkeypatch, "read_workbook")
+    assert code_of("x.xlsx", named(files.MAX_NAME_CHARS + 1)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def grown_rels(data: bytes, member: str, count: int) -> bytes:
+    """The package with ``count`` more relationships in ``member``."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    extra = "".join(
+        f'<Relationship Id="rX{n}" Type="{REL}/image" Target="../media/i{n}.png"/>'
+        for n in range(count)
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == member:
+                content = content.replace(b"</Relationships>", f"{extra}</Relationships>".encode())
+            target.writestr(name, content)
+    return out.getvalue()
+
+
+CHAIN = {
+    CHART_LINKS: rels_to(("drawing", "../drawings/drawing1.xml")),
+    "xl/drawings/drawing1.xml": DRAWING,
+    "xl/drawings/_rels/drawing1.xml.rels": rels_to(("chart", "../charts/chart1.xml")),
+}
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "_rels/.rels",
+        "xl/_rels/workbook.xml.rels",
+        CHART_LINKS,
+        "xl/drawings/_rels/drawing1.xml.rels",
+    ],
+)
+def test_relationships_are_bounded_before_any_is_resolved(
+    monkeypatch: pytest.MonkeyPatch, member: str
+) -> None:
+    monkeypatch.setattr(files, "MAX_ELEMENTS_PER_RELS", 10)
+    data = with_chartsheet(parts=CHAIN)
+    check_xlsx_upload("ok.xlsx", data)  # the control passes under the lowered budget
+    forbid_from(monkeypatch, "read_workbook")
+    assert code_of("x.xlsx", grown_rels(data, member, 10)) is ErrorCode.ARCHIVE_SUSPICIOUS
+
+
+def test_resolving_relationships_at_the_limits_stays_small() -> None:
+    # The premise of the two limits, measured on openpyxl's own get_dependents: the longest
+    # name and the most relationships allowed, every target joined to the folder.
+    name = "d" * (files.MAX_NAME_CHARS - len("/_rels/p.rels")) + "/_rels/p.rels"
+    links = '<Relationship Id="a" Type="b" Target="c"/>' * (files.MAX_ELEMENTS_PER_RELS - 1)
+    rels = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f"{links}</Relationships>"
+    )
+    stored = io.BytesIO()
+    with zipfile.ZipFile(stored, "w") as archive:
+        archive.writestr(name, rels)
+    resolve: Any = openpyxl_relationship.get_dependents
+    with zipfile.ZipFile(io.BytesIO(stored.getvalue())) as archive:
+        tracemalloc.start()
+        try:
+            resolved = resolve(archive, name)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    assert len(list(resolved)) == files.MAX_ELEMENTS_PER_RELS - 1
+    assert peak < 16 * 1024 * 1024

@@ -19,7 +19,8 @@ be read differently. Two counts must both stay within the limit:
 openpyxl loads the shared strings and the stylesheet whole, also in read-only mode, so its load
 runs step by step (``_load_book``) and the memory-building steps are preceded by limits: the
 shared strings in bytes and entries, every other part parsed whole in bytes, the number of
-sheets before the stylesheet and the sheets are read.
+sheets before the stylesheet and the sheets are read. A member in several roles gets the
+strictest limit of them all, known and checked before the shared strings are read.
 
 Exports: every text cell that a spreadsheet would read as a formula is written as text.
 """
@@ -30,7 +31,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any, Final
 from xml.etree.ElementTree import Element, ParseError
 from xml.sax import SAXException
-from xml.sax.handler import ContentHandler
+from xml.sax.handler import ContentHandler, feature_namespaces
 
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as SafeElementTree
@@ -48,6 +49,7 @@ from openpyxl.xml.constants import (
     ARC_ROOT_RELS,
     ARC_STYLE,
     ARC_THEME,
+    SHEET_MAIN_NS,
 )
 
 from app.core.errors import AppError, ErrorCode
@@ -73,6 +75,11 @@ MAX_ELEMENTS_PER_ROW: Final = 100_000
 MAX_ELEMENTS_OUTSIDE_ROWS: Final = 100_000  # sheet settings, merged cells, links, ...
 MAX_ELEMENTS_PER_STRING: Final = 10_000
 MAX_ELEMENTS_OUTSIDE_STRINGS: Final = 10_000
+# openpyxl's get_dependents builds a full path for every relationship of a .rels file, joined to
+# the folder of its source part: the cost is relationships x name length, so both are bounded
+# (Excel keeps a whole path within 218 characters).
+MAX_NAME_CHARS: Final = 255
+MAX_ELEMENTS_PER_RELS: Final = 10_000
 # Parts openpyxl reads whole by a fixed name, whatever other role a member also has.
 READ_WHOLE_BY_NAME: Final = frozenset(
     {ARC_CONTENT_TYPES, ARC_ROOT_RELS, ARC_CORE, ARC_APP, ARC_CUSTOM, ARC_STYLE, ARC_THEME}
@@ -97,6 +104,8 @@ def check_xlsx_upload(name: str, data: bytes, max_bytes: int = MAX_UPLOAD_BYTES)
                 raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
             for entry in entries:
                 if entry.compress_size and entry.file_size / entry.compress_size > MAX_RATIO:
+                    raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+                if len(entry.filename) > MAX_NAME_CHARS:
                     raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
             names = {entry.filename for entry in entries}
             if "xl/workbook.xml" not in names or "[Content_Types].xml" not in names:
@@ -161,10 +170,14 @@ def _load_book(data: bytes, archive: zipfile.ZipFile) -> Any:
     - a worksheet: on opening, the elements before ``sheetData`` (``parse_dimensions``); when
       read, each row until it ends: physical rows, an element budget per row and outside rows,
       checked before the sheets are opened.
+
+    One order differs from ``ExcelReader.read``: the workbook is read before the shared strings.
+    The two steps are independent (the strings are only handed to the sheets later), and this
+    way every role of every member is known before anything but the manifest, the relationship
+    files and the workbook part is read; those three are bounded first.
     """
     # openpyxl's reader internals are untyped in its stubs: used through Any, pinned by version.
     excel: Any = openpyxl_excel
-    rels_path_of: Any = openpyxl_relationship.get_rels_path
     reader: Any = excel.ExcelReader(
         io.BytesIO(data), read_only=True, keep_vba=False, data_only=True, keep_links=False
     )
@@ -173,33 +186,34 @@ def _load_book(data: bytes, archive: zipfile.ZipFile) -> Any:
         if _is_macro_type(entry.ContentType or ""):
             raise AppError(ErrorCode.MACROS_NOT_ALLOWED)
     members = set(archive.namelist())
-    strings = reader.package.find(excel.SHARED_STRINGS)
-    strings_path = strings.PartName[1:] if strings is not None else None
-    if strings_path is not None and strings_path in members:
-        _check_part_size(archive, strings_path, MAX_SHARED_STRINGS_BYTES)
-        _check_xml_budget(
-            archive,
-            strings_path,
-            "si",
-            MAX_SHARED_STRINGS,
-            MAX_ELEMENTS_PER_STRING,
-            MAX_ELEMENTS_OUTSIDE_STRINGS,
-        )
+    # Every relationship file is read whole wherever openpyxl uses it, and resolved into one full
+    # path per relationship (``get_dependents``): bytes and relationships, before any is read.
+    for name in members:
+        if name.endswith(".rels"):
+            _check_part_size(archive, name, MAX_PART_BYTES)
+            _check_xml_budget(archive, name, None, 0, 0, MAX_ELEMENTS_PER_RELS)
     book_part = excel._find_workbook_part(reader.package).PartName[1:]
-    book_rels = rels_path_of(book_part)
     _check_part_size(archive, book_part, MAX_PART_BYTES)
-    _check_part_size(archive, book_rels, MAX_PART_BYTES)
-    reader.read_strings()
     reader.read_workbook()
     declared = list(reader.parser.find_sheets())
     if len(declared) > MAX_SHEETS:
         raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
     worksheets = [rel.target for _sheet, rel in declared if "chartsheet" not in rel.Type]
+    chartsheets = [
+        rel.target for _sheet, rel in declared if "chartsheet" in rel.Type and rel.target in members
+    ]
+    strings = reader.package.find(excel.SHARED_STRINGS)
+    strings_path = strings.PartName[1:] if strings is not None else None
     # A member gets the strictest limit of all its roles. Only a member that is nothing but a
     # worksheet is streamed; only the shared strings (and nothing else) may reach their own
     # limit; anything read whole in any role (the parts openpyxl reads by fixed name, the
-    # workbook, every relationship file, every other member) is bounded at MAX_PART_BYTES.
-    read_whole = {*READ_WHOLE_BY_NAME, book_part, book_rels}
+    # workbook, every relationship file, every chartsheet and part it reaches, every other
+    # member) is bounded at MAX_PART_BYTES. All before the shared strings are read.
+    read_whole = {
+        *READ_WHOLE_BY_NAME,
+        book_part,
+        *_chartsheet_parts(reader.archive, members, chartsheets),
+    }
     for name in members:
         if name in read_whole or name.endswith(".rels"):
             limit = MAX_PART_BYTES
@@ -210,6 +224,16 @@ def _load_book(data: bytes, archive: zipfile.ZipFile) -> Any:
         else:
             limit = MAX_PART_BYTES
         _check_part_size(archive, name, limit)
+    if strings_path is not None and strings_path in members:
+        _check_xml_budget(
+            archive,
+            strings_path,
+            "si",
+            MAX_SHARED_STRINGS,
+            MAX_ELEMENTS_PER_STRING,
+            MAX_ELEMENTS_OUTSIDE_STRINGS,
+        )
+    reader.read_strings()
     physical = 0
     for target in worksheets:  # once per declaration: openpyxl reads it once per sheet
         if target not in members:
@@ -229,6 +253,32 @@ def _load_book(data: bytes, archive: zipfile.ZipFile) -> Any:
     reader.read_worksheets()
     reader.parser.assign_names()
     return reader.wb
+
+
+def _chartsheet_parts(
+    archive: zipfile.ZipFile, members: set[str], chartsheets: Iterable[str]
+) -> set[str]:
+    """The members openpyxl may read whole for the chartsheets (``read_chartsheet``,
+    ``find_images``, ``get_rel``): each chartsheet and every member its relationships reach,
+    followed through the relationships of each part reached (drawings, their charts and images,
+    the charts' own parts). Paths are resolved by openpyxl's ``get_dependents``, as openpyxl
+    resolves them. Following every relationship, not only the types openpyxl reads, can only add
+    members to the strict limit. The relationship files are bounded before this runs."""
+    rels_path_of: Any = openpyxl_relationship.get_rels_path
+    dependents_of: Any = openpyxl_relationship.get_dependents
+    found: set[str] = set()
+    pending = list(chartsheets)
+    while pending:
+        part = pending.pop()
+        if part in found:
+            continue
+        found.add(part)
+        rels = rels_path_of(part)
+        if rels in members:
+            pending.extend(
+                rel.target for rel in dependents_of(archive, rels) if rel.target in members
+            )
+    return found
 
 
 def _check_sheets_and_rows(data: bytes, archive: zipfile.ZipFile) -> None:
@@ -270,11 +320,18 @@ def _rows_read(sheet: Any, remaining: int) -> int:
 class _XmlBudget(ContentHandler):
     """SAX events only, no tree: counts the ``unit`` elements (rows, shared strings), the
     elements inside one unit (held together until the unit ends) and the elements outside any
-    unit (never released by openpyxl's ``iterparse``). Any count past its budget refuses."""
+    unit (never released by openpyxl's ``iterparse``). Any count past its budget refuses.
 
-    def __init__(self, unit: str, units: int, inside: int, outside: int) -> None:
+    A unit is matched as openpyxl matches it (``read_string_table``, ``WorkSheetParser.parse``):
+    by its full name in the SpreadsheetML namespace, at any depth. An element of the same local
+    name in another namespace is not released, so it counts as any other element; a unit inside
+    a unit is taken by openpyxl as one more string or row, so it counts as one more unit, and
+    its elements stay in the outer unit's budget until the outer unit ends. Without a unit
+    (``None``), every element counts outside."""
+
+    def __init__(self, unit: str | None, units: int, inside: int, outside: int) -> None:
         super().__init__()
-        self.unit = unit
+        self.unit = (SHEET_MAIN_NS, unit) if unit is not None else None
         self.max_units = units
         self.max_inside = inside
         self.max_outside = outside
@@ -283,36 +340,41 @@ class _XmlBudget(ContentHandler):
         self.inside = 0
         self.outside = 0
 
-    def startElement(self, name: str, attrs: Any) -> None:  # the SAX API
+    def startElementNS(self, name: tuple[str | None, str], qname: Any, attrs: Any) -> None:
+        is_unit = name == self.unit
         if self.depth:
             self.depth += 1
             self.inside += 1
             if self.inside > self.max_inside:
                 raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
-        elif name.rsplit(":", 1)[-1] == self.unit:
-            self.units += 1
-            if self.units > self.max_units:
-                raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+        elif is_unit:
             self.depth = 1
             self.inside = 0
         else:
             self.outside += 1
             if self.outside > self.max_outside:
                 raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
+        if is_unit:
+            self.units += 1
+            if self.units > self.max_units:
+                raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS)
 
-    def endElement(self, name: str) -> None:  # the SAX API
+    def endElementNS(self, name: tuple[str | None, str], qname: Any) -> None:
         if self.depth:
             self.depth -= 1
 
 
 def _check_xml_budget(
-    archive: zipfile.ZipFile, part: str, unit: str, units: int, inside: int, outside: int
+    archive: zipfile.ZipFile, part: str, unit: str | None, units: int, inside: int, outside: int
 ) -> int:
     """Check one part against its element budget (see ``_XmlBudget``); the number of units."""
     budget = _XmlBudget(unit, units, inside, outside)
+    parser = SafeSax.make_parser()  # entities and external references forbidden
+    parser.setFeature(feature_namespaces, True)
+    parser.setContentHandler(budget)
     with archive.open(part) as handle:
         try:
-            SafeSax.parse(handle, budget)
+            parser.parse(handle)
         except DefusedXmlException as exc:
             raise AppError(ErrorCode.ARCHIVE_SUSPICIOUS) from exc
         except (SAXException, LookupError, ValueError) as exc:
