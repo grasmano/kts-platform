@@ -238,7 +238,8 @@ def test_r011_totals_mismatch_rejects_the_whole_file(
     error = assert_rejected(
         factory, settings, write_workbook(tmp_path / "x.xlsx", rows), ErrorCode.TOTALS_MISMATCH
     )
-    assert error.params == {"shipment": "1000000000001", "actual": "71.15", "expected": "71.14"}
+    # Shipment 1000000000001: its total row is the first under the heading, row 2.
+    assert error.params == {"row": 2, "actual": "71.15", "expected": "71.14"}
 
 
 def test_r012i_missing_column_rejects_the_file(
@@ -275,7 +276,8 @@ def test_r014i_detail_without_a_header_rejects_the_file(
     error = assert_rejected(
         factory, settings, write_workbook(tmp_path / "x.xlsx", rows), ErrorCode.GROUPING_BROKEN
     )
-    assert error.params == {"consignment": "9999999999999"}
+    # Named by its row, never by the cell: 15 rows of the invoice under the heading, then this.
+    assert error.params == {"row": 17}
 
 
 def test_r014i_repeated_header_rejects_the_file(

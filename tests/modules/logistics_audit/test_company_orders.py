@@ -502,7 +502,8 @@ def test_repeated_article_in_the_master_rejects_the_file(
     master = [*standard_products(), product("TS-BETA30", 56, 56, 20, 20.6)]
     path = write_order_book(tmp_path / "b.xlsx", standard_orders(), master)
     error = assert_rejected(factory, settings, path, ErrorCode.DUPLICATE_ARTICLE)
-    assert error.params == {"article": "TS-BETA30"}
+    # The fourth article of the master, under its heading: row 5.
+    assert error.params == {"row": 5}
 
 
 def test_negative_weight_is_refused(

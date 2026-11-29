@@ -11,7 +11,7 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from pydantic import SecretStr
-from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy import Engine, create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
@@ -262,3 +262,29 @@ def test_a_lock_not_confirmed_released_takes_its_connection_out_of_the_pool(
     with module_engine.connect() as connection:
         locks._release(connection, locks.lock_key("never-taken"))  # unlock answers false
         assert connection.invalidated
+
+
+def test_imports_waiting_for_the_lock_leave_the_pool_to_the_one_holding_it(
+    migrated_engine: Engine,
+) -> None:
+    """A pool of two: the holder's lock takes one. Three imports wait; the holder still gets
+    the second connection for its own work, again and again (review WP3, cycle 2)."""
+    small = create_engine(migrated_engine.url, pool_size=2, max_overflow=0, pool_timeout=1)
+    factory = create_session_factory(small)
+    done: list[str] = []
+    try:
+        with locks.exclusive(factory, locks.IMPORT):
+            waiting = [
+                threading.Thread(target=_hold, args=(factory, done), daemon=True) for _ in range(3)
+            ]
+            for thread in waiting:
+                thread.start()
+            for _ in range(5):
+                time.sleep(0.2)
+                with small.connect() as connection:  # would time out if a waiter held it
+                    assert connection.execute(text("SELECT 1")).scalar() == 1
+        for thread in waiting:
+            thread.join(timeout=20)
+        assert done == ["second took the lock"] * 3
+    finally:
+        small.dispose()

@@ -13,16 +13,20 @@ analysis already running is reported as busy (``ANALYSIS_BUSY``), as before.
 
 import hashlib
 import logging
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Final
 
-from sqlalchemy import Connection, Engine, func, select, text
+from sqlalchemy import Connection, Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 NAMESPACE: Final = "logistics_audit"
 IMPORT: Final = "import"
 ANALYSIS: Final = "analysis"
+# Between two tries of a lock taken elsewhere: short at first, never longer than a second.
+FIRST_PAUSE_SECONDS: Final = 0.05
+LONGEST_PAUSE_SECONDS: Final = 1.0
 
 logger = logging.getLogger(__name__)
 
@@ -42,21 +46,35 @@ def _engine(factory: sessionmaker[Session]) -> Engine:
 
 @contextmanager
 def exclusive(factory: sessionmaker[Session], name: str) -> Iterator[None]:
+    """Hold the lock for the block; wait for it without a limit.
+
+    The wait holds no connection: each try takes a pooled connection for one short
+    ``pg_try_advisory_lock`` and gives it back when the lock is taken elsewhere. A queue of
+    imports waiting on held connections could otherwise empty the pool, and the import holding
+    the lock could not get the connection it needs to finish (review WP3). No statement waits
+    either, so the role's statement timeout never cuts a wait short.
+    """
     key = lock_key(name)
-    with _engine(factory).connect() as connection:
-        # The wait is not a slow statement: the web role's statement timeout (30 s) would turn a
-        # queue behind a long import into an error. Only this connection waits without a limit;
-        # RESET gives it back its own timeout before any other statement runs on it.
-        connection.execute(text("SET statement_timeout = 0"))
+    engine = _engine(factory)
+    pause = FIRST_PAUSE_SECONDS
+    while True:
+        connection = engine.connect()
         try:
-            connection.execute(select(func.pg_advisory_lock(key)))
-        finally:
-            connection.execute(text("RESET statement_timeout"))
+            taken = bool(connection.execute(select(func.pg_try_advisory_lock(key))).scalar())
             connection.commit()
-        try:
-            yield
-        finally:
-            _release(connection, key)
+        except BaseException:
+            connection.close()
+            raise
+        if taken:
+            break
+        connection.close()
+        time.sleep(pause)
+        pause = min(pause * 2, LONGEST_PAUSE_SECONDS)
+    try:
+        yield
+    finally:
+        _release(connection, key)
+        connection.close()
 
 
 @contextmanager

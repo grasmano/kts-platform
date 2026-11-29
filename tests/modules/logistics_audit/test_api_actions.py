@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -295,9 +295,10 @@ def test_uploads_over_the_minutes_quota_are_refused_before_the_body_is_read(
     assert upload(client, path).status_code == 200  # a duplicate, still an upload
 
     def never(*_: Any, **__: Any) -> None:
-        raise AssertionError("the intake must not see an upload over the quota")
+        raise AssertionError("the body of an upload over the quota must not be parsed")
 
-    monkeypatch.setattr(intake, "accept", never)
+    # Not even the multipart form is parsed: the quota comes before it (review WP3, cycle 2).
+    monkeypatch.setattr(Request, "form", never)
     response = upload(client, path)
     assert (response.status_code, response.json()["error"]["code"]) == (429, "E1008")
     with factory() as session:

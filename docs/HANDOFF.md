@@ -4,16 +4,18 @@
 прочитай `AGENTS.md`, затем этот файл. Здесь только то, чего не видно из документов.
 
 ## Где мы
-- **WP3: все 5 частей сделаны 29.11.2026. Основное ревью Sol — 20 находок (15 [P1], 5 [P2]), все
-  исправлены (D-58); следующий шаг — проверочное ревью на Sol.** Решения переноса — D-56, сверка
+- **WP3: все 5 частей сделаны 29.11.2026. Основное ревью Sol — 20 находок (15 [P1], 5 [P2]),
+  проверочное, цикл 1 — 10 [P1] и 2 [P2]; всё исправлено (D-58). Следующий шаг — проверочное
+  ревью, цикл 2 (Sol).** Решения переноса — D-56, сверка
   паритета — D-57, исправления ревью — D-58 в `DECISIONS.md`. Ревью:
-  `docs/reviews/2026-11-29-wp3.md`, фокус проверки — `docs/reviews/2026-11-29-wp3-verify-request.md`.
+  `docs/reviews/2026-11-29-wp3.md`, `docs/reviews/2026-11-29-wp3-verify.md`; фокус цикла 2 —
+  `docs/reviews/2026-11-29-wp3-verify-2-request.md`.
   - Коммиты:
     - часть 1 (код, модели, миграция `0003`) — `97491f1`;
     - часть 2 (CLI `la-tariffs`/`la-rates` в `app.cli`) — `16e6b49`;
     - части 3–4 (веб и тесты) — `4367f9c`;
     - часть 5 (паритет, лимиты, инструкция) — `f1d4c05`;
-    - исправления ревью (D-58) — коммит после `f1d4c05`.
+    - исправления ревью (D-58) — `7d73566`; цикл 2 — следующий коммит.
   - **Код:** `app/modules/logistics_audit/`
     - `importers/`, `services/`, `models.py`, CLI;
     - адаптеры `db.py`, `db_types.py`, `config.py`, `errors.py`, `audit.py`, `i18n/`,
@@ -217,9 +219,9 @@
   роли).
 
 ## Дальше
-1. **Проверочное ревью WP3 (Sol)**:
-   `tools/codex_review.ps1 -Label wp3-verify -Base 9100485 -PromptPath
-   .claude/review-prompts/codex-verify-review.md -FocusPath docs/reviews/2026-11-29-wp3-verify-request.md`.
+1. **Проверочное ревью WP3, цикл 2 (Sol)**:
+   `tools/codex_review.ps1 -Label wp3-verify-2 -Base 9100485 -PromptPath
+   .claude/review-prompts/codex-verify-review.md -FocusPath docs/reviews/2026-11-29-wp3-verify-2-request.md`.
    APPROVED — тег Gate 1 `gate-1-core-audit`. Повтор паритета после исправлений в сервисах модуля —
    `test_parity.py` с `KTS_LA_PARITY_OLD_REPO` (D-57).
 

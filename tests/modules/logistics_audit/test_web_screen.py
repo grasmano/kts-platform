@@ -154,6 +154,18 @@ def test_r120_rows_per_page_are_chosen_kept_and_used_by_the_next_analysis() -> N
     assert every["stored"] == {"kts.pageSize": "0"}
 
 
+def test_r120_all_rows_over_one_server_page_are_fetched_page_by_page() -> None:
+    """501 shipments with "all" chosen: the server pages at 500, so the screen asks for page 2
+    and shows all 501, the last one included (review WP3, cycle 2)."""
+    result = run("all_pages")
+    assert result["fetched"][2:] == [
+        "/api/logistics-audit/analyses/7/shipments?view=problems&page=1&page_size=500",
+        "/api/logistics-audit/analyses/7/shipments?view=problems&page=2&page_size=500",
+    ]
+    shown = result["views"][-1]["rowIds"]
+    assert len(shown) == 501 and shown[-1] == "1500"
+
+
 def test_r120_r122_a_whole_table_is_paged_and_sorted_on_the_screen() -> None:
     """25 technical-limit charges, DPD's weight 50.00 down to 26.00: 20 on page 1, five on page
     2; sorted by DPD's weight ascending the lightest, 26.00, comes first; asked for once."""

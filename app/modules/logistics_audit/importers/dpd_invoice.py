@@ -232,13 +232,14 @@ def _build(rows: Iterator[tuple[int, Row]], index: dict[str, int]) -> ParsedInvo
         if not is_header:
             details[consignment].append(line)
             continue
+        # Errors name rows, never cell values: a cell may hold anything (SECURITY_BASELINE §1.4).
         if consignment in shipments:
-            raise AppError(ErrorCode.GROUPING_BROKEN, consignment=consignment)
+            raise AppError(ErrorCode.GROUPING_BROKEN, row=number)
         shipments[consignment] = _header(values, cell, number, consignment, charge_type, line)
 
     for consignment, lines in details.items():
         if consignment not in shipments:
-            raise AppError(ErrorCode.GROUPING_BROKEN, consignment=consignment)
+            raise AppError(ErrorCode.GROUPING_BROKEN, row=lines[0].source_row)
         shipments[consignment].lines.extend(lines)
 
     for shipment in shipments.values():
@@ -246,14 +247,14 @@ def _build(rows: Iterator[tuple[int, Row]], index: dict[str, int]) -> ParsedInvo
         if actual != shipment.total_price:
             raise AppError(
                 ErrorCode.TOTALS_MISMATCH,
-                shipment=shipment.consignment_no,
+                row=shipment.source_row,
                 actual=f"{actual:.2f}",
                 expected=f"{shipment.total_price:.2f}",
             )
 
     stored_lines = sum(len(shipment.lines) for shipment in shipments.values())
     if stored_lines != row_count:  # pragma: no cover - guards the grouping logic itself
-        raise AppError(ErrorCode.GROUPING_BROKEN, consignment="-")
+        raise AppError(ErrorCode.GROUPING_BROKEN, row="-")
 
     return ParsedInvoice(
         shipments=list(shipments.values()),

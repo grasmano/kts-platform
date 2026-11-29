@@ -65,6 +65,9 @@ def old_snapshot(
     command = [
         str(repo / ".venv" / "Scripts" / "python.exe"),
         str(TOOLS / "old_side.py"),
+        # The code that runs is the checked repository's (exit code 3 otherwise).
+        "--repo",
+        str(repo),
         "--work",
         str(folder),
         "--out",
@@ -76,23 +79,10 @@ def old_snapshot(
         "--source",
         *map(str, sources),
     ]
-    # A failure is told by a fixed text: the command line names the files and the folders, and
-    # an exception's message could quote a cell of a real file (D-57, review WP3).
-    failure = ""
-    try:
-        done = subprocess.run(
-            command, cwd=folder, env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
-        )
-    except subprocess.TimeoutExpired:
-        failure = f"the old program's side did not finish in {TIMEOUT_SECONDS} s"
-    except OSError as exc:
-        failure = f"the old program's side did not start ({type(exc).__name__})"
-    if failure:
+    # Told by a fixed text only: the stage and the exit code (D-57, review WP3).
+    failure = snapshot.run_quietly(command, folder, env, TIMEOUT_SECONDS)
+    if failure is not None:
         pytest.fail(failure, pytrace=False)
-    if done.returncode != 0:
-        # The exception's type only.
-        last = (done.stderr.strip().splitlines() or ["?"])[-1].split(":")[0][:80]
-        pytest.fail(f"the old program's side failed: exit {done.returncode}, {last}", pytrace=False)
     return out
 
 
@@ -166,11 +156,15 @@ def test_the_module_matches_the_old_program_on_real_files(
             f"L01 needs {snapshot.ACCEPTANCE_REVISION} as committed"
         )
     lines[-1:-1] = [snapshot.loaded_counts(old), snapshot.loaded_counts(new)]
-    if chosen:  # a trial on other files is not the acceptance parity, only its comparison
-        lines.extend(f"trial run, not the acceptance: {problem}" for problem in problems)
+    if chosen:
+        # Other files than D-57's: only the comparison, never the acceptance, whatever it shows.
+        lines.extend(f"trial run: {problem}" for problem in problems)
+        lines.append("TRIAL RUN on other sources: not the acceptance parity (D-57)")
         problems = []
     else:
         lines.extend(f"NOT ACCEPTANCE: {problem}" for problem in problems)
+        if not problems and same:
+            lines.append("ACCEPTANCE L01: met")
     print("\n" + "\n".join(lines))
     if not same or problems:
         pytest.fail("\n".join(lines), pytrace=False)

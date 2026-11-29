@@ -245,6 +245,10 @@
         { page: view.page, size: view.size, sort: view.sort, order: view.descending ? "desc" : "asc" },
         function (items, total) {
           if (asked === view.asked) draw(items, total);
+        },
+        // Whether this load is still the table's last: a later choice makes it stale.
+        function () {
+          return asked === view.asked;
         }
       );
     }
@@ -1127,13 +1131,17 @@
         { label: t("ui.list.statuses") },
       ],
       rows: shipmentRow,
-      load: function (page, done) {
+      load: function (page, done, isCurrent) {
         var collected = [];
-        // One page, or every page of the whole list when "all" rows are shown (R120).
+        function wanted() {
+          return stillWanted() && isCurrent();
+        }
+        // One page, or every page of the whole list when "all" rows are shown (R120). A load made
+        // stale by another choice stops: no further page, no error shown over the new result.
         function fetchPage(number) {
           var asked = page.size ? page : { page: number, size: 0, sort: page.sort, order: page.order };
           return getJson(urlFor(analysisId, asked)).then(function (body) {
-            if (!stillWanted()) return;
+            if (!wanted()) return;
             collected = collected.concat(body.shipments);
             var more = !page.size && body.shipments.length === SERVER_PAGE && collected.length < body.total;
             if (more) return fetchPage(number + 1);
@@ -1141,7 +1149,7 @@
           });
         }
         fetchPage(1).catch(function (error) {
-          if (stillWanted()) showError(error);
+          if (wanted()) showError(error);
         });
       },
     });

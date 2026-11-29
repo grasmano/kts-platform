@@ -331,7 +331,8 @@ def _products(sheet: ReadOnlyWorksheet, settings: Settings) -> list[ParsedProduc
             if article is None:
                 raise AppError(ErrorCode.VALUE_INVALID, column="ARTICLE_NUMBER", row=number)
             if article in seen:
-                raise AppError(ErrorCode.DUPLICATE_ARTICLE, article=article)
+                # The row, not the article: a cell may hold anything (SECURITY_BASELINE §1.4).
+                raise AppError(ErrorCode.DUPLICATE_ARTICLE, row=number)
             seen.add(article)
             products.append(_product(values, cell, number, article, book_value, settings))
     return products

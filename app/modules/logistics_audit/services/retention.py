@@ -237,9 +237,13 @@ def remove_orphan_copies(factory: sessionmaker[Session], settings: Settings) -> 
     with factory() as session:
         named = set(session.scalars(select(ImportFile.sha256)))
     removed = 0
-    for path in settings.files_dir.iterdir():
-        if STORED_NAME.fullmatch(path.name) and path.stem not in named and _remove(path):
-            removed += 1
+    try:
+        for path in settings.files_dir.iterdir():
+            if STORED_NAME.fullmatch(path.name) and path.stem not in named and _remove(path):
+                removed += 1
+    except OSError:
+        # The deletion itself is done and journaled; the next one looks again (review WP3).
+        logger.warning("retention.copies_not_listed")
     return removed
 
 

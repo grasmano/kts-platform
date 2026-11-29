@@ -1,5 +1,6 @@
 """The parity comparison (tools/la_parity, D-57) finds a difference and never shows a value."""
 
+import os
 import sys
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -132,7 +133,11 @@ def test_a_reference_to_the_rate_of_another_day_is_a_difference() -> None:
 
 def test_dates_in_report_cells_are_compared_and_only_a_time_of_day_is_left_out() -> None:
     assert snapshot._cell(datetime(2026, 1, 1)) == "2026-01-01"
-    assert snapshot._cell(datetime(2026, 1, 2, 14, 30)) == "<time of day>"
+    # A moment keeps its day; only its time of day is left out (cycle 2).
+    assert snapshot._cell(datetime(2026, 1, 1, 14, 30)) == "2026-01-01 <time of day>"
+    assert snapshot._cell(datetime(2026, 1, 1, 14, 30)) != snapshot._cell(
+        datetime(2026, 1, 2, 14, 30)
+    )
     old, new = snap("1"), snap("1")
     old["report"] = [["Sheet", [["day"], [snapshot._cell(datetime(2026, 1, 1))]]]]
     new["report"] = [["Sheet", [["day"], [snapshot._cell(datetime(2026, 1, 2))]]]]
@@ -156,5 +161,45 @@ def test_two_empty_or_failed_runs_are_equal_but_not_the_acceptance() -> None:
     assert snapshot.compare(empty, empty)[0]
     problems = snapshot.acceptance_problems(empty, empty)
     assert "old: the analysis did not run (E2042)" in problems
-    assert "new: 0 invoice files and 0 order files loaded; L01 needs 8 and 22" in problems
+    assert (
+        "new: the analysis took 0 invoice files and 0 order files; L01 needs 8 and 22" in problems
+    )
     assert "old: no verdicts" in problems and "new: the report has no rows" in problems
+
+
+def test_l01_counts_the_files_the_analysis_took_not_every_file_loaded() -> None:
+    """Two invoices waiting for a decision are loaded but not analysed (cycle 2)."""
+    run = snap("1")
+    run["tables"]["audit_result"] = {"columns": [], "rows": [{"locator": [], "values": {}}]}
+    run["outcomes"]["inputs"] = {"dpd_invoice": 6, "company_orders": 22}
+    problems = snapshot.acceptance_problems(run, run)
+    assert "old: the analysis took 6 invoice files and 22 order files; L01 needs 8 and 22" in (
+        problems
+    )
+    run["outcomes"]["inputs"] = {"dpd_invoice": 8, "company_orders": 22}
+    assert snapshot.acceptance_problems(run, run) == []
+
+
+def test_a_table_missing_on_one_side_fails_even_empty() -> None:
+    old, new = snap("1"), snap("1")
+    old["tables"]["exchange_rate"] = {"columns": ["id"], "rows": []}
+    same, lines = snapshot.compare(old, new)
+    assert not same
+    assert "table only in the old program: exchange_rate (0 rows)" in lines
+
+
+def test_a_failing_old_side_is_told_without_its_output_or_command(tmp_path: Path) -> None:
+    """The stage and the exit code only: neither what the program printed nor the command line,
+    which name files, folders or a cell of a real file (D-57, cycle 2)."""
+    failing = [sys.executable, "-c", f"import sys; sys.stderr.write({SECRET!r}); sys.exit(2)"]
+    told = snapshot.run_quietly(failing, tmp_path, dict(os.environ), 60)
+    assert told == "the old program's side failed with exit code 2"
+    slow = [sys.executable, "-c", f"import time; print({SECRET!r}); time.sleep(30)"]
+    told = snapshot.run_quietly(slow, tmp_path, dict(os.environ), 0.5)
+    assert told == "the old program's side did not finish in 0.5 s"
+    missing = [str(tmp_path / "no-such-python.exe"), SECRET]
+    assert snapshot.run_quietly(missing, tmp_path, dict(os.environ), 5) == (
+        "the old program's side did not start"
+    )
+    fine = [sys.executable, "-c", "pass"]
+    assert snapshot.run_quietly(fine, tmp_path, dict(os.environ), 60) is None

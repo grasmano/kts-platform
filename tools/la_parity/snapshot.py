@@ -48,6 +48,9 @@ MAX_DEPTH = 8
 # Columns one program has and the other has not, accepted by name (D-56). None so far: any other
 # difference of columns fails the parity, it is not compared away.
 ACCEPTED_COLUMN_DIFFERENCES: frozenset[tuple[str, str]] = frozenset()
+# Tables one program has and the other has not, accepted by name; an empty one is no exception
+# (review WP3, cycle 2). None so far.
+ACCEPTED_TABLE_DIFFERENCES: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -136,12 +139,29 @@ def drive(
         run_id = side.run_analysis(factory, settings)
         with side.session() as session:
             report = _sheets(side.build_report(session, run_id, "ru"))
+            outcomes["inputs"] = _inputs(session, side.metadata, run_id)
         outcomes["analysis"] = "done"
     except Exception as exc:
         outcomes["analysis"] = _code(exc, side.app_error)
     with side.connect() as connection:
         tables = _tables(connection, side.metadata)
     return {"outcomes": outcomes, "tables": tables, "report": report}
+
+
+def _inputs(session: Any, metadata: Any, run_id: int) -> dict[str, int]:
+    """How many files of each kind the saved analysis took (L01 counts these, not every file
+    loaded: one waiting for a decision is not analysed)."""
+    from sqlalchemy import func, select
+
+    tables = {t.name: t for t in metadata.sorted_tables}
+    files, inputs = tables["import_file"], tables["analysis_input"]
+    rows = session.execute(
+        select(files.c.source_type, func.count())
+        .join(inputs, inputs.c.import_file_id == files.c.id)
+        .where(inputs.c.analysis_run_id == run_id)
+        .group_by(files.c.source_type)
+    )
+    return {str(kind): int(count) for kind, count in rows}
 
 
 # --- the snapshot -----------------------------------------------------------------------------
@@ -288,11 +308,12 @@ def _sheets(content: bytes) -> list[Any]:
 
 def _cell(value: Any) -> Any:
     """A report cell. openpyxl reads a date cell as a datetime at midnight: it is compared as the
-    date it is. Only a time of day (when the analysis ran) is left out."""
+    date it is. Of a moment with a time, its day is compared and its time of day left out."""
     if isinstance(value, datetime):
         if value.time() == time(0, 0):
             return value.date().isoformat()
-        return "<time of day>"
+        # The day is compared whatever the time; only the time of day is left out.
+        return f"{value.date().isoformat()} <time of day>"
     return canonical(value)
 
 
@@ -341,10 +362,10 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> tuple[bool, list[str]]:
     for name in sorted(set(old_tables) - set(new_tables)):
         count = len(old_tables[name]["rows"])
         lines.append(f"table only in the old program: {name} ({count} rows)")
-        same = same and not old_tables[name]["rows"]
+        same = same and name in ACCEPTED_TABLE_DIFFERENCES
     for name in sorted(set(new_tables) - set(old_tables)):
         lines.append(f"table only in the module: {name} ({len(new_tables[name]['rows'])} rows)")
-        same = same and not new_tables[name]["rows"]
+        same = same and name in ACCEPTED_TABLE_DIFFERENCES
     for name in sorted(set(old_tables) & set(new_tables)):
         ok, table_lines = _compare_table(name, old_tables[name], new_tables[name])
         same = same and ok
@@ -371,12 +392,11 @@ def acceptance_problems(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         analysis = snap["outcomes"].get("analysis")
         if analysis != "done":
             problems.append(f"{side}: the analysis did not run ({_brief(analysis)})")
-        files = snap["tables"].get("import_file", {}).get("rows", [])
-        kinds = Counter(row["values"].get("source_type") for row in files)
-        invoices, orders = kinds.get("dpd_invoice", 0), kinds.get("company_orders", 0)
+        inputs = snap["outcomes"].get("inputs", {})
+        invoices, orders = inputs.get("dpd_invoice", 0), inputs.get("company_orders", 0)
         if invoices < MIN_INVOICE_FILES or orders < MIN_ORDER_FILES:
             problems.append(
-                f"{side}: {invoices} invoice files and {orders} order files loaded; "
+                f"{side}: the analysis took {invoices} invoice files and {orders} order files; "
                 f"L01 needs {MIN_INVOICE_FILES} and {MIN_ORDER_FILES}"
             )
         if not snap["tables"].get("audit_result", {}).get("rows"):
@@ -389,10 +409,13 @@ def acceptance_problems(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
 def loaded_counts(snap: dict[str, Any]) -> str:
     files = snap["tables"].get("import_file", {}).get("rows", [])
     kinds = Counter(row["values"].get("source_type") for row in files)
+    inputs = snap["outcomes"].get("inputs", {})
     verdicts = len(snap["tables"].get("audit_result", {}).get("rows", []))
     return (
         f"loaded: {kinds.get('dpd_invoice', 0)} invoice files, "
-        f"{kinds.get('company_orders', 0)} order files; {verdicts} verdicts"
+        f"{kinds.get('company_orders', 0)} order files; analysed: "
+        f"{inputs.get('dpd_invoice', 0)} and {inputs.get('company_orders', 0)}; "
+        f"{verdicts} verdicts"
     )
 
 
@@ -498,6 +521,25 @@ def _coordinate(row: int, column: int) -> str:
         number, rest = divmod(number - 1, 26)
         letters = chr(ord("A") + rest) + letters
     return f"{letters}{row + 1}"
+
+
+def run_quietly(command: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str | None:
+    """Run the old program's side; None when it succeeded, else a fixed text: the stage and the
+    exit code. Nothing it printed is repeated, and neither is the command line: they can name
+    the files, the folders or a cell of a real file (D-57, review WP3)."""
+    import subprocess
+
+    try:
+        done = subprocess.run(  # noqa: S603 - this repository's script in the old Python
+            command, cwd=cwd, env=env, capture_output=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return f"the old program's side did not finish in {timeout:g} s"
+    except OSError:
+        return "the old program's side did not start"
+    if done.returncode != 0:
+        return f"the old program's side failed with exit code {done.returncode}"
+    return None
 
 
 def load(path: Path) -> dict[str, Any]:

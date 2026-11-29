@@ -265,6 +265,22 @@ const SCENARIOS = {
       ["change", "#analysis-select", "5"],
     ],
   },
+  // "All" rows over the server's page of 500 (R120, SECURITY_BASELINE §7): 501 shipments are
+  // fetched as two pages, and the last one is shown.
+  all_pages: {
+    storage: { "kts.pageSize": "0" },
+    routes: {
+      "/api/logistics-audit/analyses": ANALYSES,
+      "/api/logistics-audit/analyses/7": summary(7),
+      [LIST_BASE + "view=problems&page=1&page_size=500"]: listed(
+        1,
+        501,
+        Array.from({ length: 500 }, (_, index) => 1000 + index)
+      ),
+      [LIST_BASE + "view=problems&page=2&page_size=500"]: listed(2, 501, [1500]),
+    },
+    actions: [],
+  },
   // A table that comes whole is paged and sorted on the screen, without asking again (R120, R122).
   limit_pages: {
     routes: {

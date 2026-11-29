@@ -215,6 +215,24 @@ def test_r097_a_copy_that_could_not_be_removed_goes_with_the_next_deletion(
     assert stored_copy(factory, settings, loaded.orders_1).exists()  # still named: kept
 
 
+def test_r097_a_folder_that_cannot_be_listed_does_not_fail_a_done_deletion(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    loaded: Loaded,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rows are deleted and journaled before the folder is swept: a disk error there is
+    left to the next deletion, not turned into a refusal of this one (review WP3, cycle 2)."""
+
+    def refusing(_: Path) -> Iterator[Path]:
+        raise PermissionError("the disk refuses")
+
+    monkeypatch.setattr(Path, "iterdir", refusing)
+    deleted = delete_files(factory, settings, [loaded.invoice_a])
+    assert deleted.files == 1
+    assert count(factory, ImportFile, ImportFile.id == loaded.invoice_a) == 0
+
+
 def test_r097_deleting_an_order_file_takes_its_orders_and_products_and_its_checks(
     factory: sessionmaker[Session], settings: Settings, loaded: Loaded
 ) -> None:
