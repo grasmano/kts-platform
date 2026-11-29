@@ -62,7 +62,11 @@ def products_tab(session: Session, run_id: int) -> dict[str, Any]:
         charged[shipment_id] += amount
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     without_product = 0
-    for shipment in session.scalars(select(Shipment).where(Shipment.id.in_(judged))):
+    # In the invoice's order, so that equal items keep it whatever the database returns (D-57).
+    invoice_order = (Shipment.import_file_id, Shipment.source_row, Shipment.id)
+    for shipment in session.scalars(
+        select(Shipment).where(Shipment.id.in_(judged)).order_by(*invoice_order)
+    ):
         weight = verdicts.get((shipment.id, AuditRule.WEIGHT.value))
         article = articles.get(weight.product_id) if weight and weight.product_id else None
         if weight is None or article is None:

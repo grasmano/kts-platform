@@ -85,6 +85,10 @@ ignore = [
     # Expected Russian interface texts contain Cyrillic letters by design.
     "RUF001",
 ]
+"tests/modules/logistics_audit/test_parity.py" = [
+    # The parity run starts the old program's own Python with this repository's script (D-57).
+    "S603",
+]
 "tests/unit/test_web_script.py" = [
     # The test starts Node with the project's own harness and script.
     "S603",
@@ -99,6 +103,8 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 packages = ["app", "migrations", "tests"]
+# The parity tool (D-57): its tests import it from this folder; the old side runs elsewhere.
+mypy_path = "tools/la_parity"
 
 [[tool.mypy.overrides]]
 module = ["segno", "segno.*"]

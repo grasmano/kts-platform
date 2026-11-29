@@ -64,7 +64,13 @@ def technical_limit_tab(session: Session, run_id: int) -> dict[str, Any]:
             )
         )
     }
-    shipments = session.scalars(select(Shipment).where(Shipment.id.in_(charged))).all()
+    # Equal conclusions and amounts keep the invoice's order: PostgreSQL returns rows in no order
+    # of its own, SQLite gave them by insertion (parity, D-57).
+    shipments = session.scalars(
+        select(Shipment)
+        .where(Shipment.id.in_(charged))
+        .order_by(Shipment.import_file_id, Shipment.source_row, Shipment.id)
+    ).all()
     rows = []
     for shipment in shipments:
         weight = verdicts.get((shipment.id, AuditRule.WEIGHT.value))
