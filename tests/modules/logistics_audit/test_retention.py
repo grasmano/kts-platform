@@ -224,13 +224,16 @@ def test_r097_a_folder_that_cannot_be_listed_does_not_fail_a_done_deletion(
     """The rows are deleted and journaled before the folder is swept: a disk error there is
     left to the next deletion, not turned into a refusal of this one (review WP3, cycle 2)."""
 
-    def refusing(_: Path) -> Iterator[Path]:
+    def refusing(*_: Any, **__: Any) -> Any:
         raise PermissionError("the disk refuses")
 
-    monkeypatch.setattr(Path, "iterdir", refusing)
-    deleted = delete_files(factory, settings, [loaded.invoice_a])
-    assert deleted.files == 1
-    assert count(factory, ImportFile, ImportFile.id == loaded.invoice_a) == 0
+    # Listing the folder and even asking whether it is one (cycle 2).
+    for step, file_id in (("iterdir", loaded.invoice_a), ("is_dir", loaded.invoice_b)):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, step, refusing)
+            deleted = delete_files(factory, settings, [file_id])
+        assert deleted.files == 1
+        assert count(factory, ImportFile, ImportFile.id == file_id) == 0
 
 
 def test_r097_deleting_an_order_file_takes_its_orders_and_products_and_its_checks(

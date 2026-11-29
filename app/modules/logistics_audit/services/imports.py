@@ -192,7 +192,8 @@ def _resolve_review(
                     - invoice_nos
                 )
                 if uncovered:
-                    raise AppError(ErrorCode.REPLACE_WOULD_DROP, invoices=", ".join(uncovered))
+                    # How many, not which: invoice numbers are cells of the files (review WP3).
+                    raise AppError(ErrorCode.REPLACE_WOULD_DROP, count=len(uncovered))
                 for other in earlier:
                     other.status = ImportStatus.SUPERSEDED.value
                     released.append(other.sha256)

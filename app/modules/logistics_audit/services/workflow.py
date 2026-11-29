@@ -98,7 +98,10 @@ def check(
                 owners[number].add(file_id)
             twice = sorted(number for number, ids in owners.items() if len(ids) > 1)
             if twice:
-                raise AppError(ErrorCode.INVOICE_CHOSEN_TWICE, invoices=", ".join(twice))
+                # The files by their numbers, not the invoice number: Invoice_No is a cell of the
+                # file and is only checked to be filled (SECURITY_BASELINE §1.4, review WP3).
+                clashing = sorted({file_id for number in twice for file_id in owners[number]})
+                raise AppError(ErrorCode.INVOICE_CHOSEN_TWICE, files=", ".join(map(str, clashing)))
             new_versions = sorted(
                 file_id
                 for file_id, item in invoice_files.items()

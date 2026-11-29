@@ -17,6 +17,7 @@ from sqlalchemy import (
     Table,
     create_engine,
 )
+from sqlalchemy.orm import Session
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools" / "la_parity"
 sys.path.insert(0, str(TOOLS))
@@ -133,8 +134,8 @@ def test_a_reference_to_the_rate_of_another_day_is_a_difference() -> None:
 
 def test_dates_in_report_cells_are_compared_and_only_a_time_of_day_is_left_out() -> None:
     assert snapshot._cell(datetime(2026, 1, 1)) == "2026-01-01"
-    # A moment keeps its day; only its time of day is left out (cycle 2).
-    assert snapshot._cell(datetime(2026, 1, 1, 14, 30)) == "2026-01-01 <time of day>"
+    # By the calendar day: one day reads the same at any hour, two days never do (cycle 2).
+    assert snapshot._cell(datetime(2026, 1, 1, 14, 30)) == snapshot._cell(datetime(2026, 1, 1))
     assert snapshot._cell(datetime(2026, 1, 1, 14, 30)) != snapshot._cell(
         datetime(2026, 1, 2, 14, 30)
     )
@@ -194,7 +195,8 @@ def test_a_failing_old_side_is_told_without_its_output_or_command(tmp_path: Path
     failing = [sys.executable, "-c", f"import sys; sys.stderr.write({SECRET!r}); sys.exit(2)"]
     told = snapshot.run_quietly(failing, tmp_path, dict(os.environ), 60)
     assert told == "the old program's side failed with exit code 2"
-    slow = [sys.executable, "-c", f"import time; print({SECRET!r}); time.sleep(30)"]
+    # The secret is flushed: the timeout carries real output that must not be repeated.
+    slow = [sys.executable, "-c", f"import time; print({SECRET!r}, flush=True); time.sleep(30)"]
     told = snapshot.run_quietly(slow, tmp_path, dict(os.environ), 0.5)
     assert told == "the old program's side did not finish in 0.5 s"
     missing = [str(tmp_path / "no-such-python.exe"), SECRET]
@@ -203,3 +205,70 @@ def test_a_failing_old_side_is_told_without_its_output_or_command(tmp_path: Path
     )
     fine = [sys.executable, "-c", "pass"]
     assert snapshot.run_quietly(fine, tmp_path, dict(os.environ), 60) is None
+
+
+def test_l01_counts_the_inputs_of_the_saved_analysis() -> None:
+    """On the snapshot itself: 8 invoice files loaded, 6 of them analysed, 2 waiting for a
+    decision; 22 order files. L01 sees 6 and refuses (cycle 2)."""
+    metadata = MetaData()
+    files = Table(
+        "import_file",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("source_type", String),
+        Column("status", String),
+    )
+    inputs = Table(
+        "analysis_input",
+        metadata,
+        Column("analysis_run_id", Integer, primary_key=True),
+        Column("import_file_id", ForeignKey("import_file.id"), primary_key=True),
+    )
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    invoices: list[dict[str, Any]] = [
+        {"id": n, "source_type": "dpd_invoice", "status": "imported" if n <= 6 else "pending"}
+        for n in range(1, 9)
+    ]
+    orders: list[dict[str, Any]] = [
+        {"id": n, "source_type": "company_orders", "status": "imported"} for n in range(9, 31)
+    ]
+    with Session(engine) as session:
+        session.execute(files.insert(), invoices + orders)
+        analysed = [row["id"] for row in invoices + orders if row["status"] == "imported"]
+        session.execute(
+            inputs.insert(), [{"analysis_run_id": 1, "import_file_id": n} for n in analysed]
+        )
+        counted = snapshot._inputs(session, metadata, 1)
+    engine.dispose()
+    assert counted == {"dpd_invoice": 6, "company_orders": 22}
+    run = snap("1")
+    run["tables"]["audit_result"] = {"columns": [], "rows": [{"locator": [], "values": {}}]}
+    run["outcomes"]["inputs"] = counted
+    assert snapshot.acceptance_problems(run, run)[0].startswith("old: the analysis took 6 invoice")
+
+
+def test_the_old_side_refuses_code_from_another_tree(tmp_path: Path) -> None:
+    """The revision checked is the code that runs: an ``app`` found elsewhere (an installed copy)
+    stops the old side with exit code 3 (cycle 2)."""
+    checked = tmp_path / "checked"  # the repository passed: it has no app of its own
+    checked.mkdir()
+    elsewhere = tmp_path / "elsewhere" / "app"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "__init__.py").write_text("", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(elsewhere.parent)}
+    command = [
+        sys.executable,
+        str(TOOLS / "old_side.py"),
+        "--repo",
+        str(checked),
+        "--work",
+        str(tmp_path / "work"),
+        "--out",
+        str(tmp_path / "out.json"),
+        "--source",
+        str(tmp_path),
+    ]
+    told = snapshot.run_quietly(command, tmp_path, env, 60)
+    assert told == "the old program's side failed with exit code 3"
+    assert not (tmp_path / "out.json").exists()

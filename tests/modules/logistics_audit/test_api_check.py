@@ -254,7 +254,9 @@ def test_r028_two_versions_of_one_invoice_are_not_checked_together(
     second = send(client, write_workbook(tmp_path / "b.xlsx", other_bytes_same_invoice())).json()
     response = check(client, [first["id"], second["id"]])
     assert (response.status_code, response.json()["error"]["code"]) == (422, "E2043")
-    assert "BC00000001" in response.json()["error"]["message"]
+    # The two files by their numbers; the invoice number, a cell of the file, is not repeated.
+    message = response.json()["error"]["message"]
+    assert f"{first['id']}, {second['id']}" in message and "BC00000001" not in message
     assert client.get("/api/logistics-audit/analyses").json() == {"analyses": []}
 
 

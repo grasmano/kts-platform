@@ -239,7 +239,7 @@ def test_r011_totals_mismatch_rejects_the_whole_file(
         factory, settings, write_workbook(tmp_path / "x.xlsx", rows), ErrorCode.TOTALS_MISMATCH
     )
     # Shipment 1000000000001: its total row is the first under the heading, row 2.
-    assert error.params == {"row": 2, "actual": "71.15", "expected": "71.14"}
+    assert error.params == {"row": 2}  # the row only: the amounts are cells of the file
 
 
 def test_r012i_missing_column_rejects_the_file(
@@ -284,9 +284,11 @@ def test_r014i_repeated_header_rejects_the_file(
     factory: sessionmaker[Session], settings: Settings, tmp_path: Path
 ) -> None:
     rows = [*standard_invoice(), header("P7600000001", "Domestic services", 0, 0, parcels=0)]
-    assert_rejected(
+    error = assert_rejected(
         factory, settings, write_workbook(tmp_path / "x.xlsx", rows), ErrorCode.GROUPING_BROKEN
     )
+    # The repeated total row by its row: the heading, 15 rows of the invoice, then this one.
+    assert error.params == {"row": 17}
 
 
 def test_r002_amount_needing_rounding_is_refused(
@@ -516,7 +518,7 @@ def test_r028_replace_that_would_drop_another_invoice_is_refused(
     with pytest.raises(AppError) as caught:
         resolve_review(factory, settings, second.import_file_id, ReviewDecision.REPLACE)
     assert caught.value.code is ErrorCode.REPLACE_WOULD_DROP
-    assert caught.value.params == {"invoices": "BC00000002"}
+    assert caught.value.params == {"count": 1}  # BC00000002, counted, not named
     with factory() as session:
         statuses = {item.id: item.status for item in session.scalars(select(ImportFile))}
     assert statuses == {

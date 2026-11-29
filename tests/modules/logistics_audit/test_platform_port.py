@@ -11,7 +11,7 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from pydantic import SecretStr
-from sqlalchemy import Engine, create_engine, func, select, text, update
+from sqlalchemy import Connection, Engine, create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
@@ -288,3 +288,29 @@ def test_imports_waiting_for_the_lock_leave_the_pool_to_the_one_holding_it(
         assert done == ["second took the lock"] * 3
     finally:
         small.dispose()
+
+
+def test_a_lock_try_that_fails_half_way_does_not_go_back_to_the_pool(
+    module_engine: Engine, migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock taken, the commit failed: the connection is closed, not pooled (cycle 2)."""
+    seen: list[Connection] = []
+    commit = Connection.commit
+
+    def failing(connection: Connection) -> None:
+        seen.append(connection)
+        raise OSError("the network went away")
+
+    monkeypatch.setattr(Connection, "commit", failing)
+    factory = create_session_factory(module_engine)
+    with pytest.raises(OSError), locks.exclusive(factory, locks.IMPORT):
+        pass
+    monkeypatch.setattr(Connection, "commit", commit)
+    assert seen
+    # Another session, outside the module's pool, finds the lock free: the session that held it
+    # was closed, not pooled (a pooled one would still hold it).
+    key = locks.lock_key(locks.IMPORT)
+    with migrated_engine.connect() as other:
+        assert other.execute(select(func.pg_try_advisory_lock(key))).scalar() is True
+        other.execute(select(func.pg_advisory_unlock(key)))
+        other.commit()

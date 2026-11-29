@@ -232,12 +232,12 @@ def delete_files(
 def remove_orphan_copies(factory: sessionmaker[Session], settings: Settings) -> int:
     """Remove the stored copies that no loaded file names; the caller holds the import lock, so
     no import is between writing its copy and saving its row. Returns how many were removed."""
-    if not settings.files_dir.is_dir():
-        return 0
     with factory() as session:
         named = set(session.scalars(select(ImportFile.sha256)))
     removed = 0
     try:
+        if not settings.files_dir.is_dir():
+            return 0
         for path in settings.files_dir.iterdir():
             if STORED_NAME.fullmatch(path.name) and path.stem not in named and _remove(path):
                 removed += 1

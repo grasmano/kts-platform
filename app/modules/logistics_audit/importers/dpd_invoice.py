@@ -245,12 +245,8 @@ def _build(rows: Iterator[tuple[int, Row]], index: dict[str, int]) -> ParsedInvo
     for shipment in shipments.values():
         actual = sum((line.amount for line in shipment.lines), Decimal(0))
         if actual != shipment.total_price:
-            raise AppError(
-                ErrorCode.TOTALS_MISMATCH,
-                row=shipment.source_row,
-                actual=f"{actual:.2f}",
-                expected=f"{shipment.total_price:.2f}",
-            )
+            # The row only: the amounts are cells of the file as well (review WP3, cycle 2).
+            raise AppError(ErrorCode.TOTALS_MISMATCH, row=shipment.source_row)
 
     stored_lines = sum(len(shipment.lines) for shipment in shipments.values())
     if stored_lines != row_count:  # pragma: no cover - guards the grouping logic itself

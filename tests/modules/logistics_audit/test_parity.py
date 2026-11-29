@@ -42,6 +42,7 @@ OLD_REPO = os.environ.get("KTS_LA_PARITY_OLD_REPO")
 # Where the old program's workbooks are: the files as they came, then its stored copies.
 SOURCES = ("data/raw", "materials", "var/files", "tmp")
 TIMEOUT_SECONDS = 3600
+TRIAL_NOTE = "TRIAL RUN on other sources: not the acceptance parity (D-57)"
 
 pytestmark = pytest.mark.skipif(
     not OLD_REPO, reason="parity on real files: set KTS_LA_PARITY_OLD_REPO (D-57)"
@@ -49,7 +50,12 @@ pytestmark = pytest.mark.skipif(
 
 
 def old_snapshot(
-    repo: Path, work: Path, sources: list[Path], tariffs: list[Path], rates: list[Path]
+    repo: Path,
+    work: Path,
+    sources: list[Path],
+    tariffs: list[Path],
+    rates: list[Path],
+    note: str,
 ) -> Path:
     """Run the old program's side in its own Python; nothing is written into its repository."""
     out = work / "old.json"
@@ -82,26 +88,30 @@ def old_snapshot(
     # Told by a fixed text only: the stage and the exit code (D-57, review WP3).
     failure = snapshot.run_quietly(command, folder, env, TIMEOUT_SECONDS)
     if failure is not None:
-        pytest.fail(failure, pytrace=False)
+        pytest.fail(note + failure, pytrace=False)
     return out
 
 
 def old_revision(repo: Path) -> tuple[str, bool]:
-    """The old repository's commit and whether its code is as committed (L01 names a6955ac)."""
+    """The old repository's commit and whether its code is as committed (L01 names a6955ac).
+    Either is confirmed only by a git command that succeeded: a failed one gives no commit and
+    no clean tree, never an empty answer read as "nothing changed" (review WP3, cycle 2)."""
     git = shutil.which("git")
     if git is None:
-        pytest.fail("git is needed to check the old program's revision", pytrace=False)
+        return "", False
     head = subprocess.run(
         [git, "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
-    ).stdout.strip()
-    changed = subprocess.run(
+    )
+    status = subprocess.run(
         # No optional locks: a plain status refreshes the old repository's index (read only).
         [git, "--no-optional-locks", "-C", str(repo), "status", "--porcelain", "--", "app"],
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()
-    return head, not changed
+    )
+    commit = head.stdout.strip() if head.returncode == 0 else ""
+    clean = status.returncode == 0 and not status.stdout.strip()
+    return commit, clean
 
 
 def test_the_module_matches_the_old_program_on_real_files(
@@ -112,6 +122,11 @@ def test_the_module_matches_the_old_program_on_real_files(
     chosen = os.environ.get("KTS_LA_PARITY_SOURCES")  # other folders, for a trial run
     folders = [Path(x) for x in chosen.split(os.pathsep)] if chosen else [repo / x for x in SOURCES]
     sources = [folder for folder in folders if folder.is_dir()]
+    # Other files than D-57's: marked before either side runs, so that no outcome of the run,
+    # a failure included, reads as the acceptance (review WP3, cycle 2).
+    note = TRIAL_NOTE + "\n" if chosen else ""
+    if chosen:
+        print("\n" + TRIAL_NOTE)
     tariffs = sorted((repo / "data" / "tariffs").glob("*.csv"))
     rates = sorted((repo / "data" / "rates").glob("*.json"))
     factory = create_session_factory(module_engine)
@@ -137,7 +152,7 @@ def test_the_module_matches_the_old_program_on_real_files(
     try:
         with tempfile.TemporaryDirectory(prefix="la-parity-") as folder:
             work = Path(folder)
-            old = snapshot.load(old_snapshot(repo, work, sources, tariffs, rates))
+            old = snapshot.load(old_snapshot(repo, work, sources, tariffs, rates, note))
             settings = Settings(data_dir=work / "new", rates_dir=work / "new" / "rates")
             settings.ensure_directories()
             settings.rates_dir.mkdir(parents=True, exist_ok=True)
@@ -150,7 +165,7 @@ def test_the_module_matches_the_old_program_on_real_files(
     # Equal is not enough: two empty or two failed runs are equal too (ACCEPTANCE_V1 L01).
     head, clean = old_revision(repo)
     problems = snapshot.acceptance_problems(old, new)
-    if not head.startswith(snapshot.ACCEPTANCE_REVISION) or not clean:
+    if not head or not head.startswith(snapshot.ACCEPTANCE_REVISION) or not clean:
         problems.append(
             f"the old program is at {head[:7] or '?'}{'' if clean else ' with changed code'}; "
             f"L01 needs {snapshot.ACCEPTANCE_REVISION} as committed"
@@ -159,7 +174,7 @@ def test_the_module_matches_the_old_program_on_real_files(
     if chosen:
         # Other files than D-57's: only the comparison, never the acceptance, whatever it shows.
         lines.extend(f"trial run: {problem}" for problem in problems)
-        lines.append("TRIAL RUN on other sources: not the acceptance parity (D-57)")
+        lines.append(TRIAL_NOTE)
         problems = []
     else:
         lines.extend(f"NOT ACCEPTANCE: {problem}" for problem in problems)

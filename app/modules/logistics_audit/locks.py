@@ -59,12 +59,7 @@ def exclusive(factory: sessionmaker[Session], name: str) -> Iterator[None]:
     pause = FIRST_PAUSE_SECONDS
     while True:
         connection = engine.connect()
-        try:
-            taken = bool(connection.execute(select(func.pg_try_advisory_lock(key))).scalar())
-            connection.commit()
-        except BaseException:
-            connection.close()
-            raise
+        taken = _try(connection, key)
         if taken:
             break
         connection.close()
@@ -82,13 +77,26 @@ def attempt(factory: sessionmaker[Session], name: str) -> Iterator[bool]:
     """Yields whether the lock was taken; when it was, it is held until the block ends."""
     key = lock_key(name)
     with _engine(factory).connect() as connection:
-        taken = bool(connection.execute(select(func.pg_try_advisory_lock(key))).scalar())
-        connection.commit()
+        taken = _try(connection, key)
         try:
             yield taken
         finally:
             if taken:
                 _release(connection, key)
+
+
+def _try(connection: Connection, key: int) -> bool:
+    """One try of the lock. When it fails half way (the lock may be held, the commit not done),
+    the connection is closed for good rather than pooled: a pooled connection still holding the
+    lock would keep the module busy for everyone (review WP3, cycle 2)."""
+    try:
+        taken = bool(connection.execute(select(func.pg_try_advisory_lock(key))).scalar())
+        connection.commit()
+    except BaseException:
+        connection.invalidate()
+        connection.close()
+        raise
+    return taken
 
 
 def _release(connection: Connection, key: int) -> None:

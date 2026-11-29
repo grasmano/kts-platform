@@ -16,7 +16,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -307,13 +307,11 @@ def _sheets(content: bytes) -> list[Any]:
 
 
 def _cell(value: Any) -> Any:
-    """A report cell. openpyxl reads a date cell as a datetime at midnight: it is compared as the
-    date it is. Of a moment with a time, its day is compared and its time of day left out."""
+    """A report cell. A date or a moment is compared by its calendar day: openpyxl reads a date
+    cell as a datetime at midnight, and a time of day (when the analysis ran) is left out, so one
+    day reads the same at any hour and two days never do (review WP3, cycle 2)."""
     if isinstance(value, datetime):
-        if value.time() == time(0, 0):
-            return value.date().isoformat()
-        # The day is compared whatever the time; only the time of day is left out.
-        return f"{value.date().isoformat()} <time of day>"
+        return value.date().isoformat()
     return canonical(value)
 
 
