@@ -235,6 +235,22 @@ async def csrf_session(request: Request) -> None:
         raise CsrfFailed("token")
 
 
+async def csrf_session_header(request: Request) -> None:
+    """``csrf_session`` with the token from the header only, for upload routes: the body is never
+    read to find a token, so the route checks the declared length and the permission before the
+    form is parsed once, with its own limits (SECURITY_BASELINE §8). The module's scripts send the
+    header; a form without it is refused."""
+    ok, how = same_origin(request)
+    if not ok:
+        raise CsrfFailed(how)
+    expected = await run_in_threadpool(_session_csrf, request)
+    if not expected:
+        raise NotAuthenticated
+    sent = request.headers.get(CSRF_HEADER)
+    if not sent or not tokens.same(sent, expected):
+        raise CsrfFailed("token")
+
+
 async def csrf_public(request: Request) -> None:
     """Forms shown before sign-in (login, one-time links): own Origin/Referer and the
     double-submit cookie the page set. The same source is used to render and to check."""
@@ -259,8 +275,10 @@ def _session_csrf(request: Request) -> str | None:
 
 csrf_session.kts_write = "session"  # type: ignore[attr-defined]
 csrf_public.kts_write = "public"  # type: ignore[attr-defined]
+csrf_session_header.kts_write = "session"  # type: ignore[attr-defined]
 
 Write = Annotated[None, Depends(csrf_session)]
+WriteUpload = Annotated[None, Depends(csrf_session_header)]
 WritePublic = Annotated[None, Depends(csrf_public)]
 Public = Annotated[None, Depends(access("public"))]
 PendingMfa = Annotated[AuthContext, Depends(access("pending_mfa"))]

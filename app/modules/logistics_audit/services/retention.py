@@ -13,10 +13,13 @@ the file — at a shipment, an order or a product of it. Checks from before inpu
 exactly are found that way too, so no verdict is left pointing at data that is gone.
 """
 
+import logging
+import re
 from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import delete, func, select, union
 from sqlalchemy.orm import Session, sessionmaker
@@ -46,6 +49,11 @@ from app.modules.logistics_audit.services.workflow import ANALYSIS_LOCK
 RETENTION_KEY = "retention_days"
 # A hundred years: longer is no period a person means.
 MAX_RETENTION_DAYS = 36_500
+WHOLE_DAYS = re.compile(r"[0-9]{1,6}")
+# A stored copy: ``<sha256>.xlsx`` (intake.stored_path); temporary files are not touched.
+STORED_NAME = re.compile(r"[0-9a-f]{64}\.xlsx")
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -90,7 +98,8 @@ def set_retention(factory: sessionmaker[Session], settings: Settings, text: str)
     value = text.strip()
     days: int | None = None
     if value:
-        if not value.isdigit() or not 1 <= int(value) <= MAX_RETENTION_DAYS:
+        # ASCII digits only: "²".isdigit() is true and int("²") fails (review WP3).
+        if not WHOLE_DAYS.fullmatch(value) or not 1 <= int(value) <= MAX_RETENTION_DAYS:
             raise AppError(ErrorCode.RETENTION_INVALID)
         days = int(value)
     with session_scope(factory) as session:
@@ -206,15 +215,42 @@ def delete_files(
                             "analyses": len(used[file_id]),
                         },
                     )
-            # The copies go once the database no longer names them.
+            # The copies go once the database no longer names them. One that cannot be removed
+            # now (a locked file, a disk error) is not lost from sight: every later deletion
+            # removes the copies no file names any more (review WP3).
             for path in copies:
-                path.unlink(missing_ok=True)
+                _remove(path)
+            remove_orphan_copies(factory, settings)
     return Deleted(
         files=len(chosen),
         analyses=len(checks),
         shipments=sum(listing[file_id].shipments for file_id in chosen),
         orders=sum(listing[file_id].orders for file_id in chosen),
     )
+
+
+def remove_orphan_copies(factory: sessionmaker[Session], settings: Settings) -> int:
+    """Remove the stored copies that no loaded file names; the caller holds the import lock, so
+    no import is between writing its copy and saving its row. Returns how many were removed."""
+    if not settings.files_dir.is_dir():
+        return 0
+    with factory() as session:
+        named = set(session.scalars(select(ImportFile.sha256)))
+    removed = 0
+    for path in settings.files_dir.iterdir():
+        if STORED_NAME.fullmatch(path.name) and path.stem not in named and _remove(path):
+            removed += 1
+    return removed
+
+
+def _remove(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        # The next deletion tries again; the name is a hash, no personal data in the log.
+        logger.warning("retention.copy_not_removed")
+        return False
+    return True
 
 
 def _checks_using(session: Session, file_ids: Collection[int]) -> dict[int, set[int]]:

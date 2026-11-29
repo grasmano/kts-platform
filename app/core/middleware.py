@@ -39,9 +39,17 @@ class BodyTooLarge(Exception):
 
 
 class SecurityMiddleware:
-    def __init__(self, app: ASGIApp, upload_prefixes: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        upload_prefixes: tuple[str, ...] = (),
+        static_prefixes: tuple[str, ...] = ("/static/",),
+    ) -> None:
         self.app = app
         self.upload_prefixes = upload_prefixes
+        # Static files (the shell's and each module's) are revalidated by ETag (no-cache);
+        # everything else is never stored (SECURITY_BASELINE §7).
+        self.static_prefixes = static_prefixes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -71,7 +79,7 @@ class SecurityMiddleware:
                     raise BodyTooLarge
             return message
 
-        static = path.startswith("/static/")
+        static = any(path.startswith(prefix) for prefix in self.static_prefixes)
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":

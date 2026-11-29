@@ -5,12 +5,13 @@ module's permissions, CSRF on every write, SECURITY_BASELINE §4-§7). The perso
 the platform session and is handed to the services in their settings (audit R5).
 """
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.auth.deps import AuthContext, require
+from app.core.auth.deps import DB, AuthContext, require
 from app.core.auth.permissions import (
     LOGISTICS_AUDIT_ADMIN,
     LOGISTICS_AUDIT_OPERATE,
@@ -19,9 +20,31 @@ from app.core.auth.permissions import (
 from app.core.errors import request_language as platform_language
 from app.modules.logistics_audit.config import Language, Settings, get_settings
 
-Viewer = Annotated[AuthContext, Depends(require(LOGISTICS_AUDIT_VIEW))]
-Operator = Annotated[AuthContext, Depends(require(LOGISTICS_AUDIT_OPERATE))]
-Administrator = Annotated[AuthContext, Depends(require(LOGISTICS_AUDIT_ADMIN))]
+
+def _signed_in(permission: str) -> Callable[[Request, Session], AuthContext | None]:
+    """The platform's access rule, its short transaction ended before the route runs.
+
+    The module works through its own sessions (``sessions``); an analysis or an import may take
+    longer than the database allows a transaction to idle (``idle_in_transaction_session_timeout``),
+    and the request's connection would be closed under it: the final "last seen" write would then
+    fail after the work was saved (review WP3). That write still happens, at the end of the
+    request, in a transaction of its own.
+    """
+    rule = require(permission)
+
+    def dependency(request: Request, db: DB) -> AuthContext | None:
+        context = rule(request, db)
+        db.commit()
+        return context
+
+    dependency.kts_access = rule.kts_access  # type: ignore[attr-defined]
+    dependency.__name__ = rule.__name__
+    return dependency
+
+
+Viewer = Annotated[AuthContext, Depends(_signed_in(LOGISTICS_AUDIT_VIEW))]
+Operator = Annotated[AuthContext, Depends(_signed_in(LOGISTICS_AUDIT_OPERATE))]
+Administrator = Annotated[AuthContext, Depends(_signed_in(LOGISTICS_AUDIT_ADMIN))]
 
 
 def request_language(request: Request) -> Language:

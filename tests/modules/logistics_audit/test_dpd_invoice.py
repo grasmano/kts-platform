@@ -256,7 +256,16 @@ def test_r012i_unexpected_column_rejects_the_file(
     # A new column may change the meaning of the others (a currency column, say).
     path = write_workbook(tmp_path / "x.xlsx", standard_invoice(), [*INVOICE_COLUMNS, "Currency"])
     error = assert_rejected(factory, settings, path, ErrorCode.SCHEMA_MISMATCH)
-    assert error.params == {"missing": "-", "unexpected": "Currency"}
+    # Named by its column letter, never by the text of the file (SECURITY_BASELINE §1.4).
+    assert error.params == {"missing": "-", "unexpected": "AA"}  # 26 columns, then this one
+
+
+def test_r012i_repeated_column_is_named_by_its_letter(
+    factory: sessionmaker[Session], settings: Settings, tmp_path: Path
+) -> None:
+    path = write_workbook(tmp_path / "x.xlsx", standard_invoice(), [*INVOICE_COLUMNS, "Weight"])
+    error = assert_rejected(factory, settings, path, ErrorCode.SCHEMA_MISMATCH)
+    assert error.params == {"missing": "-", "unexpected": "AA"}  # the second "Weight"
 
 
 def test_r014i_detail_without_a_header_rejects_the_file(
@@ -569,7 +578,7 @@ def test_r023i_formula_without_a_saved_value_rejects_the_file(
     rows[0]["Weight"] = "=44.52+0"  # openpyxl saves formulas without a computed value
     path = write_workbook(tmp_path / "x.xlsx", rows)
     error = assert_rejected(factory, settings, path, ErrorCode.FORMULA_WITHOUT_VALUE)
-    assert error.params == {"sheet": "_BC00000001", "row": 2}
+    assert error.params == {"sheet": 1, "row": 2}
 
 
 def test_r023i_formula_with_a_saved_value_is_read_as_that_value(

@@ -12,6 +12,7 @@ from typing import Any
 from xml.etree.ElementTree import ParseError
 
 import openpyxl
+from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
@@ -117,7 +118,8 @@ def ensure_formulas_have_values(path: Path, settings: Settings) -> None:
                         if value is None and _is_formula(formula):
                             raise AppError(
                                 ErrorCode.FORMULA_WITHOUT_VALUE,
-                                sheet=value_sheet.title,
+                                # Its number, not its name: the name comes from the file.
+                                sheet=values.worksheets.index(value_sheet) + 1,
                                 row=number,
                             )
 
@@ -188,8 +190,16 @@ def check_columns(header: Row, expected: tuple[str, ...]) -> dict[str, int]:
     names = [to_text(cell) for cell in header]
     present = [name for name in names if name]
     missing = [name for name in expected if name not in present]
-    unexpected = [name for name in present if name not in expected]
-    if missing or unexpected or len(present) != len(set(present)):
+    # An unexpected or repeated heading is named by its column letter, not by its text: the text
+    # comes from the file and may be anything, an address among them (SECURITY_BASELINE §1.4).
+    seen: set[str] = set()
+    unexpected: list[str] = []
+    for index, name in enumerate(names):
+        if name and (name not in expected or name in seen):
+            unexpected.append(get_column_letter(index + 1))
+        if name:
+            seen.add(name)
+    if missing or unexpected:
         raise AppError(
             ErrorCode.SCHEMA_MISMATCH,
             missing=", ".join(missing) or "-",

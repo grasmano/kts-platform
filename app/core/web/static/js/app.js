@@ -54,6 +54,16 @@
       var language = button.getAttribute("data-lang");
       document.cookie =
         LANGUAGE_COOKIE + "=" + language + "; path=/; max-age=" + YEAR_SECONDS + "; SameSite=Lax";
+      // The page comes back in the other language; a module keeps what its screen shows for that
+      // one reload by registering a keeper (window.KtsKeepers, R125 of Logistics Audit). A keeper
+      // that fails does not stop the switch.
+      (window.KtsKeepers || []).forEach(function (keep) {
+        try {
+          keep();
+        } catch (error) {
+          // The language still changes; that screen starts empty.
+        }
+      });
       window.location.reload();
     });
   });

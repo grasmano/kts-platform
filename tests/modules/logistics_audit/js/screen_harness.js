@@ -256,8 +256,8 @@ const SCENARIOS = {
       "/api/logistics-audit/analyses/5": summary(5),
       [LIST_BASE + "view=problems&page=1&page_size=50"]: listed(1, 120, [11]),
       [LIST_BASE + "view=problems&page=3&page_size=50"]: listed(3, 120, [13]),
-      [LIST_BASE + "view=problems&all=true"]: listed(1, 120, [11, 12, 13]),
-      "/api/logistics-audit/analyses/5/shipments?view=problems&all=true": listed(1, 3, [11, 12, 13]),
+      [LIST_BASE + "view=problems&page=1&page_size=500"]: listed(1, 120, [11, 12, 13]),
+      "/api/logistics-audit/analyses/5/shipments?view=problems&page=1&page_size=500": listed(1, 3, [11, 12, 13]),
     },
     actions: [
       ["click", '[data-page="3"]'],

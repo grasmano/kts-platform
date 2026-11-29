@@ -475,7 +475,7 @@ def test_r012i_new_named_master_column_rejects_the_file(
         tmp_path / "b.xlsx", standard_orders(), standard_products(), product_header=header
     )
     error = assert_rejected(factory, settings, path, ErrorCode.SCHEMA_MISMATCH)
-    assert error.params == {"missing": "-", "unexpected": "Net_weight"}
+    assert error.params == {"missing": "-", "unexpected": "J"}  # the 10th heading
 
 
 def test_invoice_uploaded_as_orders_is_refused_by_its_sheets(
@@ -483,7 +483,7 @@ def test_invoice_uploaded_as_orders_is_refused_by_its_sheets(
 ) -> None:
     path = write_workbook(tmp_path / "invoice.xlsx", standard_invoice())
     error = assert_rejected(factory, settings, path, ErrorCode.SHEETS_MISMATCH)
-    assert error.params == {"missing": "DPD import, Sheet1", "unexpected": "_BC00000001"}
+    assert error.params == {"missing": "DPD import, Sheet1", "unexpected": "1"}
 
 
 def test_extra_sheet_rejects_the_file(
@@ -493,7 +493,7 @@ def test_extra_sheet_rejects_the_file(
         tmp_path / "b.xlsx", standard_orders(), standard_products(), extra_sheet="Notes"
     )
     error = assert_rejected(factory, settings, path, ErrorCode.SHEETS_MISMATCH)
-    assert error.params == {"missing": "-", "unexpected": "Notes"}
+    assert error.params == {"missing": "-", "unexpected": "3"}  # the third sheet
 
 
 def test_repeated_article_in_the_master_rejects_the_file(
@@ -529,7 +529,7 @@ def test_r023i_order_formula_without_a_saved_value_rejects_the_file(
     rows = [order("REF-100", "TS-ALPHA50", weight="=VLOOKUP(U2,Sheet1!C:G,5,FALSE)")]
     path = write_order_book(tmp_path / "b.xlsx", rows, standard_products())
     error = assert_rejected(factory, settings, path, ErrorCode.FORMULA_WITHOUT_VALUE)
-    assert error.params == {"sheet": "DPD import", "row": 2}
+    assert error.params == {"sheet": 1, "row": 2}  # "DPD import", the first sheet
 
 
 # --- duplicates and journal ------------------------------------------------------------------

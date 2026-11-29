@@ -5,17 +5,19 @@ all routes by the platform's route enumerator (tests/integration/test_web_securi
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit.models import AuditLog
 from app.modules.logistics_audit.config import Settings
 from app.modules.logistics_audit.services.analysis import run_analysis
 from app.modules.logistics_audit.services.imports import import_dpd_invoice
+from app.modules.logistics_audit.web import api
 from tests.conftest import TEST_ORIGIN
 from tests.integration.conftest import make_person, sign_in
 from tests.modules.logistics_audit.builders import standard_invoice, write_workbook
@@ -148,3 +150,78 @@ def test_the_page_is_in_the_shell_with_the_module_texts_and_no_inline_script(
 def test_the_shell_lists_the_module_as_available(client: TestClient) -> None:
     home = client.get("/")
     assert 'href="/logistics-audit/"' in home.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/api/logistics-audit/settings/weight", {"percent": "5", "kg": "2", "charge": "x"}),
+        (
+            "PUT",
+            "/api/logistics-audit/settings/tolerances",
+            {"percent": "5", "absolute": "1", "kind": "x"},
+        ),
+        ("PUT", "/api/logistics-audit/settings/retention", {"days": "30", "files": [1]}),
+        ("POST", "/api/logistics-audit/analyses", {"files": [1], "all": True}),
+    ],
+)
+def test_an_unknown_field_refuses_the_change_instead_of_being_ignored(
+    client: TestClient, factory: sessionmaker[Session], method: str, path: str, body: dict[str, Any]
+) -> None:
+    """SECURITY_BASELINE §7: a misplaced field must not let the rest of the body change
+    something else (review WP3)."""
+    before = client.get("/api/logistics-audit/settings/tolerances").json()
+    response = client.request(method, path, json=body)
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "E1003")
+    assert client.get("/api/logistics-audit/settings/tolerances").json() == before
+    with factory() as session:
+        assert (
+            session.scalars(
+                select(AuditLog.action).where(AuditLog.module == "logistics_audit")
+            ).all()
+            == []
+        )
+
+
+def test_a_long_check_runs_with_no_transaction_of_the_request_left_open(
+    client: TestClient, migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An analysis may outlast the database's idle-in-transaction timeout: the sign-in's short
+    transaction is over before it starts (review WP3)."""
+    seen: list[int] = []
+
+    def checking(*_: Any) -> dict[str, Any]:
+        with migrated_engine.connect() as connection:
+            seen.append(
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                        " AND state = 'idle in transaction'"
+                    )
+                ).scalar_one()
+            )
+        return {"analysis_id": 1, "invoices": []}
+
+    monkeypatch.setattr(api, "check", checking)
+    response = client.post("/api/logistics-audit/analyses", json={"files": [1]})
+    assert response.status_code == 200, response.text
+    assert seen == [0]
+
+
+def test_an_upload_takes_its_token_from_the_header_only(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A token in the form would have the body parsed, with the default limits, before the
+    declared length and the permission are checked (review WP3): it is not looked for there."""
+    token = client.headers.pop("x-csrf-token")
+
+    async def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("the form must not be parsed to find a token")
+
+    monkeypatch.setattr(Request, "form", never)
+    response = client.post(
+        "/api/logistics-audit/imports",
+        data={"csrf_token": token, "kind": "dpd_invoice"},
+        files={"file": ("BC00000001.xlsx", b"PK\x03\x04", "application/octet-stream")},
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (403, "E1004")

@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select
@@ -19,6 +20,7 @@ from app.modules.logistics_audit import tariff_cli
 from app.modules.logistics_audit.config import Settings
 from app.modules.logistics_audit.errors import AppError, ErrorCode
 from app.modules.logistics_audit.models import TariffRule, TariffVersion
+from app.modules.logistics_audit.services import tariffs
 from app.modules.logistics_audit.services.tariffs import (
     activate_tariff,
     load_tariff,
@@ -379,7 +381,8 @@ def test_r070_header_must_match_the_format(
     header = [name for name in TARIFF_HEADER if name != "rounding"] + ["comment"]
     path = write_tariff_csv(tmp_path / "t.csv", standard_tariff_rules(), header=header)
     error = rejected(factory, settings, path, ErrorCode.SCHEMA_MISMATCH)
-    assert error.params == {"missing": "rounding", "unexpected": "comment"}
+    # "comment", the last of 19 columns, by its letter.
+    assert error.params == {"missing": "rounding", "unexpected": "S"}
 
 
 def test_r070_semicolon_file_from_excel_is_refused_on_its_header(
@@ -547,6 +550,35 @@ def test_r068_two_versions_in_force_cannot_share_a_start_date(
     first = load(factory, settings, tmp_path / "a.csv", "A", "2026-03-11")
     second = load(factory, settings, tmp_path / "b.csv", "B", "2026-03-11")
     activate_tariff(factory, settings, first)
+    with pytest.raises(AppError) as caught:
+        activate_tariff(factory, settings, second)
+    assert caught.value.code is ErrorCode.TARIFF_START_TAKEN
+    assert caught.value.params == {"label": "A", "day": "2026-03-11"}
+    with factory() as session:
+        assert session.get_one(TariffVersion, second).status == "draft"
+
+
+def test_r068_two_activations_at_once_leave_one_version_in_force(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The activation's own look-up misses a rival put into force at the same moment; the
+    database index refuses the second all the same, with the usual message (review WP3)."""
+    first = load(factory, settings, tmp_path / "a.csv", "A", "2026-03-11")
+    second = load(factory, settings, tmp_path / "b.csv", "B", "2026-03-11")
+    activate_tariff(factory, settings, first)
+    original = tariffs._in_force_from
+    misses = [True]  # the first look-up runs before the rival's commit is visible
+
+    def racing(*args: Any) -> TariffVersion | None:
+        if misses:
+            misses.pop()
+            return None
+        return original(*args)
+
+    monkeypatch.setattr(tariffs, "_in_force_from", racing)
     with pytest.raises(AppError) as caught:
         activate_tariff(factory, settings, second)
     assert caught.value.code is ErrorCode.TARIFF_START_TAKEN

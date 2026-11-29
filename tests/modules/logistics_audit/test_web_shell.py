@@ -196,8 +196,13 @@ def test_r116_the_check_is_a_column_beside_the_result_and_the_header_stays(
 )
 def test_r125_the_browser_never_runs_yesterdays_file(client: TestClient, asset: str) -> None:
     """After an update the browser must not run yesterday's script beside today's page (the
-    owner saw the old one after a change of language, 30.09.2026). The platform serves every
-    response with ``no-store``: the browser always takes the current file."""
+    owner saw the old one after a change of language, 30.09.2026). Static files are served with
+    ``no-cache`` and an ETag, as the shell's (SECURITY_BASELINE §7): the browser asks every time
+    and downloads only a changed file."""
     response = client.get(f"/logistics-audit/static/{asset}")
     assert response.status_code == 200
-    assert "no-store" in response.headers["cache-control"]
+    assert response.headers["cache-control"] == "no-cache"
+    again = client.get(
+        f"/logistics-audit/static/{asset}", headers={"If-None-Match": response.headers["etag"]}
+    )
+    assert again.status_code == 304

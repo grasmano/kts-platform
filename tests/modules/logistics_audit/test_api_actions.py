@@ -23,9 +23,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit.models import AuditLog
 from app.modules.logistics_audit.config import Settings
+from app.modules.logistics_audit.errors import AppError, ErrorCode
 from app.modules.logistics_audit.importers import intake
 from app.modules.logistics_audit.models import ImportFile
-from app.modules.logistics_audit.services import imports
+from app.modules.logistics_audit.services import imports, workflow
 from tests.conftest import TEST_ORIGIN
 from tests.modules.logistics_audit.builders import (
     standard_invoice,
@@ -275,3 +276,44 @@ def test_action_from_the_application_page_is_allowed(client: TestClient) -> None
         "/api/logistics-audit/analyses", json={"files": []}, headers={"Origin": TEST_ORIGIN}
     )
     assert (response.status_code, response.json()["error"]["code"]) == (422, "E2042")
+
+
+# --- rate limit (CORE-03) ---------------------------------------------------------------------
+
+
+def test_uploads_over_the_minutes_quota_are_refused_before_the_body_is_read(
+    client: TestClient,
+    factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CORE-03: a person's uploads are limited per minute; over the quota the request is
+    refused with 429 before the intake reads anything, and the refusal is journaled."""
+    monkeypatch.setattr(workflow, "UPLOADS_PER_MINUTE", 2)
+    path = write_workbook(tmp_path / "BC00000001.xlsx", standard_invoice())
+    assert upload(client, path).status_code == 200
+    assert upload(client, path).status_code == 200  # a duplicate, still an upload
+
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("the intake must not see an upload over the quota")
+
+    monkeypatch.setattr(intake, "accept", never)
+    response = upload(client, path)
+    assert (response.status_code, response.json()["error"]["code"]) == (429, "E1008")
+    with factory() as session:
+        details = session.scalars(
+            select(AuditLog.details).where(AuditLog.action == "import.rejected")
+        ).all()
+    assert details == [{"error_code": "E1008"}]
+
+
+@pytest.mark.parametrize("length", ["²", "٣٠", "", "1e3"])
+def test_a_declared_length_in_other_digits_is_a_validation_error(
+    factory: sessionmaker[Session], settings: Settings, length: str
+) -> None:
+    """ "²" is a digit to str.isdigit() and int() refuses it; "٣٠" passes both. A length is ASCII
+    digits only: anything else is refused as invalid, never a 500 (review WP3). Headers arrive
+    decoded as Latin-1, so such a value can reach the check."""
+    with pytest.raises(AppError) as caught:
+        workflow.check_upload_length(factory, settings, length)
+    assert caught.value.code is ErrorCode.VALIDATION_FAILED

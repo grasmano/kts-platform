@@ -12,16 +12,19 @@ analysis already running is reported as busy (``ANALYSIS_BUSY``), as before.
 """
 
 import hashlib
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Final
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Connection, Engine, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 NAMESPACE: Final = "logistics_audit"
 IMPORT: Final = "import"
 ANALYSIS: Final = "analysis"
+
+logger = logging.getLogger(__name__)
 
 
 def lock_key(name: str) -> int:
@@ -41,13 +44,19 @@ def _engine(factory: sessionmaker[Session]) -> Engine:
 def exclusive(factory: sessionmaker[Session], name: str) -> Iterator[None]:
     key = lock_key(name)
     with _engine(factory).connect() as connection:
-        connection.execute(select(func.pg_advisory_lock(key)))
-        connection.commit()
+        # The wait is not a slow statement: the web role's statement timeout (30 s) would turn a
+        # queue behind a long import into an error. Only this connection waits without a limit;
+        # RESET gives it back its own timeout before any other statement runs on it.
+        connection.execute(text("SET statement_timeout = 0"))
+        try:
+            connection.execute(select(func.pg_advisory_lock(key)))
+        finally:
+            connection.execute(text("RESET statement_timeout"))
+            connection.commit()
         try:
             yield
         finally:
-            connection.execute(select(func.pg_advisory_unlock(key)))
-            connection.commit()
+            _release(connection, key)
 
 
 @contextmanager
@@ -61,5 +70,19 @@ def attempt(factory: sessionmaker[Session], name: str) -> Iterator[bool]:
             yield taken
         finally:
             if taken:
-                connection.execute(select(func.pg_advisory_unlock(key)))
-                connection.commit()
+                _release(connection, key)
+
+
+def _release(connection: Connection, key: int) -> None:
+    """Release the lock; when that is not confirmed, the connection is closed instead of going
+    back to the pool. A rollback does not release a session-level lock, so a pooled connection
+    that still held it would keep the import or the analysis busy for everyone (review WP3);
+    closing the database session releases it."""
+    try:
+        released = bool(connection.execute(select(func.pg_advisory_unlock(key))).scalar())
+        connection.commit()
+    except Exception:
+        logger.warning("locks.release_failed")
+        released = False
+    if not released:
+        connection.invalidate()

@@ -162,6 +162,22 @@ class RecoveryCode(Base):
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
+class RateEvent(Base):
+    """One row per rate-limited action of a signed-in person, other than sign-in: an upload
+    (CORE-03). ``scope`` names the action, ``subject`` the person (user id)."""
+
+    __tablename__ = "rate_event"
+    __table_args__ = (
+        Index("ix_rate_event_scope_subject_at", "scope", "subject", "at"),
+        {"schema": CORE_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
 class LoginAttempt(Base):
     """One row per sign-in attempt, for the per-IP rate limit (SECURITY_BASELINE §3)."""
 

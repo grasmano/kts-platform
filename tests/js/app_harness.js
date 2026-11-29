@@ -70,7 +70,16 @@ async function main() {
     querySelectorAll: () => [english],
   };
   let reloaded = false;
+  const kept = [];
   const window = {
+    // A module's keepers: one that works, one that fails; both run before the reload.
+    KtsKeepers: [
+      () => kept.push(reloaded ? "after" : "before"),
+      () => {
+        throw new Error("a broken keeper");
+      },
+      () => kept.push(reloaded ? "after" : "before"),
+    ],
     setInterval: () => 0,
     // Timers fire at once, so a timeout of any length is tested without waiting for it.
     setTimeout: (handler, delay) => {
@@ -119,6 +128,7 @@ async function main() {
   english.listeners.click();
   result.cookie = document.cookie;
   result.reloaded = reloaded;
+  result.kept = kept;
   process.stdout.write(JSON.stringify(result));
 }
 

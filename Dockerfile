@@ -15,8 +15,13 @@ RUN pip install --require-hashes --no-deps -r requirements.lock
 COPY app ./app
 COPY migrations ./migrations
 
+# /srv/kts/data: the uploads volume (SECURITY_BASELINE §8), outside anything served; owned by
+# the application user, so that a new named volume mounted there takes this owner.
 RUN groupadd --system --gid 10001 kts \
-    && useradd --system --uid 10001 --gid kts --no-create-home kts
+    && useradd --system --uid 10001 --gid kts --no-create-home kts \
+    && mkdir -p /srv/kts/data/logistics_audit \
+    && chown -R kts:kts /srv/kts/data
+ENV KTS_LA_DATA_DIR=/srv/kts/data/logistics_audit
 USER kts
 
 EXPOSE 8000

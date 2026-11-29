@@ -45,6 +45,9 @@ services:
       # A local dev key for TOTP secrets; generate one, never reuse it anywhere (README).
       KTS_TOTP_KEYS: ${KTS_DEV_TOTP_KEYS:-}
       KTS_PUBLIC_ORIGIN: http://127.0.0.1:${KTS_DEV_WEB_PORT:-8800}
+    volumes:
+      # Stored uploads of the modules (Logistics Audit: KTS_LA_DATA_DIR, set in the image).
+      - uploads:/srv/kts/data
     ports:
       - "127.0.0.1:${KTS_DEV_WEB_PORT:-8800}:8000"
     depends_on:
@@ -59,6 +62,8 @@ services:
       KTS_ENVIRONMENT: dev
       KTS_DATABASE_URL: postgresql+psycopg://kts_web:${KTS_DEV_APP_DB_PASSWORD:-kts-app-dev-only}@postgres:5432/kts
       KTS_TOTP_KEYS: ${KTS_DEV_TOTP_KEYS:-}
+    volumes:
+      - uploads:/srv/kts/data
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -66,3 +71,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:

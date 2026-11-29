@@ -29,6 +29,7 @@ from app.core.audit.journal import Actor
 from app.core.auth.models import (
     AuthToken,
     LoginAttempt,
+    RateEvent,
     RecoveryCode,
     Role,
     RolePermission,
@@ -312,6 +313,44 @@ def reserve_ip_attempt(factory: sessionmaker[Session], ip: str) -> bool:
         db.add(LoginAttempt(ip=ip, at=now))
         # Attempts older than an hour are not needed for the limit.
         db.execute(delete(LoginAttempt).where(LoginAttempt.at < now - timedelta(hours=1)))
+    return True
+
+
+def reserve_action(
+    factory: sessionmaker[Session], scope: str, subject: str, per_minute: int
+) -> bool:
+    """Reserve one action of ``scope`` for ``subject``; False when the minute's quota is used.
+
+    As ``reserve_ip_attempt``: its own transaction under an advisory lock per scope and subject,
+    so parallel requests at the limit cannot all pass (CORE-03: rate limit of uploads).
+    """
+    now = utc_now()
+    digest = hashlib.sha256(f"kts.rate:{scope}:{subject}".encode()).digest()
+    with session_scope(factory) as db:
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": int.from_bytes(digest[:8], "big", signed=True)},
+        )
+        count = db.scalar(
+            select(func.count())
+            .select_from(RateEvent)
+            .where(
+                RateEvent.scope == scope,
+                RateEvent.subject == subject,
+                RateEvent.at >= now - timedelta(minutes=1),
+            )
+        )
+        if (count or 0) >= per_minute:
+            return False
+        db.add(RateEvent(scope=scope, subject=subject, at=now))
+        # Events older than an hour are not needed for the limit.
+        db.execute(
+            delete(RateEvent).where(
+                RateEvent.scope == scope,
+                RateEvent.subject == subject,
+                RateEvent.at < now - timedelta(hours=1),
+            )
+        )
     return True
 
 

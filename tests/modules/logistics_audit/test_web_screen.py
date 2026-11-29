@@ -143,9 +143,9 @@ def test_r120_rows_per_page_are_chosen_kept_and_used_by_the_next_analysis() -> N
     assert result["fetched"][2:] == [
         "/api/logistics-audit/analyses/7/shipments?view=problems&page=1&page_size=50",
         "/api/logistics-audit/analyses/7/shipments?view=problems&page=3&page_size=50",
-        "/api/logistics-audit/analyses/7/shipments?view=problems&all=true",
+        "/api/logistics-audit/analyses/7/shipments?view=problems&page=1&page_size=500",
         "/api/logistics-audit/analyses/5",
-        "/api/logistics-audit/analyses/5/shipments?view=problems&all=true",
+        "/api/logistics-audit/analyses/5/shipments?view=problems&page=1&page_size=500",
     ]
     assert "Showing 101\u2013120 of 120" in view(result, 'click [data-page="3"]')["pagers"][0]
     every = view(result, "change .page-size")

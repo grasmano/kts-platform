@@ -6,6 +6,17 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import (
+    Column,
+    Date,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+)
+
 TOOLS = Path(__file__).resolve().parents[2] / "tools" / "la_parity"
 sys.path.insert(0, str(TOOLS))
 import snapshot  # noqa: E402 - tools/la_parity
@@ -74,3 +85,76 @@ def test_the_report_keeps_its_sheet_order_through_json(tmp_path: Path) -> None:
     data["report"] = [["B", []], ["A", []]]
     snapshot.dump(data, tmp_path / "s.json")
     assert [title for title, _ in snapshot.load(tmp_path / "s.json")["report"]] == ["B", "A"]
+
+
+# --- review WP3: what the comparison must not let through --------------------------------------
+
+
+def _rates_snapshot(day_pointed: int) -> dict[str, Any]:
+    """Two rates of one file on two days and a verdict pointing at one of them."""
+    metadata = MetaData()
+    rate = Table(
+        "exchange_rate",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("currency", String),
+        Column("effective_date", Date),
+    )
+    verdict = Table(
+        "audit_result",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("exchange_rate_id", ForeignKey("exchange_rate.id")),
+    )
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            rate.insert(),
+            [
+                {"id": 1, "currency": "EUR", "effective_date": date(2026, 8, 3)},
+                {"id": 2, "currency": "EUR", "effective_date": date(2026, 8, 4)},
+            ],
+        )
+        connection.execute(verdict.insert(), [{"id": 1, "exchange_rate_id": day_pointed}])
+        tables = snapshot._tables(connection, metadata)
+    engine.dispose()
+    return {"outcomes": {}, "tables": tables, "report": []}
+
+
+def test_a_reference_to_the_rate_of_another_day_is_a_difference() -> None:
+    same, lines = snapshot.compare(_rates_snapshot(1), _rates_snapshot(2))
+    assert not same
+    assert "table exchange_rate: 2 rows, all the same" in lines
+    assert any(line.startswith("table audit_result: old 1, new 1, same 0") for line in lines)
+    assert snapshot.compare(_rates_snapshot(1), _rates_snapshot(1))[0]
+
+
+def test_dates_in_report_cells_are_compared_and_only_a_time_of_day_is_left_out() -> None:
+    assert snapshot._cell(datetime(2026, 1, 1)) == "2026-01-01"
+    assert snapshot._cell(datetime(2026, 1, 2, 14, 30)) == "<time of day>"
+    old, new = snap("1"), snap("1")
+    old["report"] = [["Sheet", [["day"], [snapshot._cell(datetime(2026, 1, 1))]]]]
+    new["report"] = [["Sheet", [["day"], [snapshot._cell(datetime(2026, 1, 2))]]]]
+    same, lines = snapshot.compare(old, new)
+    assert not same
+    assert "report sheet Sheet: 1 cells differ (A2)" in lines
+
+
+def test_a_column_lost_in_the_port_fails_the_parity() -> None:
+    old, new = snap("1"), snap("1")
+    new["tables"]["shipment"]["columns"].remove("content")
+    for row in new["tables"]["shipment"]["rows"]:
+        del row["values"]["content"]
+    same, lines = snapshot.compare(old, new)
+    assert not same
+    assert any("columns only old ['content']" in line and "not accepted" in line for line in lines)
+
+
+def test_two_empty_or_failed_runs_are_equal_but_not_the_acceptance() -> None:
+    empty = {"outcomes": {"analysis": "E2042"}, "tables": {}, "report": []}
+    assert snapshot.compare(empty, empty)[0]
+    problems = snapshot.acceptance_problems(empty, empty)
+    assert "old: the analysis did not run (E2042)" in problems
+    assert "new: 0 invoice files and 0 order files loaded; L01 needs 8 and 22" in problems
+    assert "old: no verdicts" in problems and "new: the report has no rows" in problems

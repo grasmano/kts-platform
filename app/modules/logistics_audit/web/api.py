@@ -18,11 +18,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from app.core.auth.deps import Write
+from app.core.auth.deps import Write, WriteUpload
 from app.modules.logistics_audit.audit import AuditAction, Outcome, record_separately
 from app.modules.logistics_audit.errors import AppError, ErrorCode
 from app.modules.logistics_audit.importers.dpd_invoice import CARRIER, KNOWN_CHARGE_TYPES
@@ -54,6 +54,7 @@ from app.modules.logistics_audit.services.workflow import (
     check,
     check_upload_length,
     import_upload,
+    reserve_upload,
     upload_json,
 )
 from app.modules.logistics_audit.web.context import (
@@ -72,7 +73,9 @@ UPLOAD_PATH = f"{PREFIX}/imports"
 router = APIRouter(prefix=PREFIX)
 
 DEFAULT_PAGE_SIZE = 50
-MAX_PAGE_SIZE = 200
+# The server always pages (SECURITY_BASELINE §7, limit <= 500): the screen's "all" (R120) asks
+# for pages of this size one after another.
+MAX_PAGE_SIZE = 500
 # Far beyond any invoice, and small enough that the offset stays an ordinary integer.
 MAX_PAGE = 1_000_000
 # A consignment number, a reference or an article: short.
@@ -88,6 +91,13 @@ Amount = Annotated[str, StringConstraints(max_length=16)]
 GROSZ = Decimal("0.01")
 
 
+class Command(BaseModel):
+    """A JSON body of the module: an unknown field refuses the request, it is never ignored
+    (SECURITY_BASELINE §7); a misspelt or misplaced field would otherwise change something else."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 # --- analyses ----------------------------------------------------------------------------------
 
 
@@ -97,7 +107,7 @@ def analyses(request: Request, auth: Viewer) -> dict[str, Any]:
         return {"analyses": [analysis_row_json(row) for row in list_analyses(session)]}
 
 
-class CheckRequest(BaseModel):
+class CheckRequest(Command):
     # The loaded files the person chose: invoice files and order files together (R108).
     files: Annotated[list[int], Field(max_length=MAX_CHOSEN_FILES)]
 
@@ -166,8 +176,6 @@ def shipments(
     page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     sort: SortKey | None = None,
     order: Literal["asc", "desc"] = "asc",
-    # "All" rows on the screen (R120): the whole list, the page and its size set aside.
-    whole: Annotated[bool, Query(alias="all")] = False,
 ) -> dict[str, Any]:
     filters = ShipmentFilter(
         status=status.value if status else None,
@@ -183,8 +191,8 @@ def shipments(
             session,
             run_id,
             filters,
-            1 if whole else page,
-            None if whole else page_size,
+            page,
+            page_size,
             request_language(request),
         )
 
@@ -209,11 +217,12 @@ def shipment(request: Request, auth: Viewer, run_id: int, shipment_id: int) -> d
 
 
 @router.post("/imports")
-async def upload(request: Request, _w: Write, auth: Operator) -> dict[str, Any]:
+async def upload(request: Request, _w: WriteUpload, auth: Operator) -> dict[str, Any]:
     """Add one file to the check (R026, R108). The form is read here rather than through
     declared form parameters: those are parsed, and the whole body spooled, before any code of
     the route runs, and the declared length has to be checked first (R031)."""
     factory, settings = sessions(request), module_settings(request, auth)
+    await run_in_threadpool(reserve_upload, factory, settings)
     await run_in_threadpool(
         check_upload_length, factory, settings, request.headers.get("content-length")
     )
@@ -238,28 +247,28 @@ async def upload(request: Request, _w: Write, auth: Operator) -> dict[str, Any]:
 # --- settings ----------------------------------------------------------------------------------
 
 
-class ThresholdChange(BaseModel):
+class ThresholdChange(Command):
     # None: the global threshold; a charge: its override.
     charge: Charge | None = None
     percent: Amount
     absolute: Amount
 
 
-class OverrideRemoval(BaseModel):
+class OverrideRemoval(Command):
     charge: Charge
 
 
-class WeightChange(BaseModel):
+class WeightChange(Command):
     percent: Amount
     kg: Amount
 
 
-class RetentionChange(BaseModel):
+class RetentionChange(Command):
     # Whole days as the person typed them; empty clears the period.
     days: Amount
 
 
-class FilesDeletion(BaseModel):
+class FilesDeletion(Command):
     files: Annotated[list[int], Field(max_length=10_000)]
 
 

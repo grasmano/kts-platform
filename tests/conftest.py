@@ -105,8 +105,8 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
         connection.execute(
             text(
                 "TRUNCATE core.job_run, core.app_user, core.user_session, core.user_role, "
-                "core.auth_token, core.recovery_code, core.login_attempt, core.audit_log, "
-                "core.setting_version RESTART IDENTITY CASCADE"
+                "core.auth_token, core.recovery_code, core.login_attempt, core.rate_event, "
+                "core.audit_log, core.setting_version RESTART IDENTITY CASCADE"
             )
         )
     yield migrated_engine

@@ -694,12 +694,15 @@
     return "/api/logistics-audit/analyses/" + encodeURIComponent(analysisId) + "/shipments?" + query.concat(pageQuery(page)).join("&");
   }
 
-  // The sorted column and the page the list asks the server for; "all" is the whole list (R120).
+  // The sorted column and the page the list asks the server for. The server always pages
+  // (at most SERVER_PAGE rows); "all" (R120) is fetched as its pages, one after another.
+  var SERVER_PAGE = 500;
+
   function pageQuery(page) {
     var query = [];
     if (page.sort) query.push("sort=" + page.sort, "order=" + page.order);
     if (page.size) query.push("page=" + page.page, "page_size=" + page.size);
-    else query.push("all=true");
+    else query.push("page=" + (page.page || 1), "page_size=" + SERVER_PAGE);
     return query;
   }
 
@@ -1125,13 +1128,21 @@
       ],
       rows: shipmentRow,
       load: function (page, done) {
-        getJson(urlFor(analysisId, page))
-          .then(function (body) {
-            if (stillWanted()) done(body.shipments, body.total);
-          })
-          .catch(function (error) {
-            if (stillWanted()) showError(error);
+        var collected = [];
+        // One page, or every page of the whole list when "all" rows are shown (R120).
+        function fetchPage(number) {
+          var asked = page.size ? page : { page: number, size: 0, sort: page.sort, order: page.order };
+          return getJson(urlFor(analysisId, asked)).then(function (body) {
+            if (!stillWanted()) return;
+            collected = collected.concat(body.shipments);
+            var more = !page.size && body.shipments.length === SERVER_PAGE && collected.length < body.total;
+            if (more) return fetchPage(number + 1);
+            done(collected, body.total);
           });
+        }
+        fetchPage(1).catch(function (error) {
+          if (stillWanted()) showError(error);
+        });
       },
     });
   }

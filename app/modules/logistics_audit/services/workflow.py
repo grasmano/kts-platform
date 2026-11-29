@@ -15,6 +15,7 @@ import's own intake checks, hashes and stores its copy, and the temporary file i
 File names appear only in what goes back to the operator's screen, never in the journal (R037).
 """
 
+import re
 import uuid
 from collections import defaultdict
 from collections.abc import Collection
@@ -24,6 +25,7 @@ from typing import IO, Any
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.auth.service import reserve_action
 from app.modules.logistics_audit.audit import AuditAction, Outcome
 from app.modules.logistics_audit.audit import record as audit_record
 from app.modules.logistics_audit.config import Settings
@@ -51,6 +53,12 @@ from app.modules.logistics_audit.services.imports import (
 ANALYSIS_LOCK = ANALYSIS
 # Room for the multipart envelope around the file: boundaries, part headers, the kind field.
 FORM_OVERHEAD_BYTES = 64 * 1024
+# Uploads a person may send in a minute (CORE-03): one file per request, and a month's check is
+# some 30 files dropped at once (22 daily order files and the invoices); twice that passes.
+UPLOADS_PER_MINUTE = 60
+UPLOAD_SCOPE = "logistics_audit.upload"
+# A declared length: ASCII digits only ("²".isdigit() is true, int("²") fails).
+DIGITS = re.compile(r"[0-9]{1,15}")
 CHUNK_BYTES = 1024 * 1024
 IMPORTERS = {
     SourceType.DPD_INVOICE: import_dpd_invoice,
@@ -110,11 +118,22 @@ def check(
     return {"analysis_id": run_id, "invoices": sorted(owners)}
 
 
+def reserve_upload(factory: sessionmaker[Session], settings: Settings) -> None:
+    """Count the upload against the person's minute (CORE-03), before anything reads its body;
+    over the quota it is refused and journaled like any refused import."""
+    actor = settings.actor
+    subject = str(actor.user_id) if actor.user_id is not None else actor.login
+    if not reserve_action(factory, UPLOAD_SCOPE, subject, UPLOADS_PER_MINUTE):
+        error = AppError(ErrorCode.RATE_LIMITED)
+        journal_rejection(factory, actor, error)
+        raise error
+
+
 def check_upload_length(
     factory: sessionmaker[Session], settings: Settings, content_length: str | None
 ) -> None:
     """Refuse an upload by its declared length, before its body is read (R031)."""
-    if content_length is None or not content_length.isdigit():
+    if content_length is None or not DIGITS.fullmatch(content_length):
         raise AppError(ErrorCode.VALIDATION_FAILED)
     size = int(content_length)
     if size > settings.max_upload_bytes + FORM_OVERHEAD_BYTES:

@@ -1,7 +1,7 @@
 """Error codes of the module (ported from kts-logistics-auditor, R045).
 
 E2xxx are the module's own, kept from the old application so that the operator's
-instructions stay valid. The first four codes repeat core codes with the same value: such a
+instructions stay valid. The E1xxx codes repeat core codes with the same value: such a
 member *is* the core code (``app.core.errors`` resolves it by value) and keeps the core text.
 
 Gone with the desktop: port, launcher, backend-outdated and foreign-origin codes (the platform
@@ -27,6 +27,7 @@ class ErrorCode(StrEnum):
     DATABASE_UNAVAILABLE = "E1001"
     NOT_FOUND = "E1002"
     VALIDATION_FAILED = "E1003"
+    RATE_LIMITED = "E1008"
     FILE_TOO_LARGE = "E2001"
     NOT_A_WORKBOOK = "E2002"
     ARCHIVE_SUSPICIOUS = "E2003"
@@ -82,6 +83,7 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.DATABASE_UNAVAILABLE: 503,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.VALIDATION_FAILED: 422,
+    ErrorCode.RATE_LIMITED: 429,
     ErrorCode.FILE_TOO_LARGE: 413,
     ErrorCode.NOT_A_WORKBOOK: 415,
     ErrorCode.ARCHIVE_SUSPICIOUS: 422,

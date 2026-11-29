@@ -12,6 +12,7 @@ on the owner's computer only and never in Git or CI.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -75,14 +76,42 @@ def old_snapshot(
         "--source",
         *map(str, sources),
     ]
-    done = subprocess.run(
-        command, cwd=folder, env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
-    )
+    # A failure is told by a fixed text: the command line names the files and the folders, and
+    # an exception's message could quote a cell of a real file (D-57, review WP3).
+    failure = ""
+    try:
+        done = subprocess.run(
+            command, cwd=folder, env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        failure = f"the old program's side did not finish in {TIMEOUT_SECONDS} s"
+    except OSError as exc:
+        failure = f"the old program's side did not start ({type(exc).__name__})"
+    if failure:
+        pytest.fail(failure, pytrace=False)
     if done.returncode != 0:
-        # The exception's type only: its message could quote a cell of a real file.
-        last = (done.stderr.strip().splitlines() or ["?"])[-1].split(":")[0]
+        # The exception's type only.
+        last = (done.stderr.strip().splitlines() or ["?"])[-1].split(":")[0][:80]
         pytest.fail(f"the old program's side failed: exit {done.returncode}, {last}", pytrace=False)
     return out
+
+
+def old_revision(repo: Path) -> tuple[str, bool]:
+    """The old repository's commit and whether its code is as committed (L01 names a6955ac)."""
+    git = shutil.which("git")
+    if git is None:
+        pytest.fail("git is needed to check the old program's revision", pytrace=False)
+    head = subprocess.run(
+        [git, "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    changed = subprocess.run(
+        # No optional locks: a plain status refreshes the old repository's index (read only).
+        [git, "--no-optional-locks", "-C", str(repo), "status", "--porcelain", "--", "app"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return head, not changed
 
 
 def test_the_module_matches_the_old_program_on_real_files(
@@ -128,6 +157,20 @@ def test_the_module_matches_the_old_program_on_real_files(
         # The real rows do not stay in the test database.
         with migrated_engine.begin() as connection:
             connection.execute(text(f"TRUNCATE {names}, core.audit_log RESTART IDENTITY CASCADE"))
+    # Equal is not enough: two empty or two failed runs are equal too (ACCEPTANCE_V1 L01).
+    head, clean = old_revision(repo)
+    problems = snapshot.acceptance_problems(old, new)
+    if not head.startswith(snapshot.ACCEPTANCE_REVISION) or not clean:
+        problems.append(
+            f"the old program is at {head[:7] or '?'}{'' if clean else ' with changed code'}; "
+            f"L01 needs {snapshot.ACCEPTANCE_REVISION} as committed"
+        )
+    lines[-1:-1] = [snapshot.loaded_counts(old), snapshot.loaded_counts(new)]
+    if chosen:  # a trial on other files is not the acceptance parity, only its comparison
+        lines.extend(f"trial run, not the acceptance: {problem}" for problem in problems)
+        problems = []
+    else:
+        lines.extend(f"NOT ACCEPTANCE: {problem}" for problem in problems)
     print("\n" + "\n".join(lines))
-    if not same:
+    if not same or problems:
         pytest.fail("\n".join(lines), pytrace=False)

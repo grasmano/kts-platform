@@ -102,14 +102,25 @@ class ImportFile(Base):
     # Order-sheet rows without an order: blank rows and template rows (R024i).
     skipped_row_count: Mapped[int] = mapped_column(default=0)
 
+    # Every collection in the file's own order: PostgreSQL returns rows in no order of its own,
+    # and a rule that takes "the first" line must take the same one each time (review WP3).
     shipments: Mapped[list["Shipment"]] = relationship(
-        back_populates="import_file", cascade="all, delete-orphan", passive_deletes=True
+        back_populates="import_file",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by=lambda: (Shipment.source_row, Shipment.id),
     )
     products: Mapped[list["Product"]] = relationship(
-        back_populates="import_file", cascade="all, delete-orphan", passive_deletes=True
+        back_populates="import_file",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by=lambda: (Product.source_row, Product.id),
     )
     orders: Mapped[list["OrderRow"]] = relationship(
-        back_populates="import_file", cascade="all, delete-orphan", passive_deletes=True
+        back_populates="import_file",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by=lambda: (OrderRow.source_row, OrderRow.id),
     )
 
 
@@ -145,8 +156,12 @@ class Shipment(Base):
     source_row: Mapped[int]
 
     import_file: Mapped[ImportFile] = relationship(back_populates="shipments")
+    # In the invoice's order (see ImportFile): the first fuel line is the invoice's first.
     charge_lines: Mapped[list["ChargeLine"]] = relationship(
-        back_populates="shipment", cascade="all, delete-orphan", passive_deletes=True
+        back_populates="shipment",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by=lambda: (ChargeLine.source_row, ChargeLine.id),
     )
 
     __table_args__ = (UniqueConstraint("import_file_id", "consignment_no"),)
@@ -303,10 +318,22 @@ class TariffVersion(Base):
         back_populates="version",
         cascade="all, delete-orphan",
         passive_deletes=True,
-        order_by="TariffRule.source_row",
+        order_by=lambda: (TariffRule.source_row, TariffRule.id),
     )
 
-    __table_args__ = (UniqueConstraint("carrier", "service_kind", "label"),)
+    __table_args__ = (
+        UniqueConstraint("carrier", "service_kind", "label"),
+        # Two versions in force never share a start day (R068), also when two people put them
+        # into force at the same moment: the database refuses the second (migration 0004).
+        Index(
+            "uq_tariff_version_active_start",
+            "carrier",
+            "service_kind",
+            "valid_from",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+    )
 
 
 class TariffRule(Base):
@@ -385,8 +412,12 @@ class AnalysisRun(Base):
     # The analysis a person checked and marked: later ones are compared with it (R072).
     is_reference: Mapped[bool] = mapped_column(default=False, server_default=false())
 
-    inputs: Mapped[list[ImportFile]] = relationship(secondary=analysis_input)
-    tariff_versions: Mapped[list[TariffVersion]] = relationship(secondary=analysis_tariff_version)
+    inputs: Mapped[list[ImportFile]] = relationship(
+        secondary=analysis_input, order_by=lambda: ImportFile.id
+    )
+    tariff_versions: Mapped[list[TariffVersion]] = relationship(
+        secondary=analysis_tariff_version, order_by=lambda: TariffVersion.id
+    )
 
     __table_args__ = (
         # One reference per carrier.

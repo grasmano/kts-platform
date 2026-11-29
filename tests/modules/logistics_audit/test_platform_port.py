@@ -1,12 +1,18 @@
 """What the port of kts-logistics-auditor into the platform adds (WP3): schema, registrations,
 journal, locks and search on PostgreSQL. The business behaviour is covered by the ported tests."""
 
+import threading
+import time
+from collections.abc import Iterator
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, func, select, text
+from pydantic import SecretStr
+from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -15,14 +21,25 @@ from app.core import errors as core_errors
 from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
 from app.core.db import Base as CoreBase
+from app.core.db import create_db_engine as platform_engine
 from app.core.i18n import load_catalog
 from app.modules.logistics_audit import audit, locks
 from app.modules.logistics_audit.config import Settings
 from app.modules.logistics_audit.db import SCHEMA, Base
 from app.modules.logistics_audit.errors import HTTP_STATUS, AppError, ErrorCode
 from app.modules.logistics_audit.i18n import translate
-from app.modules.logistics_audit.models import MoneyTolerance, WeightProfile, WeightTolerance
+from app.modules.logistics_audit.models import (
+    ChargeLine,
+    ImportFile,
+    MoneyTolerance,
+    Shipment,
+    WeightProfile,
+    WeightTolerance,
+)
+from app.modules.logistics_audit.services.imports import import_dpd_invoice
 from app.modules.logistics_audit.services.workflow import check
+from tests.conftest import APP_LOGIN, APP_LOGIN_PASSWORD, test_settings
+from tests.modules.logistics_audit.builders import standard_invoice, write_workbook
 from tests.modules.logistics_audit.db import create_session_factory
 
 
@@ -165,3 +182,83 @@ def test_the_platform_cli_runs_the_module_tools(capsys: pytest.CaptureFixture[st
     out = capsys.readouterr().out
     assert translate("cli.tariff.none", "ru") in out
     assert translate("cli.rates.none", "ru") in out
+
+
+def test_collections_come_in_the_files_order_not_the_databases(
+    factory: sessionmaker[Session], settings: Settings, tmp_path: Path
+) -> None:
+    """A rule that takes "the first" line (the fuel band of a disputed weight) takes the
+    invoice's first, whatever order PostgreSQL returns rows in (review WP3)."""
+    path = write_workbook(tmp_path / "BC00000001.xlsx", standard_invoice())
+    imported = import_dpd_invoice(factory, settings, path, path.name)
+    with factory() as session:
+        # The lines' row numbers reversed: their ids now run against the invoice's order.
+        session.execute(
+            update(ChargeLine)
+            .where(ChargeLine.shipment_id.in_(select(Shipment.id)))
+            .values(source_row=100_000 - ChargeLine.source_row)
+        )
+        session.commit()
+        stored = session.get_one(ImportFile, imported.import_file_id)
+        for shipment in stored.shipments:
+            rows = [line.source_row for line in shipment.charge_lines]
+            assert rows == sorted(rows)
+            assert [line.id for line in shipment.charge_lines] == sorted(
+                (line.id for line in shipment.charge_lines), reverse=True
+            ) or len(rows) == 1
+        assert [s.source_row for s in stored.shipments] == sorted(
+            s.source_row for s in stored.shipments
+        )
+
+
+@pytest.fixture
+def short_timeout_engine() -> Iterator[Engine]:
+    """The application's connection with a statement timeout of 300 ms instead of 30 s."""
+    core = test_settings()
+    url = make_url(core.database_url.get_secret_value()).set(
+        username=APP_LOGIN, password=APP_LOGIN_PASSWORD
+    )
+    short = core.model_copy(
+        update={
+            "database_url": SecretStr(url.render_as_string(hide_password=False)),
+            "web_statement_timeout_ms": 300,
+        }
+    )
+    engine = platform_engine(short, "web")
+    yield engine
+    engine.dispose()
+
+
+def test_an_import_waits_for_the_lock_longer_than_the_statement_timeout(
+    short_timeout_engine: Engine,
+) -> None:
+    """D-56: an import waits its turn without a limit; the web role's statement timeout must
+    not turn the wait into an error (review WP3). The connection gets its timeout back."""
+    factory = create_session_factory(short_timeout_engine)
+    order: list[str] = []
+    with locks.exclusive(factory, locks.IMPORT):
+        waiting = threading.Thread(
+            target=lambda: _hold(factory, order), name="second-import", daemon=True
+        )
+        waiting.start()
+        time.sleep(1.0)  # over three statement timeouts
+        order.append("first done")
+    waiting.join(timeout=10)
+    assert order == ["first done", "second took the lock"]
+    with short_timeout_engine.connect() as connection:
+        assert connection.execute(text("SHOW statement_timeout")).scalar() == "300ms"
+
+
+def _hold(factory: sessionmaker[Session], order: list[str]) -> None:
+    with locks.exclusive(factory, locks.IMPORT):
+        order.append("second took the lock")
+
+
+def test_a_lock_not_confirmed_released_takes_its_connection_out_of_the_pool(
+    module_engine: Engine,
+) -> None:
+    """A rollback does not release a session-level lock: a connection whose release is not
+    confirmed is closed, so that no pooled connection keeps the module busy (review WP3)."""
+    with module_engine.connect() as connection:
+        locks._release(connection, locks.lock_key("never-taken"))  # unlock answers false
+        assert connection.invalidated

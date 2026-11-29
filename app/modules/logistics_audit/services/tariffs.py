@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit.journal import Actor
@@ -75,20 +76,20 @@ def activate_tariff(
                 raise AppError(ErrorCode.NOT_FOUND)
             if version.status != TariffStatus.DRAFT:
                 raise AppError(ErrorCode.TARIFF_NOT_DRAFT, version=version_id)
-            rival = session.scalars(
-                select(TariffVersion)
-                .where(TariffVersion.carrier == version.carrier)
-                .where(TariffVersion.service_kind == version.service_kind)
-                .where(TariffVersion.valid_from == version.valid_from)
-                .where(TariffVersion.status == TariffStatus.ACTIVE.value)
-            ).first()
+            start = (version.carrier, version.service_kind, version.valid_from)
+            rival = _in_force_from(session, *start)
             if rival is not None:
-                raise AppError(
-                    ErrorCode.TARIFF_START_TAKEN,
-                    label=rival.label,
-                    day=rival.valid_from.isoformat(),
-                )
+                raise _start_taken(rival)
             version.status = TariffStatus.ACTIVE.value
+            try:
+                session.flush()
+            except IntegrityError:
+                # Put into force at the same moment by someone else: the index refuses this one.
+                session.rollback()
+                rival = _in_force_from(session, *start)
+                if rival is None:
+                    raise
+                raise _start_taken(rival) from None
             audit_record(
                 session,
                 AuditAction.TARIFF_ACTIVATED,
@@ -102,6 +103,24 @@ def activate_tariff(
     except AppError as error:
         _journal_refusal(factory, actor, AuditAction.TARIFF_ACTIVATED, error, version_id)
         raise
+
+
+def _in_force_from(
+    session: Session, carrier: str, service_kind: str, day: date
+) -> TariffVersion | None:
+    return session.scalars(
+        select(TariffVersion)
+        .where(TariffVersion.carrier == carrier)
+        .where(TariffVersion.service_kind == service_kind)
+        .where(TariffVersion.valid_from == day)
+        .where(TariffVersion.status == TariffStatus.ACTIVE.value)
+    ).first()
+
+
+def _start_taken(rival: TariffVersion) -> AppError:
+    return AppError(
+        ErrorCode.TARIFF_START_TAKEN, label=rival.label, day=rival.valid_from.isoformat()
+    )
 
 
 def tariff_in_force(

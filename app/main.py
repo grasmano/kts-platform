@@ -153,5 +153,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(logistics_audit_page.router)
     app.include_router(logistics_audit_api.router)
     app.add_middleware(LanguageRefresh, provider=app.state.default_language_provider)
-    app.add_middleware(SecurityMiddleware, upload_prefixes=UPLOAD_PREFIXES)
+    app.add_middleware(
+        SecurityMiddleware,
+        upload_prefixes=UPLOAD_PREFIXES,
+        static_prefixes=("/static/", f"{logistics_audit_page.STATIC_PATH}/"),
+    )
     return app

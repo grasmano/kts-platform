@@ -251,7 +251,8 @@ def parse_order_book(
 def _check_sheets(names: list[str]) -> None:
     expected = (ORDERS_SHEET, PRODUCTS_SHEET)
     missing = [name for name in expected if name not in names]
-    unexpected = [name for name in names if name not in expected]
+    # An unexpected sheet is named by its number, not by its name, which comes from the file.
+    unexpected = [str(number) for number, name in enumerate(names, 1) if name not in expected]
     if missing or unexpected:
         raise AppError(
             ErrorCode.SHEETS_MISMATCH,

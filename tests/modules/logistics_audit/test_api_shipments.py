@@ -124,7 +124,7 @@ def test_r087_list_is_paged(client: TestClient, run_id: int) -> None:
 
 @pytest.mark.parametrize(
     "query",
-    [{"page": 0}, {"page_size": 0}, {"page_size": 201}, {"status": "FINE"}, {"rule": "colour"}],
+    [{"page": 0}, {"page_size": 0}, {"page_size": 501}, {"status": "FINE"}, {"rule": "colour"}],
 )
 def test_r045_list_rejects_a_bad_query_with_a_validation_error(
     client: TestClient, run_id: int, query: dict[str, Any]
@@ -435,12 +435,17 @@ def test_r122_sorting_holds_across_pages_and_over_the_tabs_own_order(
     assert listed(client, run_id, view="problems", sort="total", order="asc") == [S2, S3, S1]
 
 
-def test_r120_the_whole_list_at_once(client: TestClient, run_id: int) -> None:
-    body = client.get(
-        f"/api/logistics-audit/analyses/{run_id}/shipments", params={"all": "true", "page_size": 1}
-    ).json()
-    assert body["total"] == 3
-    assert [item["consignment_no"] for item in body["shipments"]] == [S1, S2, S3]
+def test_r120_the_server_always_pages(client: TestClient, run_id: int) -> None:
+    """The screen's "all" asks for pages of 500 one after another; the server never returns the
+    whole list at once (SECURITY_BASELINE §7): the old ``all`` parameter no longer switches the
+    paging off, and a page over 500 rows is refused."""
+    url = f"/api/logistics-audit/analyses/{run_id}/shipments"
+    body = client.get(url, params={"all": "true", "page_size": 1}).json()
+    assert (body["total"], len(body["shipments"])) == (3, 1)
+    whole = client.get(url, params={"page_size": 500}).json()
+    assert [item["consignment_no"] for item in whole["shipments"]] == [S1, S2, S3]
+    too_many = client.get(url, params={"page_size": 501})
+    assert (too_many.status_code, too_many.json()["error"]["code"]) == (422, "E1003")
 
 
 @pytest.mark.parametrize("query", [{"sort": "colour"}, {"sort": "weight", "order": "up"}])

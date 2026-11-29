@@ -16,7 +16,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -42,6 +42,12 @@ LOCATOR_COLUMNS = frozenset(
     }
 )
 WORKBOOK_SUFFIX = ".xlsx"
+# Deeper than any chain of references among the module's tables (verdict -> line -> shipment ->
+# file); a deeper one means a cycle.
+MAX_DEPTH = 8
+# Columns one program has and the other has not, accepted by name (D-56). None so far: any other
+# difference of columns fails the parity, it is not compared away.
+ACCEPTED_COLUMN_DIFFERENCES: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -184,20 +190,37 @@ def _tables(connection: Any, metadata: Any) -> dict[str, Any]:
         for name, table_rows in rows.items()
     }
 
-    def values(name: str, row: dict[str, Any]) -> dict[str, Any]:
-        """The row without its id and timestamps; a reference is the pointed row's identity."""
+    digests: dict[tuple[str, Any], str] = {}
+
+    def values(name: str, row: dict[str, Any], depth: int = 0) -> dict[str, Any]:
+        """The row without its id and timestamps. A reference is a digest of every value of the
+        row it points at (recursively): two references agree only when they point at equal rows,
+        not merely at rows that look alike (two rates of one file on different days)."""
         refs = references[name]
         found: dict[str, Any] = {}
         for column, value in row.items():
             if column in SKIPPED_COLUMNS or (column == "id" and column not in refs):
                 continue
             if column in refs:
-                found[column] = _pointed(refs[column], value, by_id, references, 0)
+                found[column] = reference(refs[column], value, depth)
                 continue
             item = canonical(value)
             if item is not SKIP:
                 found[column] = item
         return found
+
+    def reference(target: str, value: Any, depth: int) -> Any:
+        if value is None:
+            return None
+        if depth > MAX_DEPTH:
+            raise ValueError("references nest deeper than the module's tables do")
+        if target not in by_id or value not in by_id[target]:
+            return "<outside>"
+        key = (target, value)
+        if key not in digests:
+            pointed = values(target, by_id[target][value], depth + 1)
+            digests[key] = "ref:" + hashlib.sha256(_text([target, pointed]).encode()).hexdigest()
+        return digests[key]
 
     return {
         name: {
@@ -221,9 +244,10 @@ def _pointed(
     references: dict[str, dict[str, str]],
     depth: int,
 ) -> Any:
+    """For pairing differing rows only: the locator of the row pointed at."""
     if value is None:
         return None
-    if depth > 6:
+    if depth > MAX_DEPTH:
         return "<deep>"
     if target in by_id and value in by_id[target]:
         return _locate(target, by_id[target][value], by_id, references, depth + 1)
@@ -263,8 +287,13 @@ def _sheets(content: bytes) -> list[Any]:
 
 
 def _cell(value: Any) -> Any:
-    item = canonical(value)
-    return "<datetime>" if item is SKIP else item
+    """A report cell. openpyxl reads a date cell as a datetime at midnight: it is compared as the
+    date it is. Only a time of day (when the analysis ran) is left out."""
+    if isinstance(value, datetime):
+        if value.time() == time(0, 0):
+            return value.date().isoformat()
+        return "<time of day>"
+    return canonical(value)
 
 
 def dump(snapshot: dict[str, Any], path: Path) -> None:
@@ -328,6 +357,45 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> tuple[bool, list[str]]:
     return same, lines
 
 
+# ACCEPTANCE_V1 L01: the parity is shown on at least 8 invoices and 22 order files of a6955ac.
+ACCEPTANCE_REVISION = "a6955ac"
+MIN_INVOICE_FILES = 8
+MIN_ORDER_FILES = 22
+
+
+def acceptance_problems(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """What keeps a run from counting as the acceptance parity, apart from equality: two empty
+    or two failed runs are equal too (review WP3). Counts only."""
+    problems: list[str] = []
+    for side, snap in (("old", old), ("new", new)):
+        analysis = snap["outcomes"].get("analysis")
+        if analysis != "done":
+            problems.append(f"{side}: the analysis did not run ({_brief(analysis)})")
+        files = snap["tables"].get("import_file", {}).get("rows", [])
+        kinds = Counter(row["values"].get("source_type") for row in files)
+        invoices, orders = kinds.get("dpd_invoice", 0), kinds.get("company_orders", 0)
+        if invoices < MIN_INVOICE_FILES or orders < MIN_ORDER_FILES:
+            problems.append(
+                f"{side}: {invoices} invoice files and {orders} order files loaded; "
+                f"L01 needs {MIN_INVOICE_FILES} and {MIN_ORDER_FILES}"
+            )
+        if not snap["tables"].get("audit_result", {}).get("rows"):
+            problems.append(f"{side}: no verdicts")
+        if not any(len(rows) > 1 for _, rows in snap["report"]):
+            problems.append(f"{side}: the report has no rows")
+    return problems
+
+
+def loaded_counts(snap: dict[str, Any]) -> str:
+    files = snap["tables"].get("import_file", {}).get("rows", [])
+    kinds = Counter(row["values"].get("source_type") for row in files)
+    verdicts = len(snap["tables"].get("audit_result", {}).get("rows", []))
+    return (
+        f"loaded: {kinds.get('dpd_invoice', 0)} invoice files, "
+        f"{kinds.get('company_orders', 0)} order files; {verdicts} verdicts"
+    )
+
+
 def _brief(outcome: Any) -> str:
     """An outcome without its numbers: a status, an error code or a refusal."""
     if isinstance(outcome, dict):
@@ -338,10 +406,18 @@ def _brief(outcome: Any) -> str:
 def _compare_table(name: str, old: dict[str, Any], new: dict[str, Any]) -> tuple[bool, list[str]]:
     lines: list[str] = []
     old_columns, new_columns = set(old["columns"]), set(new["columns"])
+    # A column lost or added in the port fails the parity, unless accepted by name: comparing
+    # only the shared columns would hide a field no longer kept (review WP3).
+    unaccepted = {
+        column
+        for column in old_columns ^ new_columns
+        if (name, column) not in ACCEPTED_COLUMN_DIFFERENCES and column not in SKIPPED_COLUMNS
+    }
     if old_columns != new_columns:
         lines.append(
             f"table {name}: columns only old {sorted(old_columns - new_columns)}, "
             f"only new {sorted(new_columns - old_columns)}"
+            + (" (not accepted)" if unaccepted else " (accepted)")
         )
     shared = (old_columns & new_columns) - SKIPPED_COLUMNS
 
@@ -355,7 +431,7 @@ def _compare_table(name: str, old: dict[str, Any], new: dict[str, Any]) -> tuple
     total_old, total_new = len(old["rows"]), len(new["rows"])
     if not only_old and not only_new:
         lines.append(f"table {name}: {total_old} rows, all the same")
-        return True, lines
+        return not unaccepted, lines
     lines.append(
         f"table {name}: old {total_old}, new {total_new}, same {matched}, "
         f"only old {sum(only_old.values())}, only new {sum(only_new.values())}"

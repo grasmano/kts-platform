@@ -73,3 +73,11 @@ def test_language_switch_stores_the_choice_and_reloads() -> None:
     assert result["cookie"].startswith("lang=en; path=/;")
     assert "SameSite=Lax" in result["cookie"]
     assert result["reloaded"] is True
+
+
+def test_language_switch_lets_every_module_keep_its_screen_first() -> None:
+    """R125: each registered keeper runs before the reload; a failing one stops neither the
+    others nor the switch."""
+    result = run("healthy")
+    assert result["kept"] == ["before", "before"]
+    assert result["reloaded"] is True

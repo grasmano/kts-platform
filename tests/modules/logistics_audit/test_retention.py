@@ -189,6 +189,32 @@ def test_r097_deleting_an_invoice_takes_its_shipments_the_checks_that_used_it_an
     assert all(path.exists() for path in kept_copies)
 
 
+def test_r097_a_copy_that_could_not_be_removed_goes_with_the_next_deletion(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    loaded: Loaded,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The database no longer names a file whose copy the disk refused to remove; the copy, with
+    its personal data, is not lost from sight: the next deletion removes it (review WP3)."""
+    stuck = stored_copy(factory, settings, loaded.invoice_a)
+    other = stored_copy(factory, settings, loaded.invoice_b)
+    unlink = Path.unlink
+
+    def refusing(path: Path, missing_ok: bool = False) -> None:
+        if path == stuck:
+            raise PermissionError("locked by another program")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refusing)
+    delete_files(factory, settings, [loaded.invoice_a])
+    assert stuck.exists()
+    monkeypatch.setattr(Path, "unlink", unlink)
+    delete_files(factory, settings, [loaded.invoice_b])
+    assert not stuck.exists() and not other.exists()
+    assert stored_copy(factory, settings, loaded.orders_1).exists()  # still named: kept
+
+
 def test_r097_deleting_an_order_file_takes_its_orders_and_products_and_its_checks(
     factory: sessionmaker[Session], settings: Settings, loaded: Loaded
 ) -> None:
@@ -336,7 +362,8 @@ def test_r097_an_empty_retention_period_clears_it(
     assert actions == ["retention.changed", "retention.cleared"]
 
 
-@pytest.mark.parametrize("text", ["abc", "0", "-5", "1.5", "36501"])
+# "²" and the Arabic-Indic three are digits to str.isdigit() but not to int() (review WP3).
+@pytest.mark.parametrize("text", ["abc", "0", "-5", "1.5", "36501", "²", "٣٠"])
 def test_r046_a_retention_period_that_is_not_whole_days_is_refused(
     factory: sessionmaker[Session], settings: Settings, text: str
 ) -> None:
