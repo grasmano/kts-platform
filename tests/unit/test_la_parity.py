@@ -369,13 +369,16 @@ def test_drive_counts_the_analysis_inputs_into_the_snapshot() -> None:
     ]
 
 
-def _git(repo: Path, *args: str) -> None:
+def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     git = shutil.which("git")
     assert git is not None
-    subprocess.run(  # noqa: S603 - git on a fictional repository of the test
-        [git, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo), *args],
-        check=True,
+    # Unsigned and with a fictional author whatever the person's own git settings say.
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    return subprocess.run(  # noqa: S603 - git on a fictional repository of the test
+        [git, *identity, "-c", "commit.gpgSign=false", "-C", str(repo), *args],
+        check=check,
         capture_output=True,
+        text=True,
     )
 
 
@@ -397,6 +400,14 @@ def test_the_revision_is_confirmed_only_by_git_commands_that_succeeded(tmp_path:
     (repo / ".git" / "index").write_bytes(b"not an index")
     assert snapshot.old_revision(repo) == (commit, False)
     assert snapshot.old_revision(tmp_path / "not-a-repository") == ("", False)
+    # A rev-parse that fails yet prints: in a repository without a commit it answers "HEAD" on
+    # its output and fails. That output is no commit (cycle 4).
+    empty = tmp_path / "empty"
+    (empty / "app").mkdir(parents=True)
+    _git(empty, "init", "-q")
+    failing = _git(empty, "rev-parse", "HEAD", check=False)
+    assert failing.returncode != 0 and failing.stdout.strip()
+    assert snapshot.old_revision(empty)[0] == ""
 
 
 def test_a_trial_run_is_said_before_a_folder_can_fail(
@@ -405,13 +416,17 @@ def test_a_trial_run_is_said_before_a_folder_can_fail(
     """Other folders than D-57's: the trial is said first; a folder that cannot be looked at
     stops the run by a fixed text that says it too (cycle 3)."""
     said: list[str] = []
+    said_before_the_folder: list[list[str]] = []
 
     def refusing(_: Path) -> bool:
+        # What had been said when the folder was first looked at (cycle 4).
+        said_before_the_folder.append(list(said))
         raise PermissionError(SECRET)
 
     monkeypatch.setattr(Path, "is_dir", refusing)
     with pytest.raises(RuntimeError) as caught:
         snapshot.choose_sources([], str(tmp_path / "other"), said.append)
+    assert said_before_the_folder == [[snapshot.TRIAL_NOTE]]
     assert said == [snapshot.TRIAL_NOTE]
     assert str(caught.value) == snapshot.TRIAL_NOTE + "\na source folder could not be looked at"
     assert SECRET not in str(caught.value)

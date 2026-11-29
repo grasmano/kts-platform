@@ -5,17 +5,19 @@
 
 ## Где мы
 - **WP3: все 5 частей сделаны 29.11.2026. Основное ревью Sol — 20 находок (15 [P1], 5 [P2]),
-  проверочное: цикл 1 — 10 [P1] и 2 [P2], цикл 2 — 10 [P1] и 1 [P2], цикл 3 — 3 [P1] и 1 [P2];
-  всё исправлено (D-58). Следующий шаг — проверочное ревью, цикл 4 (Sol).** Решения переноса — D-56, сверка
+  проверочное: цикл 1 — 10 [P1] и 2 [P2], цикл 2 — 10 [P1] и 1 [P2], цикл 3 — 3 [P1] и 1 [P2],
+  цикл 4 — 2 [P1] и 1 [P2] (только тесты); всё исправлено (D-58). Следующий шаг — проверочное
+  ревью, цикл 5 (Sol).** Решения переноса — D-56, сверка
   паритета — D-57, исправления ревью — D-58 в `DECISIONS.md`. Ревью:
-  `docs/reviews/2026-11-29-wp3.md`, `…-wp3-verify.md`, `…-verify-2.md`, `…-verify-3.md`; фокус
-  цикла 4 — `docs/reviews/2026-11-29-wp3-verify-4-request.md`.
+  `docs/reviews/2026-11-29-wp3.md`, `…-wp3-verify.md`, `…-verify-2.md`, `…-verify-3.md`,
+  `2026-11-30-wp3-verify-4.md`; фокус цикла 5 — `docs/reviews/2026-11-30-wp3-verify-5-request.md`.
   - Коммиты:
     - часть 1 (код, модели, миграция `0003`) — `97491f1`;
     - часть 2 (CLI `la-tariffs`/`la-rates` в `app.cli`) — `16e6b49`;
     - части 3–4 (веб и тесты) — `4367f9c`;
     - часть 5 (паритет, лимиты, инструкция) — `f1d4c05`;
-    - исправления ревью (D-58) — `7d73566`, `5272c74`, `1c9ad63`; цикл 4 — следующий коммит.
+    - исправления ревью (D-58) — `7d73566`, `5272c74`, `1c9ad63`, `caaaa5f`; цикл 5 — следующий
+      коммит.
   - **Код:** `app/modules/logistics_audit/`
     - `importers/`, `services/`, `models.py`, CLI;
     - адаптеры `db.py`, `db_types.py`, `config.py`, `errors.py`, `audit.py`, `i18n/`,
@@ -219,9 +221,11 @@
   роли).
 
 ## Дальше
-1. **Проверочное ревью WP3, цикл 4 (Sol)**:
-   `tools/codex_review.ps1 -Label wp3-verify-4 -Base 9100485 -PromptPath
-   .claude/review-prompts/codex-verify-review.md -FocusPath docs/reviews/2026-11-29-wp3-verify-4-request.md`.
+1. **Проверочное ревью WP3, цикл 5 (Sol)**:
+   `tools/codex_review.ps1 -Label wp3-verify-5 -Base 9100485 -PromptPath
+   .claude/review-prompts/codex-verify-review.md -FocusPath docs/reviews/2026-11-30-wp3-verify-5-request.md`.
+   Перед запуском — `docker compose up -d postgres`: скрипт ревью базу сам не поднимает (после
+   перезапуска Docker 30.11.2026 тесты перед ревью упали).
    APPROVED — тег Gate 1 `gate-1-core-audit`. Повтор паритета после исправлений в сервисах модуля —
    `test_parity.py` с `KTS_LA_PARITY_OLD_REPO` (D-57).
 
