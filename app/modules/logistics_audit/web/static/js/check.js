@@ -172,7 +172,8 @@
     var carrier = String(answer.carrier || "").toUpperCase();
     return fileLine(
       entry,
-      t("ui.check.invoice_item", { name: entry.name, invoices: answer.invoices.join(", "), carrier: carrier }),
+      // The file's number as E2043 names it, when two versions of one invoice are chosen.
+      t("ui.check.invoice_item", { file: answer.id, name: entry.name, invoices: answer.invoices.join(", "), carrier: carrier }),
       note
     );
   }

@@ -159,7 +159,7 @@
   "ui.check.no_invoices": "Счёт ещё не добавлен.",
   "ui.check.no_orders": "Файлы заказов не добавлены.",
   "ui.check.loading": "{name} — загружается…",
-  "ui.check.invoice_item": "{name} — счёт {invoices}, перевозчик {carrier}",
+  "ui.check.invoice_item": "№ {file} · {name} — счёт {invoices}, перевозчик {carrier}",
   "ui.check.new_version": "Новая версия счёта, загруженного {date} ({name}); проверяется эта версия.",
   "ui.check.order_item": "{name} — {day}, заказов: {orders}",
   "ui.check.remove": "Убрать {name}",

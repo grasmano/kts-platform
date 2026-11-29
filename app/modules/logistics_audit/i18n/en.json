@@ -159,7 +159,7 @@
   "ui.check.no_invoices": "No invoice added yet.",
   "ui.check.no_orders": "No order files added.",
   "ui.check.loading": "{name} — loading…",
-  "ui.check.invoice_item": "{name} — invoice {invoices}, carrier {carrier}",
+  "ui.check.invoice_item": "No. {file} · {name} — invoice {invoices}, carrier {carrier}",
   "ui.check.new_version": "A new version of the invoice loaded on {date} ({name}); this version is checked.",
   "ui.check.order_item": "{name} — {day}, orders: {orders}",
   "ui.check.remove": "Remove {name}",

@@ -69,6 +69,8 @@ def test_r108_files_are_sent_without_a_kind_and_sorted_by_what_they_are() -> Non
     ]
     added = view(result, "files #file-input")
     assert "a.xlsx — invoice BC00000001" in added["invoices"]
+    # The file's number, the one E2043 names when two versions of an invoice are chosen.
+    assert "No. 1 · a.xlsx" in added["invoices"]
     assert ORDER_FILE in added["orders"]
     assert "orders: 3" in added["orders"]
     # A day not taken from the name says where it comes from (R105).

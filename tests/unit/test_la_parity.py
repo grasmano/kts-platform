@@ -1,12 +1,19 @@
 """The parity comparison (tools/la_parity, D-57) finds a difference and never shows a value."""
 
+import io
 import os
+import shutil
+import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pytest
+from openpyxl import Workbook
 from sqlalchemy import (
     Column,
     Date,
@@ -272,3 +279,143 @@ def test_the_old_side_refuses_code_from_another_tree(tmp_path: Path) -> None:
     told = snapshot.run_quietly(command, tmp_path, env, 60)
     assert told == "the old program's side failed with exit code 3"
     assert not (tmp_path / "out.json").exists()
+
+
+def _report_bytes() -> bytes:
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["heading"])
+    sheet.append(["row"])
+    content = io.BytesIO()
+    book.save(content)
+    return content.getvalue()
+
+
+def test_drive_counts_the_analysis_inputs_into_the_snapshot() -> None:
+    """Through ``drive`` itself: 8 invoice files loaded, 6 of them inputs of the saved analysis,
+    2 waiting for a decision; 22 order files. The snapshot says 6 and 22, and L01 refuses
+    (review WP3, cycle 3)."""
+    metadata = MetaData()
+    files = Table(
+        "import_file",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("source_type", String),
+        Column("status", String),
+    )
+    inputs = Table(
+        "analysis_input",
+        metadata,
+        Column("analysis_run_id", Integer, primary_key=True),
+        Column("import_file_id", ForeignKey("import_file.id"), primary_key=True),
+    )
+    verdicts = Table(
+        "audit_result",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("import_file_id", ForeignKey("import_file.id")),
+    )
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    loaded: list[dict[str, Any]] = [
+        {"id": n, "source_type": "dpd_invoice", "status": "imported" if n <= 6 else "pending"}
+        for n in range(1, 9)
+    ] + [{"id": n, "source_type": "company_orders", "status": "imported"} for n in range(9, 31)]
+
+    def run_analysis(*_: Any) -> int:
+        with engine.begin() as connection:
+            connection.execute(files.insert(), loaded)
+            connection.execute(
+                inputs.insert(),
+                [
+                    {"analysis_run_id": 1, "import_file_id": row["id"]}
+                    for row in loaded
+                    if row["status"] == "imported"
+                ],
+            )
+            connection.execute(verdicts.insert(), [{"id": 1, "import_file_id": 1}])
+        return 1
+
+    @contextmanager
+    def session() -> Iterator[Session]:
+        with Session(engine) as opened:
+            yield opened
+
+    def unused(*_: Any) -> Any:
+        raise AssertionError("not called without files, price lists and rates")
+
+    side = snapshot.Side(
+        import_upload=unused,
+        load_tariff=unused,
+        activate_tariff=unused,
+        load_rates=unused,
+        run_analysis=run_analysis,
+        build_report=lambda *_: _report_bytes(),
+        app_error=Exception,
+        metadata=metadata,
+        connect=engine.connect,
+        session=session,
+    )
+    made = snapshot.drive(side, None, None, [], [], [])
+    engine.dispose()
+    assert made["outcomes"]["analysis"] == "done"
+    assert made["outcomes"]["inputs"] == {"dpd_invoice": 6, "company_orders": 22}
+    assert snapshot.loaded_counts(made).startswith("loaded: 8 invoice files, 22 order files")
+    problems = snapshot.acceptance_problems(made, made)
+    assert problems == [
+        "old: the analysis took 6 invoice files and 22 order files; L01 needs 8 and 22",
+        "new: the analysis took 6 invoice files and 22 order files; L01 needs 8 and 22",
+    ]
+
+
+def _git(repo: Path, *args: str) -> None:
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run(  # noqa: S603 - git on a fictional repository of the test
+        [git, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_the_revision_is_confirmed_only_by_git_commands_that_succeeded(tmp_path: Path) -> None:
+    """L01: a clean tree and its commit; changed code is not clean; a status that fails (a broken
+    index) is not read as "nothing changed", while rev-parse still answers (cycle 3)."""
+    repo = tmp_path / "old"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "fictional")
+    commit, clean = snapshot.old_revision(repo)
+    assert len(commit) == 40 and clean
+    (repo / "app" / "__init__.py").write_text("changed = True\n", encoding="utf-8")
+    assert snapshot.old_revision(repo) == (commit, False)
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / ".git" / "index").write_bytes(b"not an index")
+    assert snapshot.old_revision(repo) == (commit, False)
+    assert snapshot.old_revision(tmp_path / "not-a-repository") == ("", False)
+
+
+def test_a_trial_run_is_said_before_a_folder_can_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Other folders than D-57's: the trial is said first; a folder that cannot be looked at
+    stops the run by a fixed text that says it too (cycle 3)."""
+    said: list[str] = []
+
+    def refusing(_: Path) -> bool:
+        raise PermissionError(SECRET)
+
+    monkeypatch.setattr(Path, "is_dir", refusing)
+    with pytest.raises(RuntimeError) as caught:
+        snapshot.choose_sources([], str(tmp_path / "other"), said.append)
+    assert said == [snapshot.TRIAL_NOTE]
+    assert str(caught.value) == snapshot.TRIAL_NOTE + "\na source folder could not be looked at"
+    assert SECRET not in str(caught.value)
+    monkeypatch.undo()
+    said.clear()
+    assert snapshot.choose_sources([tmp_path], None, said.append) == [tmp_path]
+    assert said == []  # the acceptance folders: no trial

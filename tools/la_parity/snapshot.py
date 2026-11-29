@@ -13,6 +13,7 @@ This file imports nothing from either program: each side passes its own function
 import hashlib
 import io
 import json
+import os
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -519,6 +520,51 @@ def _coordinate(row: int, column: int) -> str:
         number, rest = divmod(number - 1, 26)
         letters = chr(ord("A") + rest) + letters
     return f"{letters}{row + 1}"
+
+
+TRIAL_NOTE = "TRIAL RUN on other sources: not the acceptance parity (D-57)"
+
+
+def choose_sources(
+    defaults: Sequence[Path], chosen: str | None, say: Callable[[str], None]
+) -> list[Path]:
+    """The folders of the workbooks. Other folders than D-57's (``chosen``) make a trial run:
+    that is said first, before anything can fail, so that no outcome of the run reads as the
+    acceptance (review WP3, cycle 3). A folder that cannot be looked at stops the run, by a
+    fixed text."""
+    if chosen:
+        say(TRIAL_NOTE)
+    folders = [Path(item) for item in chosen.split(os.pathsep)] if chosen else list(defaults)
+    try:
+        return [folder for folder in folders if folder.is_dir()]
+    except OSError:
+        prefix = TRIAL_NOTE + "\n" if chosen else ""
+        raise RuntimeError(prefix + "a source folder could not be looked at") from None
+
+
+def old_revision(repo: Path) -> tuple[str, bool]:
+    """The old repository's commit and whether its code (``app``) is as committed. Either is
+    confirmed only by a git command that succeeded: a failed one gives no commit and no clean
+    tree, never an empty answer read as "nothing changed" (review WP3). Status runs without
+    optional locks: a plain one refreshes the old repository's index, which is only read."""
+    import shutil
+    import subprocess
+
+    git = shutil.which("git")
+    if git is None:
+        return "", False
+    head = subprocess.run(  # noqa: S603 - git on the old repository, read only
+        [git, "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    )
+    status = subprocess.run(  # noqa: S603
+        [git, "--no-optional-locks", "-C", str(repo), "status", "--porcelain", "--", "app"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit = head.stdout.strip() if head.returncode == 0 else ""
+    clean = status.returncode == 0 and not status.stdout.strip()
+    return commit, clean
 
 
 def run_quietly(command: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str | None:
