@@ -10,7 +10,7 @@
   (D-53), and the Erply timestamp the next incremental run starts from.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -18,6 +18,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     ForeignKey,
     Identity,
     Index,
@@ -139,3 +140,59 @@ class StockHistory(Base):
     reconstructed_zero: Mapped[bool] = mapped_column(Boolean)
     valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
     valid_to: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class _DocumentLine:
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    source_system: Mapped[str] = mapped_column(String(16), default="erply")
+    document_id: Mapped[int] = mapped_column(BigInteger)
+    # Erply's stable row id; the key of a line across edits of its document (D-18).
+    stable_row_id: Mapped[int] = mapped_column(BigInteger)
+    doc_type: Mapped[str] = mapped_column(String(32))
+    doc_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    doc_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    warehouse_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    product_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    confirmed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    base_documents: Mapped[list[int]] = mapped_column(JSONB, default=list)
+    erply_changed_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    # The line left its document (edited away) or the document was deleted in Erply.
+    removed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class SalesLine(_DocumentLine, Base):
+    """A row of a sales document (ERP-04, D-18, D-19): the customer only as an id."""
+
+    __tablename__ = "sales_line"
+    __table_args__ = (
+        UniqueConstraint("source_system", "document_id", "stable_row_id"),
+        Index("ix_sales_line_product_external_id", "product_external_id", "doc_date"),
+        {"schema": SCHEMA},
+    )
+
+    shipping_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    client_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    invoice_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reserve_goods: Mapped[bool] = mapped_column(Boolean, default=False)
+    reserve_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    follow_up_documents: Mapped[list[int]] = mapped_column(JSONB, default=list)
+
+
+class PurchaseLine(_DocumentLine, Base):
+    """A row of a purchase document: orders, receipts, invoices, returns (ERP-05, Q-05)."""
+
+    __tablename__ = "purchase_line"
+    __table_args__ = (
+        UniqueConstraint("source_system", "document_id", "stable_row_id"),
+        Index("ix_purchase_line_product_external_id", "product_external_id"),
+        {"schema": SCHEMA},
+    )
+
+    status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    supplier_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The row's delivery date: the ETA of the line (Q-06).
+    delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Financial: only with *.financials (SECURITY_BASELINE §5).
+    unit_cost: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)

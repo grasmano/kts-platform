@@ -49,6 +49,8 @@ class RunState:
     cursor: dict[str, Any] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
     step: str | None = None
+    # Options of the job (a window in days for a reconciliation run).
+    options: Mapping[str, Any] = field(default_factory=dict)
 
     def count(self, name: str, by: int = 1) -> None:
         self.counts[name] = self.counts.get(name, 0) + by
@@ -158,7 +160,12 @@ def handle(state: RunState, db: Session, key: str, action: Callable[[], None]) -
 
 
 def run(
-    factory: sessionmaker[Session], client: ErplyClient, dataset: str, mode: str, work: Work
+    factory: sessionmaker[Session],
+    client: ErplyClient,
+    dataset: str,
+    mode: str,
+    work: Work,
+    options: Mapping[str, Any] | None = None,
 ) -> int:
     """Run ``work`` for ``dataset``; the run id. A failure is journalled and raised again."""
     if mode not in MODES:
@@ -192,7 +199,9 @@ def run(
         db.add(record)
         db.flush()
         run_id = record.id
-    state = RunState(factory, client, run_id, dataset, mode, since, cursor=cursor)
+    state = RunState(
+        factory, client, run_id, dataset, mode, since, cursor=cursor, options=dict(options or {})
+    )
     try:
         work(state)
     except Exception as exc:

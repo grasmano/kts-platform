@@ -24,7 +24,7 @@ from app.core.jobs import JobContext
 from app.core.security.secret_box import SecretBox
 from app.integrations.erply.client import ErplyClient, Transport, urllib_transport
 from app.integrations.erply.errors import ErplyError
-from app.integrations.erply.sync import catalog, engine, stock
+from app.integrations.erply.sync import catalog, documents, engine, stock
 
 INTEGRATION: Final = "erply"
 PER_MINUTE: Final = 30
@@ -33,6 +33,8 @@ THROTTLE_WAIT_SECONDS: Final = 2.0
 DATASETS: Final[dict[str, engine.Work]] = {
     "catalog": catalog.sync_catalog,
     "stock": stock.sync_stock,
+    "sales": documents.sync_sales,
+    "purchases": documents.sync_purchases,
 }
 
 
@@ -81,6 +83,7 @@ def make_handler(
             before_request=throttle(factory, working.account, sleep),
         )
         context.set_step(dataset)
-        engine.run(factory, client, dataset, mode, work)
+        options = {k: v for k, v in context.params.items() if k != "mode"}
+        engine.run(factory, client, dataset, mode, work, options)
 
     return handler

@@ -20,6 +20,42 @@ FIELDS: Final[dict[str, frozenset[str]]] = {
         {"productCategoryID", "productCategoryName", "parentCategoryID"}
     ),
     "suppliers": frozenset({"supplierID", "supplierType", "companyName", "fullName"}),
+    # Document headers only; the rows go to the normalised layer. No customer contact data, no
+    # notes, no employee names (D-19).
+    "sales_documents": frozenset(
+        {
+            "id",
+            "type",
+            "number",
+            "date",
+            "shippingDate",
+            "warehouseID",
+            "clientID",
+            "invoiceState",
+            "confirmed",
+            "reserveGoods",
+            "reserveGoodsUntilDate",
+            "baseDocuments",
+            "followUpDocuments",
+            "lastModified",
+        }
+    ),
+    "purchase_documents": frozenset(
+        {
+            "id",
+            "type",
+            "number",
+            "date",
+            "status",
+            "warehouseID",
+            "supplierID",
+            "confirmed",
+            "deliveryDate",
+            "baseDocuments",
+            "baseToDocuments",
+            "lastModified",
+        }
+    ),
     "products": frozenset(
         {
             "productID",
