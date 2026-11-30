@@ -113,7 +113,8 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
                 "catalog.warehouse, catalog.brand, catalog.product_group, "
                 "catalog.product_category, "
                 "catalog.supplier, catalog.product, erply.raw_record, erply.sync_run, "
-                "erply.sync_error, erply.dataset_freshness RESTART IDENTITY CASCADE"
+                "erply.sync_error, erply.dataset_freshness, erply.stock_state, erply.stock_history "
+                "RESTART IDENTITY CASCADE"
             )
         )
     yield migrated_engine

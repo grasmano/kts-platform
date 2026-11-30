@@ -11,10 +11,12 @@
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     ForeignKey,
     Identity,
@@ -26,7 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-from app.core.types import UTCDateTime, utc_now
+from app.core.types import StrictNumeric, UTCDateTime, utc_now
 
 SCHEMA = "erply"
 
@@ -91,3 +93,49 @@ class DatasetFreshness(Base):
     # Erply's requestUnixTime of the last successful incremental or full run.
     erply_since: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     last_full_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class StockState(Base):
+    """Current stock of a product in a warehouse (ERP-03, D-53). ``checked_at`` moves on every
+    successful run; the row changes only when a quantity does."""
+
+    __tablename__ = "stock_state"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT"), primary_key=True
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT"), primary_key=True
+    )
+    physical: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    reserved: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    available: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    # Not in Erply's answer (Erply leaves out zero stock): zero, restored from the catalogue.
+    reconstructed_zero: Mapped[bool] = mapped_column(Boolean)
+    changed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class StockHistory(Base):
+    """One row per period with the same quantities: a new row only when a value changed
+    (D-53). The open row has no ``valid_to``."""
+
+    __tablename__ = "stock_history"
+    __table_args__ = (
+        Index("ix_stock_history_product_id", "product_id", "warehouse_id", "valid_from"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    physical: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    reserved: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    reconstructed_zero: Mapped[bool] = mapped_column(Boolean)
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    valid_to: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)

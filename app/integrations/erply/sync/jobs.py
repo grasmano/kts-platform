@@ -24,7 +24,7 @@ from app.core.jobs import JobContext
 from app.core.security.secret_box import SecretBox
 from app.integrations.erply.client import ErplyClient, Transport, urllib_transport
 from app.integrations.erply.errors import ErplyError
-from app.integrations.erply.sync import catalog, engine
+from app.integrations.erply.sync import catalog, engine, stock
 
 INTEGRATION: Final = "erply"
 PER_MINUTE: Final = 30
@@ -32,6 +32,7 @@ THROTTLE_WAIT_SECONDS: Final = 2.0
 
 DATASETS: Final[dict[str, engine.Work]] = {
     "catalog": catalog.sync_catalog,
+    "stock": stock.sync_stock,
 }
 
 
