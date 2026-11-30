@@ -534,5 +534,6 @@
   "error.E2050.message": "Анализ уже выполняется.",
   "error.E2050.hint": "Дождитесь его окончания: результат появится на экране.",
   "audit.shipment.viewed.success": "Открыта карточка отправления",
-  "audit.report.exported.success": "Выгружен отчёт проверки"
+  "audit.report.exported.success": "Выгружен отчёт проверки",
+  "ui.settings.platform_link": "Пороги расхождений, исключения и загруженные файлы"
 }

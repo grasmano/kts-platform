@@ -255,6 +255,17 @@ def test_r125_a_checks_result_comes_back_on_its_tab() -> None:
     )
 
 
+def test_the_settings_tab_opens_from_the_platform_settings_link() -> None:
+    """D-63: the module's section of the platform settings links to "#settings"."""
+    start = view(run("hash_settings"), "start")
+    assert (start["settingsHidden"], start["checkHidden"], start["settingsOpened"]) == (
+        False,
+        True,
+        1,
+    )
+    assert view(run("results"), "start")["settingsOpened"] == 0
+
+
 def test_r125_the_settings_open_again_and_the_history_is_remembered_too() -> None:
     result = run("restore_settings")
     start = view(result, "start")

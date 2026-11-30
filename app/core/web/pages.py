@@ -13,14 +13,9 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from app.core import settings_store
 from app.core.auth.deps import PRELOGIN_CSRF_COOKIE, SESSION_COOKIE, AuthContext
-from app.core.auth.permissions import (
-    ADMIN_AREA,
-    CORE_AUDIT_LOG,
-    CORE_INTEGRATIONS,
-    CORE_SETTINGS,
-    CORE_USERS,
-)
+from app.core.auth.permissions import ADMIN_AREA, CORE_AUDIT_LOG, CORE_INTEGRATIONS, CORE_USERS
 from app.core.config import Language
 from app.core.errors import request_language
 from app.core.i18n import LANGUAGES, template, translate
@@ -51,12 +46,24 @@ SCRIPT_TEXT_KEYS: Final = (
     "ui.theme.light",
 )
 
+# None: the settings screen, open with the permission of any registered section (D-63).
 ADMIN_LINKS: Final = (
     (CORE_USERS, "/admin/users", "ui.admin.users"),
     (CORE_AUDIT_LOG, "/admin/audit", "ui.admin.audit"),
-    (CORE_SETTINGS, "/admin/settings", "ui.admin.settings"),
+    (None, "/admin/settings", "ui.admin.settings"),
     (CORE_INTEGRATIONS, "/admin/errors", "ui.admin.errors"),
 )
+
+
+def admin_links(permissions: frozenset[str]) -> list[tuple[str, str]]:
+    """Administration links the person may open, a module's settings section included."""
+    settings_area = bool(permissions & settings_store.area_permissions())
+    return [
+        (path, key)
+        for permission, path, key in ADMIN_LINKS
+        if (settings_area if permission is None else permission in permissions)
+    ]
+
 
 NO_STORE: Final = {"Cache-Control": "no-store"}
 
@@ -78,9 +85,7 @@ def context(request: Request, **extra: Any) -> dict[str, Any]:
         "modules": modules if auth and auth.state == "active" else [],
         "auth": auth,
         "permissions": permissions,
-        "admin_links": [
-            (path, key) for permission, path, key in ADMIN_LINKS if permission in permissions
-        ],
+        "admin_links": admin_links(permissions),
         "show_admin": bool(ADMIN_AREA & permissions),
         "csrf_token": csrf,
         "ui_text": {key: template(key, language) for key in SCRIPT_TEXT_KEYS},

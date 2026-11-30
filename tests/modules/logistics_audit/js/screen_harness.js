@@ -515,6 +515,13 @@ const SCENARIOS = {
     },
     actions: [],
   },
+  // The platform settings screen links to the module page with "#settings" (D-63).
+  hash_settings: {
+    open: "none",
+    hash: "#settings",
+    routes: {},
+    actions: [],
+  },
   // The settings, open when the language was switched, open again.
   restore_settings: {
     open: "none",
@@ -728,6 +735,7 @@ async function main() {
       setItem: (key, value) => { stored[key] = String(value); },
     },
     KtsSettings: { open: () => { settingsOpened += 1; } },
+    location: { hash: scenario.hash || "" },
     bootstrap: { Modal: { getOrCreateInstance: () => ({ show: () => { shown += 1; } }) } },
   };
 

@@ -3,7 +3,7 @@
   "ui.nav.label": "Sections",
   "ui.nav.home": "Home",
   "ui.module.logistics_audit": "Logistics invoice audit",
-  "ui.module.supply_planner": "Thermex supply planning",
+  "ui.module.supply_planner": "Supply planning",
   "ui.module.planned": "In development",
   "ui.theme.dark": "Dark theme",
   "ui.theme.light": "Light theme",
@@ -198,5 +198,11 @@
   "error.E1016.hint": "Save the workbook without macros (.xlsx).",
   "ui.audit.bad_date": "Invalid date in the filter.",
   "ui.audit.too_many": "Too many entries for one export (over 5000). Narrow the period or the filter and export in parts.",
-  "ui.account.locked": "The account is temporarily locked after failed attempts. Try again in 15 minutes."
+  "ui.account.locked": "The account is temporarily locked after failed attempts. Try again in 15 minutes.",
+  "ui.settings.sections": "Settings sections",
+  "ui.settings.section.platform": "Platform settings",
+  "ui.settings.section.integrations": "Integrations",
+  "ui.settings.section.security": "Administration and security",
+  "ui.settings.section_empty": "Nothing to set in this section yet.",
+  "ui.settings.section_planned": "The module's settings arrive with the module."
 }

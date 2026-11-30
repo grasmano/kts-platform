@@ -534,5 +534,6 @@
   "error.E2050.message": "An analysis is already running.",
   "error.E2050.hint": "Wait for it to finish: the result will appear on the screen.",
   "audit.shipment.viewed.success": "Shipment card opened",
-  "audit.report.exported.success": "Check report exported"
+  "audit.report.exported.success": "Check report exported",
+  "ui.settings.platform_link": "Discrepancy thresholds, exceptions and uploaded files"
 }

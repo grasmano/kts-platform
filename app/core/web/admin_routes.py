@@ -1,6 +1,8 @@
 """Administration: users and roles, journal, settings, technical errors (SECURITY §3-§5, §11).
 
-Every route needs its own core permission. The administrator never sees or sets a password:
+Every route needs its own core permission; the settings screen opens with the permission of any
+of its sections and shows only those sections, and a change is checked against the permission of
+the setting's own section (D-63). The administrator never sees or sets a password:
 new users and password resets get a one-time link (D-54); MFA resets get an enrolment link and
 cannot be applied to oneself (§3.1). Names of people are not copied into the journal: a change
 of a display name is recorded as "changed" (SECURITY §11.1, personal data).
@@ -13,15 +15,16 @@ from fastapi import APIRouter, Depends, Form, Path, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import Select, select
 
+from app.core import settings_store
 from app.core.audit import journal
 from app.core.audit.models import AuditLog
 from app.core.auth import service
-from app.core.auth.deps import DB, AuthContext, Write, policy_of, require
+from app.core.auth.deps import DB, AuthContext, Forbidden, Write, policy_of, require, require_any
 from app.core.auth.models import AuthToken, TokenKind, User
-from app.core.auth.permissions import CORE_AUDIT_LOG, CORE_INTEGRATIONS, CORE_SETTINGS, CORE_USERS
+from app.core.auth.permissions import CORE_AUDIT_LOG, CORE_INTEGRATIONS, CORE_USERS
 from app.core.files import xlsx_bytes
 from app.core.jobs.models import JobRun, JobStatus
-from app.core.settings_store import DEFINITIONS, InvalidSettingValue, change, current, history
+from app.core.settings_store import InvalidSettingValue, change
 from app.core.types import utc_now
 from app.core.web import pages
 from app.core.web.forms import (
@@ -39,7 +42,9 @@ router = APIRouter(prefix="/admin")
 
 UsersAdmin = Annotated[AuthContext, Depends(require(CORE_USERS))]
 AuditReader = Annotated[AuthContext, Depends(require(CORE_AUDIT_LOG))]
-SettingsAdmin = Annotated[AuthContext, Depends(require(CORE_SETTINGS))]
+SettingsArea = Annotated[
+    AuthContext, Depends(require_any("settings", settings_store.area_permissions))
+]
 IntegrationsAdmin = Annotated[AuthContext, Depends(require(CORE_INTEGRATIONS))]
 
 AUDIT_PAGE: Final = 100
@@ -520,13 +525,18 @@ def audit_export(
 # --- settings
 
 
-def settings_items(db: Any) -> list[Any]:
-    return [(d, current(db, d.key), history(db, d.key)) for d in DEFINITIONS.values()]
+def settings_view(
+    request: Request, db: Any, auth: AuthContext, status_code: int = 200, error: str | None = None
+) -> Response:
+    sections = settings_store.visible_sections(db, auth.permissions)
+    return pages.render(
+        request, "admin_settings.html", status_code=status_code, sections=sections, error=error
+    )
 
 
 @router.get("/settings")
-def settings_page(request: Request, db: DB, auth: SettingsAdmin) -> Response:
-    return pages.render(request, "admin_settings.html", items=settings_items(db))
+def settings_page(request: Request, db: DB, auth: SettingsArea) -> Response:
+    return settings_view(request, db, auth)
 
 
 @router.post("/settings/{key}")
@@ -534,22 +544,20 @@ def settings_change(
     request: Request,
     db: DB,
     _w: Write,
-    auth: SettingsAdmin,
+    auth: SettingsArea,
     key: Annotated[str, Path(max_length=64, pattern=r"^[a-z_.]+$")],
     data: Annotated[SettingForm, Form()],
 ) -> Response:
-    if key not in DEFINITIONS:
+    item = settings_store.DEFINITIONS.get(key)
+    if item is None:
         return not_found(request)
+    permission = settings_store.change_permission(item)
+    if not auth.has(permission):
+        raise Forbidden(permission, auth.actor(request))
     try:
         changed = change(db, auth.actor(request), key, data.value, data.comment)
     except InvalidSettingValue:
-        return pages.render(
-            request,
-            "admin_settings.html",
-            status_code=422,
-            items=settings_items(db),
-            error="ui.settings.invalid",
-        )
+        return settings_view(request, db, auth, 422, "ui.settings.invalid")
     if changed:
         db.commit()
         provider = getattr(request.app.state, "default_language_provider", None)

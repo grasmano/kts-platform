@@ -197,6 +197,24 @@ def require(permission: str) -> Callable[[Request, Session], AuthContext | None]
     return access("permission", permission)
 
 
+def require_any(
+    area: str, permissions: Callable[[], frozenset[str]]
+) -> Callable[[Request, Session], AuthContext]:
+    """Any one of the permissions of an area, read at request time (the settings screen: modules
+    register their sections after the routes are built). Marker ``any:<area>``; a refusal is
+    journalled with the area's name."""
+
+    def dependency(request: Request, db: DB) -> AuthContext:
+        context = _context(request, db, {SessionState.ACTIVE})
+        if not context.permissions & permissions():
+            raise Forbidden(area, context.actor(request))
+        return context
+
+    dependency.kts_access = f"any:{area}"  # type: ignore[attr-defined]
+    dependency.__name__ = f"access_any_{area}"
+    return dependency
+
+
 def same_origin(request: Request) -> tuple[bool, str]:
     expected = settings_of(request).public_origin.rstrip("/")
     origin = request.headers.get("origin")

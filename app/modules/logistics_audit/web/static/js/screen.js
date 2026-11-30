@@ -1425,6 +1425,11 @@
     whenReady(function () {
       restore(keptScreen);
     });
+  } else if (window.location.hash === "#settings") {
+    // The platform settings screen links here (D-63).
+    whenReady(function () {
+      openTab("settings");
+    });
   }
 
   // The check shows the analysis it has just saved; it waits if the history is open.

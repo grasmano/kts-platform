@@ -3,7 +3,7 @@
   "ui.nav.label": "Разделы",
   "ui.nav.home": "Главная",
   "ui.module.logistics_audit": "Аудит логистических счетов",
-  "ui.module.supply_planner": "Планирование закупок Thermex",
+  "ui.module.supply_planner": "Планирование закупок",
   "ui.module.planned": "В разработке",
   "ui.theme.dark": "Тёмная тема",
   "ui.theme.light": "Светлая тема",
@@ -198,5 +198,11 @@
   "error.E1016.hint": "Сохраните книгу без макросов (.xlsx).",
   "ui.audit.bad_date": "Неверная дата в фильтре.",
   "ui.audit.too_many": "Слишком много записей для одной выгрузки (больше 5000). Сузьте период или фильтр и выгрузите по частям.",
-  "ui.account.locked": "Учётная запись временно заблокирована после неудачных попыток. Повторите через 15 минут."
+  "ui.account.locked": "Учётная запись временно заблокирована после неудачных попыток. Повторите через 15 минут.",
+  "ui.settings.sections": "Разделы настроек",
+  "ui.settings.section.platform": "Общие настройки платформы",
+  "ui.settings.section.integrations": "Интеграции",
+  "ui.settings.section.security": "Администрирование и безопасность",
+  "ui.settings.section_empty": "В этом разделе пока нечего настраивать.",
+  "ui.settings.section_planned": "Настройки модуля появятся вместе с модулем."
 }

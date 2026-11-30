@@ -1,0 +1,133 @@
+"""The settings screen in sections with their own permissions (D-63, P03)."""
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from app.core import settings_store
+from app.core.audit.models import AuditLog, SettingVersion
+from app.core.settings_store import SettingDefinition, SettingsLink, SettingsSection
+from tests.integration.conftest import csrf_from, make_person, post_form, sign_in
+
+pytestmark = pytest.mark.db
+
+
+def denials(engine: Engine) -> list[AuditLog]:
+    with Session(engine) as db:
+        return list(
+            db.scalars(select(AuditLog).where(AuditLog.action == "auth.access_denied")).all()
+        )
+
+
+def test_each_person_sees_only_the_sections_they_may_act_in(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    admin = make_person(engine, app, "admin", ("core.admin",))
+    sign_in(client, admin)
+    page = client.get("/admin/settings").text
+    for section in ("platform", "integrations", "security"):
+        assert f'id="section-{section}"' in page
+    # The core administrator has no business permissions, so no module sections.
+    assert 'id="section-logistics_audit"' not in page
+    assert 'id="section-supply_planner"' not in page
+    assert 'action="/admin/settings/core.default_language"' in page
+    assert 'href="/admin/users"' in page and 'href="/admin/errors"' in page
+
+
+def test_a_module_administrator_reaches_the_module_section_only(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    person = make_person(engine, app, "la_admin", ("logistics_audit.admin",))
+    sign_in(client, person)
+    home = client.get("/").text
+    assert 'href="/admin/settings"' in home
+    page = client.get("/admin/settings")
+    assert page.status_code == 200
+    assert 'id="section-logistics_audit"' in page.text
+    assert 'href="/logistics-audit/#settings"' in page.text
+    assert 'id="section-platform"' not in page.text
+    assert "core.default_language" not in page.text
+    # A change of a platform setting is refused by the server, not just hidden.
+    refused = client.post(
+        "/admin/settings/core.default_language",
+        data={"value": "en", "csrf_token": csrf_from(page.text)},
+    )
+    assert refused.status_code == 403
+    with Session(engine) as db:
+        assert db.scalars(select(SettingVersion)).all() == []
+    assert [d.details["permission"] for d in denials(engine)] == ["core.settings"]
+
+
+def test_the_planner_section_is_shown_as_planned(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    person = make_person(engine, app, "sp_admin", ("supply_planner.admin",))
+    sign_in(client, person)
+    page = client.get("/admin/settings").text
+    assert 'id="section-supply_planner"' in page
+    assert "Настройки модуля появятся вместе с модулем." in page
+    assert 'id="section-logistics_audit"' not in page
+
+
+def test_without_any_section_the_screen_is_refused_and_journalled(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    person = make_person(engine, app, "viewer", ("supply_planner.viewer", "logistics_audit.viewer"))
+    sign_in(client, person)
+    assert 'href="/admin/settings"' not in client.get("/").text
+    assert client.get("/admin/settings").status_code == 403
+    token = csrf_from(client.get("/account").text)
+    refused = client.post(
+        "/admin/settings/core.default_language", data={"value": "en", "csrf_token": token}
+    )
+    assert refused.status_code == 403
+    assert [d.details["permission"] for d in denials(engine)] == ["settings", "settings"]
+
+
+def test_a_section_registered_by_a_module_works_without_core_changes(
+    engine: Engine, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P03: a fictional module registers its section and a whole-number setting."""
+    monkeypatch.setattr(settings_store, "SECTIONS", dict(settings_store.SECTIONS))
+    monkeypatch.setattr(settings_store, "DEFINITIONS", dict(settings_store.DEFINITIONS))
+    settings_store.register_section(
+        SettingsSection(
+            key="demo",
+            title_key="ui.module.supply_planner",
+            permission="supply_planner.edit",
+            key_prefix="demo.",
+            order=50,
+            links=(SettingsLink("/demo/factories", "ui.admin.users", "supply_planner.edit"),),
+        )
+    )
+    settings_store.register_settings(
+        [
+            SettingDefinition(
+                key="demo.weeks",
+                title_key="ui.settings.core.default_language",
+                default=4,
+                section="demo",
+                integer=True,
+                minimum=1,
+                maximum=52,
+            )
+        ]
+    )
+    person = make_person(engine, app, "editor", ("supply_planner.editor",))
+    sign_in(client, person)
+    page = client.get("/admin/settings").text
+    assert 'id="section-demo"' in page and 'href="/demo/factories"' in page
+    assert 'id="section-platform"' not in page
+    post_form(client, "/admin/settings", "/admin/settings/demo.weeks", {"value": "13"})
+    bad = post_form(client, "/admin/settings", "/admin/settings/demo.weeks", {"value": "53"})
+    assert bad.status_code == 422
+    with Session(engine) as db:
+        assert [v.value for v in db.scalars(select(SettingVersion)).all()] == [13]
+        assert settings_store.current(db, "demo.weeks") == 13
+    # The editor may not change the platform's settings.
+    refused = post_form(
+        client, "/admin/settings", "/admin/settings/core.default_language", {"value": "en"}
+    )
+    assert refused.status_code == 403

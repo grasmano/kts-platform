@@ -129,6 +129,10 @@ def test_every_route_declares_its_access(app: FastAPI) -> None:
             assert marker != "public", f"{method} {route.path} is public but not listed"
         if marker.startswith("permission:"):
             assert marker.split(":", 1)[1] in ALL_PERMISSIONS
+        if marker.startswith("any:"):
+            # Areas opened by any of several permissions (D-63): only the settings screen.
+            assert marker == "any:settings", f"{method} {route.path}"
+            assert route.path.startswith("/admin/settings"), f"{method} {route.path}"
 
 
 def test_writes_need_csrf_and_reads_do_not_write(app: FastAPI) -> None:
@@ -165,7 +169,8 @@ ADMIN_PAGES = {
     "/admin/users": "core.users",
     "/admin/users/new": "core.users",
     "/admin/audit": "core.audit_log",
-    "/admin/settings": "core.settings",
+    # Open with the permission of any section; the auditor finds the journal link there (D-63).
+    "/admin/settings": "settings",
     "/admin/errors": "core.integrations",
 }
 
@@ -183,7 +188,7 @@ def test_permission_matrix_for_admin_pages(
     for path, permission in ADMIN_PAGES.items():
         assert clients["admin"].get(path).status_code == 200, path
         assert clients["planner"].get(path).status_code == 403, path
-        expected = 200 if permission == "core.audit_log" else 403
+        expected = 200 if permission in {"core.audit_log", "settings"} else 403
         assert clients["auditor"].get(path).status_code == expected, path
 
 
