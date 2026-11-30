@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from typing import Any, Final
 from urllib.parse import urlencode
 
@@ -45,6 +46,8 @@ ALLOWED_REQUESTS: Final = frozenset(
         "getSalesDocuments",
         "getPurchaseDocuments",
         "getSuppliers",
+        # The log of deleted items: the documented way to see deletions (data-syncing page).
+        "getUserOperationsLog",
     }
 )
 TIMEOUT_SECONDS: Final = 30.0
@@ -145,7 +148,8 @@ class ErplyClient:
     @staticmethod
     def _decode(raw: bytes) -> dict[str, Any]:
         try:
-            decoded = json.loads(raw.decode("utf-8"))
+            # Numbers become Decimal, never float: quantities and prices stay exact (D-10).
+            decoded = json.loads(raw.decode("utf-8"), parse_float=Decimal)
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise AppError(ErplyError.UNREACHABLE) from None
         if not isinstance(decoded, dict) or not isinstance(decoded.get("status"), dict):

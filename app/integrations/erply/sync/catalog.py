@@ -1,0 +1,311 @@
+"""Catalogue data sets: warehouses, brands, product groups and categories, suppliers, products
+(ERP-02, CAT-02, D-65).
+
+Each record is kept in the raw layer (allowed fields only) and upserted into the catalogue by
+``(source_system, external_id)``. A full run marks what Erply no longer returns with
+``missing_since`` (rows are never deleted); a record seen again loses the mark. Products also
+come incrementally (``changedSince``) with deletions from ``getUserOperationsLog``; archived
+products are read separately (``active=0``), as the API returns them only on request.
+"""
+
+from collections.abc import Iterable, Mapping
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.catalog.models import (
+    ERPLY,
+    Brand,
+    Product,
+    ProductCategory,
+    ProductGroup,
+    Supplier,
+    Warehouse,
+)
+from app.core.db import session_scope
+from app.core.types import utc_now
+from app.integrations.erply import allowlist as a
+from app.integrations.erply.sync.engine import RunState, handle
+
+PRODUCT_PAGE = 1000  # getProducts: at most 1000 a page (200 only with getStockInfo)
+DOCUMENT_PAGE = 100  # other paged requests: at most 100
+LOG_PAGE = 100
+
+
+def _upsert(db: Session, model: Any, values: Mapping[str, Any]) -> None:
+    statement = pg_insert(model).values(**values)
+    db.execute(
+        statement.on_conflict_do_update(
+            index_elements=[model.source_system, model.external_id],
+            set_={
+                k: statement.excluded[k]
+                for k in values
+                if k not in {"source_system", "external_id"}
+            }
+            | {"missing_since": None},
+        )
+    )
+
+
+def _mark_missing(db: Session, model: Any, seen: Iterable[int], now: datetime) -> int:
+    result = db.execute(
+        update(model)
+        .where(
+            model.source_system == ERPLY,
+            model.external_id.not_in(list(seen)),
+            model.missing_since.is_(None),
+        )
+        .values(missing_since=now)
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+def _simple(
+    state: RunState,
+    dataset: str,
+    model: Any,
+    records: list[dict[str, Any]],
+    key: str,
+    values: Any,
+) -> list[int]:
+    """Upsert a page of reference records; the external ids seen."""
+    seen: list[int] = []
+    with session_scope(state.factory) as db:
+        for record in records:
+            raw_key = str(record.get(key))
+
+            def apply(record: dict[str, Any] = record) -> None:
+                external = a.integer(record, key, required=True)
+                assert external is not None
+                state.keep_raw(db, dataset, str(external), record)
+                _upsert(
+                    db,
+                    model,
+                    {
+                        "source_system": ERPLY,
+                        "external_id": external,
+                        "synced_at": utc_now(),
+                        **values(record),
+                    },
+                )
+                seen.append(external)
+                state.count("records")
+
+            handle(state, db, raw_key, apply)
+        state.save(db)
+    return seen
+
+
+def sync_warehouses(state: RunState) -> None:
+    state.set_step("getWarehouses")
+    answer = state.client.read("getWarehouses")
+    state.note_request_time(answer)
+    records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
+    seen = _simple(
+        state,
+        "warehouses",
+        Warehouse,
+        records,
+        "warehouseID",
+        lambda r: {"name": a.text(r, "name", 256) or "?", "code": a.text(r, "code", 64)},
+    )
+    with session_scope(state.factory) as db:
+        state.count("missing", _mark_missing(db, Warehouse, seen, utc_now()))
+        state.save(db)
+
+
+def _paged_reference(
+    state: RunState,
+    request: str,
+    dataset: str,
+    model: Any,
+    key: str,
+    values: Any,
+    parameters: Mapping[str, Any] | None = None,
+    keep: Any = None,
+) -> None:
+    state.set_step(request)
+    seen: list[int] = list(state.cursor.get(f"{dataset}:seen", []))
+    for records in state.pages(request, parameters or {}, DOCUMENT_PAGE, key):
+        chosen = [r for r in records if keep is None or keep(r)]
+        state.count("skipped", len(records) - len(chosen))
+        seen.extend(_simple(state, dataset, model, chosen, key, values))
+        state.cursor[f"{dataset}:seen"] = seen
+    with session_scope(state.factory) as db:
+        state.count("missing", _mark_missing(db, model, seen, utc_now()))
+        state.cursor.pop(f"{dataset}:seen", None)
+        state.save(db)
+
+
+def sync_brands(state: RunState) -> None:
+    _paged_reference(
+        state,
+        "getBrands",
+        "brands",
+        Brand,
+        "brandID",
+        lambda r: {"name": a.text(r, "name", 256) or "?"},
+    )
+
+
+def _flatten_groups(records: Iterable[Any], parent: int | None = None) -> list[dict[str, Any]]:
+    flat: list[dict[str, Any]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        item = dict(record)
+        if parent is not None and not item.get("parentGroupID"):
+            item["parentGroupID"] = parent
+        flat.append(item)
+        children = record.get("subGroups")
+        if isinstance(children, list):
+            flat.extend(_flatten_groups(children, a.integer(record, "productGroupID")))
+    return flat
+
+
+def sync_product_groups(state: RunState) -> None:
+    state.set_step("getProductGroups")
+    answer = state.client.read("getProductGroups")
+    state.note_request_time(answer)
+    records = _flatten_groups(answer.get("records") or [])
+    seen = _simple(
+        state,
+        "product_groups",
+        ProductGroup,
+        records,
+        "productGroupID",
+        lambda r: {
+            "name": a.text(r, "name", 256) or "?",
+            "parent_external_id": a.integer(r, "parentGroupID"),
+        },
+    )
+    with session_scope(state.factory) as db:
+        state.count("missing", _mark_missing(db, ProductGroup, seen, utc_now()))
+        state.save(db)
+
+
+def sync_product_categories(state: RunState) -> None:
+    _paged_reference(
+        state,
+        "getProductCategories",
+        "product_categories",
+        ProductCategory,
+        "productCategoryID",
+        lambda r: {
+            "name": a.text(r, "productCategoryName", 256) or "?",
+            "parent_external_id": a.integer(r, "parentCategoryID"),
+        },
+    )
+
+
+def sync_suppliers(state: RunState) -> None:
+    """Companies only: a supplier of type PERSON is a private individual (D-19)."""
+    _paged_reference(
+        state,
+        "getSuppliers",
+        "suppliers",
+        Supplier,
+        "supplierID",
+        lambda r: {"name": a.text(r, "companyName", 256) or a.text(r, "fullName", 256) or "?"},
+        parameters={"mode": "SUPPLIERS"},
+        keep=lambda r: r.get("supplierType") == "COMPANY",
+    )
+
+
+def _product_values(record: Mapping[str, Any]) -> dict[str, Any]:
+    active = record.get("active")
+    packages = a.pick("products", {"productPackages": record.get("productPackages") or []})
+    return {
+        "name": a.text(record, "name", 256) or "?",
+        "code": a.text(record, "code", 128),
+        "code2": a.text(record, "code2", 128),
+        "code3": a.text(record, "code3", 128),
+        "brand_external_id": a.integer(record, "brandID"),
+        "group_external_id": a.integer(record, "groupID"),
+        "category_external_id": a.integer(record, "categoryID"),
+        "supplier_external_id": a.integer(record, "supplierID"),
+        "manufacturer_name": a.text(record, "manufacturerName", 256),
+        "status": a.text(record, "status", 32),
+        "active": str(active) not in {"0", "False", "false"},
+        "product_type": a.text(record, "type", 32),
+        "unit_name": a.text(record, "unitName", 32),
+        "net_weight": a.decimal(record, "netWeight"),
+        "gross_weight": a.decimal(record, "grossWeight"),
+        "length": a.decimal(record, "length"),
+        "width": a.decimal(record, "width"),
+        "height": a.decimal(record, "height"),
+        "volume": a.decimal(record, "volume"),
+        "purchase_price": a.decimal(record, "purchasePrice"),
+        "reorder_multiple": a.decimal(record, "reorderMultiple"),
+        "packages": packages.get("productPackages") or None,
+        "erply_changed_at": a.integer(record, "lastModified"),
+    }
+
+
+def sync_products(state: RunState) -> None:
+    seen: list[int] = list(state.cursor.get("products:seen", []))
+    since = state.since if state.mode == "incremental" else None
+    # Two passes: the default set, then archived products (only with active=0).
+    for label, extra in (("current", {}), ("archived", {"active": 0})):
+        if state.cursor.get(f"products:{label}:done"):
+            continue
+        state.set_step(f"getProducts:{label}")
+        parameters: dict[str, Any] = {"getPackageInfo": 1, **extra}
+        if since is not None:
+            parameters["changedSince"] = since
+        for records in state.pages("getProducts", parameters, PRODUCT_PAGE, "productID"):
+            seen.extend(_simple(state, "products", Product, records, "productID", _product_values))
+            if state.mode == "full":
+                state.cursor["products:seen"] = seen
+        state.cursor[f"products:{label}:done"] = True
+    with session_scope(state.factory) as db:
+        if state.mode == "full":
+            state.count("missing", _mark_missing(db, Product, seen, utc_now()))
+        for key in ("products:seen", "products:current:done", "products:archived:done"):
+            state.cursor.pop(key, None)
+        state.save(db)
+    if since is not None:
+        mark_deleted(state, "products", Product, since)
+
+
+def mark_deleted(state: RunState, table: str, model: Any, since: int) -> None:
+    """Items Erply reports deleted since the last run get ``missing_since`` (data-syncing)."""
+    state.set_step(f"getUserOperationsLog:{table}")
+    for records in state.pages(
+        "getUserOperationsLog", {"tableName": table, "addedFrom": since}, LOG_PAGE, "logID"
+    ):
+        ids = [i for r in records if (i := a.integer(r, "itemID")) is not None]
+        with session_scope(state.factory) as db:
+            if ids:
+                result = db.execute(
+                    update(model)
+                    .where(
+                        model.source_system == ERPLY,
+                        model.external_id.in_(ids),
+                        model.missing_since.is_(None),
+                    )
+                    .values(missing_since=utc_now())
+                )
+                state.count("deleted", int(getattr(result, "rowcount", 0) or 0))
+            state.save(db)
+
+
+def sync_catalog(state: RunState) -> None:
+    """The whole catalogue in one run, reference data first (products refer to it)."""
+    for name, step in (
+        ("warehouses", sync_warehouses),
+        ("brands", sync_brands),
+        ("product_groups", sync_product_groups),
+        ("product_categories", sync_product_categories),
+        ("suppliers", sync_suppliers),
+        ("products", sync_products),
+    ):
+        if state.cursor.get(f"done:{name}"):
+            continue
+        step(state)
+        state.cursor[f"done:{name}"] = True
+        with session_scope(state.factory) as db:
+            state.save(db)

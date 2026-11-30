@@ -17,11 +17,13 @@ from typing import Protocol
 
 from sqlalchemy import text
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine
 from app.core.jobs import JobContext, JobRegistry, Worker
 from app.core.logging import configure_logging
+from app.core.security.secret_box import SecretBox
 from app.integrations import erply
+from app.integrations.erply.sync import jobs as erply_jobs
 from app.modules import logistics_audit, supply_planner
 
 logger = logging.getLogger(__name__)
@@ -45,9 +47,17 @@ def purge_audit_log(context: JobContext) -> None:
     context.session.execute(text("SELECT core.purge_audit_log()"))
 
 
-def build_registry() -> JobRegistry:
+def build_registry(settings: Settings | None = None) -> JobRegistry:
     registry = JobRegistry()
     registry.register("core.audit_retention", purge_audit_log)
+    if settings is not None:
+        # Erply synchronisation (WP4): the credentials' key from the server environment (D-64).
+        spec = settings.secret_keys.get_secret_value().strip() if settings.secret_keys else ""
+        box = SecretBox.parse(spec) if spec else None
+        for dataset in erply_jobs.DATASETS:
+            registry.register(
+                f"erply.{dataset}", erply_jobs.make_handler(dataset, box, settings.environment)
+            )
     return registry
 
 
@@ -83,7 +93,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, request_stop)
     logger.info("worker.started")
     try:
-        run_loop(Worker(engine, build_registry()), stop, settings.worker_poll_seconds)
+        run_loop(Worker(engine, build_registry(settings)), stop, settings.worker_poll_seconds)
     finally:
         engine.dispose()
 

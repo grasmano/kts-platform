@@ -109,8 +109,11 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
             text(
                 "TRUNCATE core.job_run, core.app_user, core.user_session, core.user_role, "
                 "core.auth_token, core.recovery_code, core.login_attempt, core.rate_event, "
-                "core.audit_log, core.setting_version, core.integration_credential "
-                "RESTART IDENTITY CASCADE"
+                "core.audit_log, core.setting_version, core.integration_credential, "
+                "catalog.warehouse, catalog.brand, catalog.product_group, "
+                "catalog.product_category, "
+                "catalog.supplier, catalog.product, erply.raw_record, erply.sync_run, "
+                "erply.sync_error, erply.dataset_freshness RESTART IDENTITY CASCADE"
             )
         )
     yield migrated_engine

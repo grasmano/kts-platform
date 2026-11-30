@@ -24,6 +24,7 @@ class ErplyError(StrEnum):
     UNREACHABLE = "E3008"
     REQUEST_NOT_ALLOWED = "E3009"
     ERPLY_ERROR = "E3010"
+    RIGHTS_NOT_MARKED = "E3011"
 
 
 HTTP_STATUS: Final[dict[StrEnum, int]] = {
@@ -37,6 +38,7 @@ HTTP_STATUS: Final[dict[StrEnum, int]] = {
     ErplyError.UNREACHABLE: 503,
     ErplyError.REQUEST_NOT_ALLOWED: 500,
     ErplyError.ERPLY_ERROR: 502,
+    ErplyError.RIGHTS_NOT_MARKED: 409,
 }
 
 # Erply error number -> our code. 1050 username or password missing, 1051 login failed, 1053 no

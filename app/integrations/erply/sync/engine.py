@@ -1,0 +1,230 @@
+"""Running one data set: journal, page-by-page commits, resume after a failure, freshness
+(ERP-08, ERP-09, D-53, ARCHITECTURE §6).
+
+A run is a ``sync_run`` row. The work commits page by page in its own short transactions, so a
+long load (24 months of sales) never holds one transaction and a failure keeps what was done:
+the cursor of the failed run says where it stopped, and the next run of the same data set and mode
+starts there ("only the failed step or page is repeated"). A record that cannot be normalised is
+written to ``sync_error`` with its key and a code and skipped; the page goes on.
+
+A run that ends without error counts as successful also when nothing changed (D-53): freshness is
+measured from the last successful run, not from the last change.
+"""
+
+import hashlib
+import json
+import logging
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError, StatementError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.db import session_scope
+from app.core.errors import AppError, ErrorCode
+from app.core.types import utc_now
+from app.integrations.erply.allowlist import BadValue, pick
+from app.integrations.erply.client import ErplyClient
+from app.integrations.erply.models import DatasetFreshness, RawRecord, SyncError, SyncRun
+
+logger = logging.getLogger(__name__)
+
+MODES = ("full", "incremental")
+
+
+@dataclass
+class RunState:
+    """What a data set's work sees of its run."""
+
+    factory: sessionmaker[Session]
+    client: ErplyClient
+    run_id: int
+    dataset: str
+    mode: str
+    # Erply's requestUnixTime of the last successful run: the start of an incremental run.
+    since: int | None
+    cursor: dict[str, Any] = field(default_factory=dict)
+    counts: dict[str, int] = field(default_factory=dict)
+    step: str | None = None
+
+    def count(self, name: str, by: int = 1) -> None:
+        self.counts[name] = self.counts.get(name, 0) + by
+
+    def set_step(self, name: str) -> None:
+        self.step = name[:64]
+
+    def save(self, db: Session) -> None:
+        """Keep progress in the transaction of the page just done."""
+        run = db.get(SyncRun, self.run_id)
+        assert run is not None
+        run.cursor = dict(self.cursor)
+        run.counts = dict(self.counts)
+        run.step = self.step
+
+    def record_error(self, db: Session, key: str, code: str) -> None:
+        db.add(
+            SyncError(
+                sync_run_id=self.run_id, step=self.step or "-", record_key=key[:64], code=code[:32]
+            )
+        )
+        self.count("errors")
+
+    def keep_raw(self, db: Session, dataset: str, key: str, record: Mapping[str, Any]) -> None:
+        payload = pick(dataset, record)
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        statement = pg_insert(RawRecord).values(
+            dataset=dataset,
+            source_key=key,
+            payload=payload,
+            payload_hash=digest,
+            fetched_at=utc_now(),
+            sync_run_id=self.run_id,
+        )
+        db.execute(
+            statement.on_conflict_do_update(
+                index_elements=[RawRecord.dataset, RawRecord.source_key],
+                set_={
+                    "payload": statement.excluded.payload,
+                    "payload_hash": statement.excluded.payload_hash,
+                    "fetched_at": statement.excluded.fetched_at,
+                    "sync_run_id": statement.excluded.sync_run_id,
+                },
+            )
+        )
+
+    def pages(
+        self, request: str, parameters: Mapping[str, Any], page_size: int, key: str
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Pages of a paged request from the page the cursor holds; the cursor moves on after
+        each page the caller has handled (it calls ``page_done``). Stops at the last page, when
+        a page brings nothing new (a request that ignores paging), or at ``recordsTotal``."""
+        page = int(self.cursor.get(f"{request}:page", 1))
+        seen: set[Any] = set()
+        while True:
+            answer = self.client.read(
+                request, recordsOnPage=page_size, pageNo=page, **dict(parameters)
+            )
+            self.note_request_time(answer)
+            records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
+            fresh = [r for r in records if r.get(key) not in seen]
+            seen.update(r.get(key) for r in records)
+            if fresh:
+                yield fresh
+            total = answer["status"].get("recordsTotal")
+            done_so_far = (page - 1) * page_size + len(records)
+            last = (
+                len(records) < page_size
+                or not fresh
+                or (isinstance(total, int) and done_so_far >= total)
+            )
+            if last:
+                self.cursor.pop(f"{request}:page", None)
+                return
+            page += 1
+            self.cursor[f"{request}:page"] = page
+
+    def note_request_time(self, answer: Mapping[str, Any]) -> None:
+        """The earliest Erply time of this run's requests: the next run starts there."""
+        value = answer.get("status", {}).get("requestUnixTime")
+        if isinstance(value, int) and value > 0:
+            known = self.cursor.get("request_time")
+            if not isinstance(known, int) or value < known:
+                self.cursor["request_time"] = value
+
+
+Work = Callable[[RunState], None]
+
+
+def handle(state: RunState, db: Session, key: str, action: Callable[[], None]) -> None:
+    """One record: a bad value is journalled and skipped (ERP-09)."""
+    try:
+        with db.begin_nested():
+            action()
+    except BadValue as exc:
+        state.record_error(db, key, f"bad:{exc.field}")
+    except (ValueError, TypeError):
+        state.record_error(db, key, "bad_value")
+    except StatementError as exc:
+        # A value the column type refuses (StrictNumeric: too many digits); a database failure
+        # is not a bad record and goes on up.
+        if isinstance(exc, DBAPIError) or not isinstance(exc.orig, (ValueError, TypeError)):
+            raise
+        state.record_error(db, key, "bad_value")
+
+
+def run(
+    factory: sessionmaker[Session], client: ErplyClient, dataset: str, mode: str, work: Work
+) -> int:
+    """Run ``work`` for ``dataset``; the run id. A failure is journalled and raised again."""
+    if mode not in MODES:
+        raise ValueError(mode)
+    now = utc_now()
+    with session_scope(factory) as db:
+        fresh = db.get(DatasetFreshness, dataset, with_for_update=True)
+        if fresh is None:
+            fresh = DatasetFreshness(dataset=dataset)
+            db.add(fresh)
+        fresh.last_attempt_at = now
+        previous = db.scalars(
+            select(SyncRun).where(SyncRun.dataset == dataset).order_by(SyncRun.id.desc()).limit(1)
+        ).first()
+        cursor: dict[str, Any] = {}
+        if (
+            previous is not None
+            and previous.status == "failed"
+            and previous.mode == mode
+            and previous.cursor
+        ):
+            # Resume: the pages already done are not fetched again.
+            cursor = dict(previous.cursor)
+        since = fresh.erply_since if mode == "incremental" else None
+        if "since" in cursor:
+            since = cursor["since"]
+        cursor["since"] = since
+        record = SyncRun(
+            dataset=dataset, mode=mode, status="running", started_at=now, cursor=cursor, counts={}
+        )
+        db.add(record)
+        db.flush()
+        run_id = record.id
+    state = RunState(factory, client, run_id, dataset, mode, since, cursor=cursor)
+    try:
+        work(state)
+    except Exception as exc:
+        code = exc.code.value if isinstance(exc, AppError) else ErrorCode.INTERNAL.value
+        if not isinstance(exc, AppError):
+            logger.error("erply.sync_failed", extra={"error_type": type(exc).__name__})
+        _finish(factory, state, "failed", code)
+        raise
+    _finish(factory, state, "succeeded", None)
+    return run_id
+
+
+def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: str | None) -> None:
+    now = utc_now()
+    with session_scope(factory) as db:
+        record = db.get(SyncRun, state.run_id)
+        assert record is not None
+        record.status = status
+        record.finished_at = now
+        record.error_code = code
+        record.counts = dict(state.counts)
+        record.step = state.step
+        # A finished run leaves nothing to resume; a failed one keeps where it stopped.
+        record.cursor = dict(state.cursor) if status == "failed" else {}
+        fresh = db.get(DatasetFreshness, state.dataset, with_for_update=True)
+        assert fresh is not None
+        fresh.last_status = status
+        fresh.last_error_code = code
+        if status == "succeeded":
+            fresh.last_success_at = now
+            request_time = state.cursor.get("request_time")
+            if isinstance(request_time, int):
+                fresh.erply_since = request_time
+            if state.mode == "full":
+                fresh.last_full_at = now

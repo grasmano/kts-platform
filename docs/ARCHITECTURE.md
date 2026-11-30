@@ -203,6 +203,18 @@ kts-platform/
       у документов; `getProductStock` без страниц (для больших объёмов — CSV-ссылка);
     - `getUserRights` устарел (замена — Account Administration API); проверка прав учётной
       записи перед production — вручную в Erply (D-59).
+    - даты документов — `dateFrom`/`dateTo` (`yyyy-mm-dd`); строки — `getRowsForAllInvoices=1`;
+      типы продаж — `types` (через запятую), закупок — `type`; отменённые продажи —
+      `invoiceState=CANCELLED`, удалённые — фильтр `includeDeletedInvoices`;
+    - удаления — `getUserOperationsLog` (`tableName` = `products`, `salesDocuments`,
+      `purchaseDocuments`, …; `addedFrom` — Unix-время; до 100 на страницу); метка синхронизации
+      — `requestUnixTime` ответа (страница data-syncing);
+    - `getProductStock`: `getAmountReserved=1`; `warehouseID` нужен в старой системе склада;
+      с `changedSince` приходят и нулевые количества;
+    - `getProducts`: архивные — только с `active=0`; статусы `ACTIVE`, `NO_LONGER_ORDERED`,
+      `NOT_FOR_SALE`, `ARCHIVED`; удаление в Erply обычно — архивирование;
+    - `getSuppliers` отдаёт компании и людей (`supplierType` `COMPANY`/`PERSON`): сохраняются
+      только компании, люди — персональные данные (D-19); `getWarehouses` без фильтра активности.
   - Транспорт — стандартная библиотека (`urllib`, проверка TLS по умолчанию): без новой
     зависимости ради одного POST.
   - Секреты и ключ сессии маскируются; реквизиты берутся из активной версии секрета (§5.5).

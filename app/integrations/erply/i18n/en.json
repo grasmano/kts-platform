@@ -21,5 +21,7 @@
   "error.E3009.message": "The Erply request is not on the allowed list (read only).",
   "error.E3009.hint": "This is a program error: tell the developer.",
   "error.E3010.message": "Erply answered with error {erply_code}.",
-  "error.E3010.hint": "Try again later; if it repeats, look the number up in the Erply documentation."
+  "error.E3010.hint": "Try again later; if it repeats, look the number up in the Erply documentation.",
+  "error.E3011.message": "Erply synchronisation does not run: the account lacks the required rights mark.",
+  "error.E3011.hint": "In development the \"development account\" mark is needed, in production \"rights checked\" (Integrations → Erply)."
 }

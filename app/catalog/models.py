@@ -1,0 +1,93 @@
+"""Shared catalogue, normalised from Erply (ERP-02, CAT-02, ARCHITECTURE §5).
+
+Every row has an immutable internal ``id`` and the unique pair ``(source_system,
+external_id)``; nothing is matched by name. The integration writes these tables; modules only
+read them (D-06). A row missing from Erply is never deleted: ``missing_since`` marks it, so plans,
+orders and history that refer to it stay valid.
+
+Suppliers are stored only when Erply marks them a company: a supplier of type ``PERSON`` is a
+private individual (D-19).
+"""
+
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, Boolean, Identity, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.core.types import StrictNumeric, UTCDateTime, utc_now
+
+SCHEMA = "catalog"
+ERPLY = "erply"
+
+
+class _Reference:
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    source_system: Mapped[str] = mapped_column(String(16), default=ERPLY)
+    external_id: Mapped[int] = mapped_column(BigInteger)
+    name: Mapped[str] = mapped_column(String(256))
+    synced_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    missing_since: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class Warehouse(_Reference, Base):
+    __tablename__ = "warehouse"
+    __table_args__ = (UniqueConstraint("source_system", "external_id"), {"schema": SCHEMA})
+
+    code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class Brand(_Reference, Base):
+    __tablename__ = "brand"
+    __table_args__ = (UniqueConstraint("source_system", "external_id"), {"schema": SCHEMA})
+
+
+class ProductGroup(_Reference, Base):
+    __tablename__ = "product_group"
+    __table_args__ = (UniqueConstraint("source_system", "external_id"), {"schema": SCHEMA})
+
+    parent_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class ProductCategory(_Reference, Base):
+    __tablename__ = "product_category"
+    __table_args__ = (UniqueConstraint("source_system", "external_id"), {"schema": SCHEMA})
+
+    parent_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class Supplier(_Reference, Base):
+    __tablename__ = "supplier"
+    __table_args__ = (UniqueConstraint("source_system", "external_id"), {"schema": SCHEMA})
+
+
+class Product(_Reference, Base):
+    __tablename__ = "product"
+    __table_args__ = (UniqueConstraint("source_system", "external_id"), {"schema": SCHEMA})
+
+    code: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    code2: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    code3: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    brand_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    group_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    category_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    supplier_external_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    manufacturer_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    product_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    unit_name: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    net_weight: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    gross_weight: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    length: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    width: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    height: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    volume: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    # Financial: shown only with *.financials (SECURITY_BASELINE §5).
+    purchase_price: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    reorder_multiple: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    # Package data as Erply gives it (getPackageInfo); empty for every product seen so far (Q-27).
+    packages: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
+    erply_changed_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
