@@ -21,6 +21,7 @@ from app.core.config import get_settings
 from app.core.db import create_db_engine
 from app.core.jobs import JobContext, JobRegistry, Worker
 from app.core.logging import configure_logging
+from app.integrations import erply
 from app.modules import logistics_audit, supply_planner
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
 logistics_audit.register()
 supply_planner.register()
+erply.register()
 
 
 class JobWorker(Protocol):

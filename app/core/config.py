@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Encryption keys for TOTP secrets: "<key_id>:<Fernet key>" separated by commas, the first
     # is current, the rest only decrypt (rotation, SECURITY_BASELINE §6, §6.1). A secret.
     totp_keys: SecretStr | None = None
+    # Encryption keys for integration credentials (D-64), same format, a key of its own, never
+    # the TOTP key. Without it the application runs, but credentials cannot be saved or used.
+    secret_keys: SecretStr | None = None
 
     # The site's own origin, for the CSRF Origin/Referer check (SECURITY_BASELINE §7).
     public_origin: str = Field(default="http://127.0.0.1:8800", max_length=200)

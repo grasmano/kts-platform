@@ -85,3 +85,19 @@ class AuditExportForm(FormModel):
 class SettingForm(FormModel):
     value: Annotated[str, Field(max_length=256)]
     comment: Annotated[str, Field(max_length=256)] = ""
+
+
+class CredentialsForm(FormModel):
+    """New credentials of an integration plus the administrator's re-confirmation (D-64)."""
+
+    account: Annotated[str, Field(min_length=1, max_length=64)]
+    username: Annotated[str, Field(min_length=1, max_length=128)]
+    new_password: Annotated[str, Field(min_length=1, max_length=128)]
+    password: Secret
+    code: Annotated[str, Field(max_length=6)]
+
+
+class RightsMarkForm(FormModel):
+    mark: Annotated[str, Field(pattern=r"^(none|development|verified)$")]
+    password: Secret
+    code: Annotated[str, Field(max_length=6)]

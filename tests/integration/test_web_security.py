@@ -49,6 +49,7 @@ KNOWN = {
     ("POST", "/admin/users/{user_id}/roles"),
     ("POST", "/admin/audit/export"),
     ("GET", "/admin/users"),
+    ("POST", "/admin/integrations/{key}/credentials"),
     # Logistics Invoice Audit (WP3): its page, a read, the upload and a settings change.
     ("GET", "/logistics-audit/"),
     ("GET", "/api/logistics-audit/analyses/{run_id}/shipments/{shipment_id}"),
@@ -113,6 +114,9 @@ def test_the_ip_quota_is_reserved_before_the_session_is_read(app: FastAPI) -> No
         ("POST", "/account/password"),
         ("POST", "/account/mfa/reenroll"),
         ("POST", "/account/mfa/codes"),
+        ("POST", "/admin/integrations/{key}/credentials"),
+        ("POST", "/admin/integrations/{key}/mark"),
+        ("POST", "/admin/integrations/{key}/remove"),
     }
 
 

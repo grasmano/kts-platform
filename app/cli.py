@@ -10,6 +10,9 @@
 - ``rotate-totp-key`` — after a new key is put first in ``KTS_TOTP_KEYS``: re-encrypt every TOTP
   secret with it. Old key versions stay in the offline copies until dependent backups expire
   (SECURITY §6.1).
+- ``verify-secrets`` — decrypt every stored integration password; prints only counts (D-64).
+- ``rotate-secret-key`` — after a new key is put first in ``KTS_SECRET_KEYS``: re-encrypt every
+  stored integration password with it (D-64, SECURITY §6).
 
 A failing command exits with code 1 and logs through ``SafeFormatter``: exception text, which
 may carry a host or a URL, is never printed.
@@ -29,9 +32,11 @@ from app.core.audit.journal import Actor
 from app.core.auth import service
 from app.core.auth.models import TokenKind, User, UserSession
 from app.core.config import Settings, get_settings
+from app.core.credentials import service as credentials
 from app.core.db import create_db_engine, create_session_factory, session_scope, upgrade_database
 from app.core.errors import AppError
 from app.core.logging import configure_logging
+from app.core.security.secret_box import SecretBox
 from app.core.security.totp import KeyRing
 from app.core.types import utc_now
 from app.modules import logistics_audit
@@ -63,6 +68,55 @@ def keyring(settings: Settings) -> KeyRing:
     if settings.totp_keys is None:
         raise RuntimeError("KTS_TOTP_KEYS is not set")
     return KeyRing.parse(settings.totp_keys.get_secret_value())
+
+
+def secret_box(settings: Settings) -> SecretBox:
+    spec = settings.secret_keys.get_secret_value().strip() if settings.secret_keys else ""
+    if not spec:
+        raise RuntimeError("KTS_SECRET_KEYS is not set")
+    return SecretBox.parse(spec)
+
+
+def verify_secrets(settings: Settings) -> int:
+    box = secret_box(settings)
+    counts: dict[str, int] = {}
+
+    def work(factory: sessionmaker[Session]) -> None:
+        counts.update(credentials.verify_all(factory, box))
+        with session_scope(factory) as db:
+            journal.write(
+                db,
+                CLI_ACTOR,
+                module="core",
+                action="core.integration_secrets_checked",
+                details=counts,
+            )
+
+    with_factory(settings, work)
+    print(f"Integration passwords decrypted: {counts['ok']}; failed: {counts['failed']}")
+    return 0 if counts["failed"] == 0 else 1
+
+
+def rotate_secret_key(settings: Settings) -> None:
+    box = secret_box(settings)
+    counts: dict[str, int] = {}
+
+    def work(factory: sessionmaker[Session]) -> None:
+        counts.update(credentials.rotate_all(factory, box))
+        with session_scope(factory) as db:
+            journal.write(
+                db,
+                CLI_ACTOR,
+                module="core",
+                action="core.integration_secrets_rotated",
+                details=counts,
+            )
+
+    with_factory(settings, work)
+    print(
+        f"Integration passwords re-encrypted under key {box.current_id}: {counts['rotated']}; "
+        f"already under it: {counts['current']}"
+    )
 
 
 def link(settings: Settings, raw: str) -> str:
@@ -274,6 +328,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("end-sessions", help="end every session of every user")
     commands.add_parser("verify-mfa-secrets", help="decrypt every TOTP secret, print counts")
     commands.add_parser("rotate-totp-key", help="re-encrypt TOTP secrets with the current key")
+    commands.add_parser("verify-secrets", help="decrypt every integration password, print counts")
+    commands.add_parser(
+        "rotate-secret-key", help="re-encrypt integration passwords with the current key"
+    )
     reset = commands.add_parser("reset-mfa", help="emergency reset of every second factor")
     reset.add_argument("--all", action="store_true", required=True)
     commands.add_parser("la-tariffs", help="DPD audit price lists: load, activate, list")
@@ -294,6 +352,10 @@ def main(argv: list[str] | None = None) -> int:
             return verify_mfa_secrets(settings)
         elif args.command == "rotate-totp-key":
             rotate_totp_key(settings)
+        elif args.command == "verify-secrets":
+            return verify_secrets(settings)
+        elif args.command == "rotate-secret-key":
+            rotate_secret_key(settings)
         elif args.command == "reset-mfa":
             reset_mfa_all(settings)
     except SystemExit:

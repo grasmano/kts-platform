@@ -23,13 +23,16 @@ from app.core.language import DefaultLanguage, LanguageRefresh
 from app.core.logging import configure_logging
 from app.core.middleware import SecurityMiddleware
 from app.core.modules import ModuleEntry
+from app.core.security.secret_box import SecretBox
 from app.core.security.totp import KeyRing
 from app.core.web import pages
 from app.core.web.account_routes import router as account_router
 from app.core.web.admin_routes import router as admin_router
 from app.core.web.auth_routes import router as auth_router
+from app.core.web.integration_routes import router as integration_router
 from app.core.web.routes import STATIC_DIR
 from app.core.web.routes import router as shell_router
+from app.integrations import erply
 from app.modules import logistics_audit, supply_planner
 from app.modules.logistics_audit.web import api as logistics_audit_api
 from app.modules.logistics_audit.web import page as logistics_audit_page
@@ -37,6 +40,7 @@ from app.modules.logistics_audit.web import page as logistics_audit_page
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
 logistics_audit.register()
 supply_planner.register()
+erply.register()
 
 # Navigation entries. ``available`` turns true when the module's gate is delivered.
 MODULES: tuple[ModuleEntry, ...] = (
@@ -81,6 +85,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.engine = engine
     app.state.sessions = create_session_factory(engine)
     app.state.keyring = KeyRing.parse(settings.totp_keys.get_secret_value())
+    secret_keys = settings.secret_keys.get_secret_value().strip() if settings.secret_keys else ""
+    app.state.secret_box = SecretBox.parse(secret_keys) if secret_keys else None
     app.state.default_language = settings.default_language
     app.state.default_language_provider = DefaultLanguage(
         app.state.sessions, settings.default_language
@@ -146,6 +152,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(auth_router)
     app.include_router(account_router)
     app.include_router(admin_router)
+    app.include_router(integration_router)
     app.mount(
         logistics_audit_page.STATIC_PATH,
         logistics_audit_page.static_files(),

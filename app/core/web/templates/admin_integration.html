@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% set active = "/admin/settings" %}
+{% macro reconfirm(prefix) %}
+<div class="row g-2 mb-2">
+  <div class="col-md-4"><label class="form-label" for="{{ prefix }}-password">{{ t("ui.integrations.your_password") }}</label><input class="form-control" id="{{ prefix }}-password" name="password" type="password" maxlength="128" required autocomplete="current-password"></div>
+  <div class="col-md-3"><label class="form-label" for="{{ prefix }}-code">{{ t("ui.mfa.code_short") }}</label><input class="form-control" id="{{ prefix }}-code" name="code" maxlength="6" required inputmode="numeric" autocomplete="one-time-code"></div>
+</div>
+{% endmacro %}
+{% block content %}
+<p class="mb-1"><a href="/admin/settings#section-integrations">{{ t("ui.settings.section.integrations") }}</a></p>
+<h1 class="content__title">{{ t(item.title_key) }}</h1>
+{{ messages(error=error, notice=notice) }}
+{% if problem %}<div class="alert alert-danger" role="alert"><strong>{{ problem.code }}</strong> {{ problem.message }} {{ problem.hint }}</div>{% endif %}
+{% if not key_ready %}<div class="alert alert-warning" role="alert">{{ t("ui.integrations.no_key") }}</div>{% endif %}
+
+<section class="mb-4" aria-labelledby="current-title">
+  <h2 class="h5" id="current-title">{{ t("ui.integrations.current") }}</h2>
+  {% if current %}
+  <dl class="row mb-0">
+    <dt class="col-sm-4">{{ t(item.account_label_key) }}</dt><dd class="col-sm-8">{{ current.account }}</dd>
+    <dt class="col-sm-4">{{ t(item.username_label_key) }}</dt><dd class="col-sm-8">{{ current.username }}</dd>
+    <dt class="col-sm-4">{{ t("ui.integrations.password") }}</dt><dd class="col-sm-8">{{ t("ui.integrations.password_set") }}</dd>
+    <dt class="col-sm-4">{{ t("ui.integrations.version") }}</dt><dd class="col-sm-8">{{ current.version }} · {{ current.created_at | dt }} · {{ current.created_by_login }}</dd>
+    <dt class="col-sm-4">{{ t("ui.integrations.checked") }}</dt><dd class="col-sm-8">{{ current.checked_at | dt }}</dd>
+    <dt class="col-sm-4">{{ t("ui.integrations.mark") }}</dt><dd class="col-sm-8">{{ t("ui.integrations.mark." ~ current.rights_mark) }}{% if current.rights_marked_at %} · {{ current.rights_marked_at | dt }} · {{ current.rights_marked_by_login }}{% endif %}</dd>
+  </dl>
+  {% else %}
+  <p class="muted">{{ t("ui.integrations.not_set") }}</p>
+  {% endif %}
+</section>
+
+<section class="mb-4" aria-labelledby="change-title">
+  <h2 class="h5" id="change-title">{{ t("ui.integrations.change") }}</h2>
+  <p class="muted">{{ t("ui.integrations.change_intro") }}</p>
+  <form method="post" action="/admin/integrations/{{ item.key }}/credentials" autocomplete="off">
+    {{ csrf() }}
+    <div class="row g-2 mb-2">
+      <div class="col-md-4"><label class="form-label" for="account">{{ t(item.account_label_key) }}</label><input class="form-control" id="account" name="account" maxlength="64" required value="{{ current.account if current else '' }}"></div>
+      <div class="col-md-4"><label class="form-label" for="username">{{ t(item.username_label_key) }}</label><input class="form-control" id="username" name="username" maxlength="128" required value="{{ current.username if current else '' }}" autocomplete="off"></div>
+      <div class="col-md-4"><label class="form-label" for="new_password">{{ t("ui.integrations.password") }}</label><input class="form-control" id="new_password" name="new_password" type="password" maxlength="128" required autocomplete="new-password"></div>
+    </div>
+    {{ reconfirm("change") }}
+    <button class="btn btn-primary" type="submit"{% if not key_ready %} disabled{% endif %}>{{ t("ui.integrations.check_and_save") }}</button>
+  </form>
+</section>
+
+{% if current %}
+<section class="mb-4" aria-labelledby="mark-title">
+  <h2 class="h5" id="mark-title">{{ t("ui.integrations.mark") }}</h2>
+  <p class="muted">{{ t("ui.integrations.mark_intro") }}</p>
+  <form method="post" action="/admin/integrations/{{ item.key }}/mark" autocomplete="off">
+    {{ csrf() }}
+    <div class="mb-2">
+      <select class="form-select" name="mark" aria-label="{{ t('ui.integrations.mark') }}">{% for mark in marks %}<option value="{{ mark }}"{% if mark == current.rights_mark %} selected{% endif %}>{{ t("ui.integrations.mark." ~ mark) }}</option>{% endfor %}</select>
+    </div>
+    {{ reconfirm("mark") }}
+    <button class="btn btn-outline-primary" type="submit">{{ t("ui.admin.save") }}</button>
+  </form>
+</section>
+
+<section class="mb-4" aria-labelledby="remove-title">
+  <h2 class="h5" id="remove-title">{{ t("ui.integrations.remove") }}</h2>
+  <p class="muted">{{ t("ui.integrations.remove_intro") }}</p>
+  <form method="post" action="/admin/integrations/{{ item.key }}/remove" autocomplete="off">
+    {{ csrf() }}
+    {{ reconfirm("remove") }}
+    <button class="btn btn-outline-danger" type="submit">{{ t("ui.integrations.remove") }}</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="mb-4" aria-labelledby="versions-title">
+  <h2 class="h5" id="versions-title">{{ t("ui.integrations.versions") }}</h2>
+  <table class="table table-sm">
+    <thead><tr><th>{{ t("ui.integrations.version") }}</th><th>{{ t("ui.integrations.status") }}</th><th>{{ t("ui.settings.valid_from") }}</th><th>{{ t("ui.settings.author") }}</th><th>{{ t("ui.integrations.ended") }}</th></tr></thead>
+    <tbody>{% for v in versions %}<tr><td>{{ v.version }}</td><td>{{ t("ui.integrations.status." ~ v.status) }}</td><td>{{ v.created_at | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.ended_at | dt }}</td></tr>{% else %}<tr><td colspan="5" class="muted">—</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endblock %}

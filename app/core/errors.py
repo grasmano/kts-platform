@@ -43,6 +43,9 @@ class ErrorCode(StrEnum):
     NOT_A_WORKBOOK = "E1014"
     ARCHIVE_SUSPICIOUS = "E1015"
     MACROS_NOT_ALLOWED = "E1016"
+    SECRET_KEY_UNAVAILABLE = "E1017"  # noqa: S105  # an error code, not a key
+    INTEGRATION_CHECK_FAILED = "E1018"
+    INTEGRATION_NOT_SET = "E1019"
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {
@@ -63,6 +66,9 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.NOT_A_WORKBOOK: 415,
     ErrorCode.ARCHIVE_SUSPICIOUS: 422,
     ErrorCode.MACROS_NOT_ALLOWED: 422,
+    ErrorCode.SECRET_KEY_UNAVAILABLE: 503,
+    ErrorCode.INTEGRATION_CHECK_FAILED: 422,
+    ErrorCode.INTEGRATION_NOT_SET: 409,
 }
 
 

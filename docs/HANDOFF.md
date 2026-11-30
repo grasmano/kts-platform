@@ -4,6 +4,37 @@
 прочитай `AGENTS.md`, затем этот файл. Здесь только то, чего не видно из документов.
 
 ## Где мы
+- **WP4 идёт с 30.11.2026 (команда владельца). Срезы 1–3 из 5 сделаны; ревью Codex — после
+  всего WP4 (Sol по таблице; Astra — только с «да» владельца).**
+  - **Срез 1 — разделы настроек (D-63), коммит `30dc038`.** `app/core/settings_store.py`:
+    `SettingsSection`, `register_section`, `register_settings`, `add_link`, `visible_sections`,
+    `area_permissions`; целые настройки с границами; флаг `recalculates` (потребитель — WP6).
+    Экран `/admin/settings` открывается правом любого раздела (`require_any`, маркер
+    `any:settings`), показывает только доступные разделы; изменение проверяется правом раздела
+    настройки (403 в журнал). Модули регистрируют разделы: L — `settings_section.py` со ссылкой
+    `/logistics-audit/#settings` (вкладка открывается по `#settings`), SP — раздел «появится вместе
+    с модулем». Название модуля SP без «Thermex».
+  - **Срез 2 — реквизиты интеграций (D-64).** `app/core/security/secret_box.py` (`SecretBox`,
+    `KTS_SECRET_KEYS`, UTF-8); `app/core/credentials/` — модель `core.integration_credential`
+    (миграция `0006`; одна активная версия, пароль только у активной), сервис: реестр
+    `register_integration` (ссылка в разделе «Интеграции»), `check` (сбой проверяющего → E1018, в
+    лог только класс), `replace`/`remove`/`set_mark` под advisory-блокировкой, `decrypt_active`,
+    `verify_all`/`rotate_all`. Страница `/admin/integrations/{key}`
+    (`app/core/web/integration_routes.py`): смена, отметка прав, удаление — пароль и TOTP
+    (`second_factor_confirmed`), квота IP; проверка подключения после фиксации подтверждения,
+    вне блокировок; при неудаче рабочие не меняются. CLI `verify-secrets`, `rotate-secret-key`.
+    Коды E1017–E1019. Dev: `KTS_DEV_SECRET_KEYS` — постоянная переменная пользователя (README).
+  - **Срез 3 — клиент Erply.** `app/integrations/erply/`: `client.py` (`ErplyClient`: белый список
+    `get*`, сессия с обновлением за минуту до конца и один повторный вход на ошибку сессии,
+    повторы с отступом на сеть/5xx/429, квота 1002 без повтора, ничего секретного в исключениях,
+    `repr` и логе; `check_connection` — `verifyUser` + `getAllowedWarehouses`), `errors.py`
+    (E3001–E3010 и номера Erply), каталог `erply.`; `register()` из `app.main` и `app.worker`
+    регистрирует Erply в «Интеграциях». Хук `before_request` — для общего ограничителя частоты
+    (срез 4–5). Факты API — ARCHITECTURE §6.
+  - Тесты прогоняются медленно (полный прогон ≈ 12 мин, 1342+ тестов) — нагрузка машины. Прогон
+    после среза 3: 1386 прошли, 1 упал — `MemoryError` при чтении блока 1 МБ в
+    `test_linking.py::test_r057i…` (модуль L, код не менялся); отдельно файл зелёный (20/20). Похоже
+    на нехватку памяти машины в момент прогона; при повторе — смотреть память, не код.
 - **30.11.2026, после Gate 1: решения владельца D-59…D-65** (`DECISIONS.md`, раздел «Решения
   владельца 30.11.2026»). Документы обновлены: `DECISIONS.md`, `WORK_PLAN.md` (оценка 113 ч core,
   ≈116 всего), `SCOPE_V1.md`, `ACCEPTANCE_V1.md` (S18, P03, E13), `ARCHITECTURE.md` §5.5, §6, §9,

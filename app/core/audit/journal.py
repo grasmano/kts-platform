@@ -43,6 +43,14 @@ DETAIL_KEYS: Final[dict[str, frozenset[str]]] = {
     "audit.exported": frozenset({"rows", "filters"}),
     "core.mfa_secrets_checked": frozenset({"ok", "failed"}),
     "core.mfa_reset_all": frozenset({"count"}),
+    # Integration credentials (D-64): never a value, not even the account or the user name.
+    "integrations.credentials_changed": frozenset(
+        {"integration", "version", "account_changed", "username_changed", "previous_mark", "code"}
+    ),
+    "integrations.credentials_removed": frozenset({"integration", "version"}),
+    "integrations.rights_marked": frozenset({"integration", "version", "before", "after"}),
+    "core.integration_secrets_checked": frozenset({"ok", "failed"}),
+    "core.integration_secrets_rotated": frozenset({"rotated", "current"}),
 }
 
 # Allowed detail keys of module actions, per (module, action). Registered by the composition

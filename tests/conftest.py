@@ -28,6 +28,8 @@ APP_LOGIN_PASSWORD = os.environ.get("KTS_DEV_APP_DB_PASSWORD", "kts-app-dev-only
 
 # A throwaway key ring for tests only: two versions, "t2" current, "t1" readable (rotation).
 TEST_TOTP_KEYS = f"t2:{new_key()},t1:{new_key()}"
+# The same for integration credentials (D-64): a key ring of its own.
+TEST_SECRET_KEYS = f"s2:{new_key()},s1:{new_key()}"
 TEST_ORIGIN = "https://testserver"
 
 
@@ -37,6 +39,7 @@ def test_settings(**overrides: object) -> Settings:
         "environment": "test",
         "database_url": SecretStr(url),
         "totp_keys": SecretStr(TEST_TOTP_KEYS),
+        "secret_keys": SecretStr(TEST_SECRET_KEYS),
         "public_origin": TEST_ORIGIN,
     }
     values.update(overrides)
@@ -106,7 +109,8 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
             text(
                 "TRUNCATE core.job_run, core.app_user, core.user_session, core.user_role, "
                 "core.auth_token, core.recovery_code, core.login_attempt, core.rate_event, "
-                "core.audit_log, core.setting_version RESTART IDENTITY CASCADE"
+                "core.audit_log, core.setting_version, core.integration_credential "
+                "RESTART IDENTITY CASCADE"
             )
         )
     yield migrated_engine

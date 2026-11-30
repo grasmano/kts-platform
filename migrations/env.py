@@ -10,6 +10,7 @@ from sqlalchemy import Engine, text
 
 import app.core.audit.models  # registers core tables on Base.metadata
 import app.core.auth.models
+import app.core.credentials.models
 import app.core.jobs.models
 import app.modules.logistics_audit.models  # noqa: F401  (registers the module's tables)
 from app.core.db import CORE_SCHEMA, Base

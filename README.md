@@ -23,6 +23,9 @@ powershell -ExecutionPolicy Bypass -File tools/check.ps1   # all mandatory check
 
 # Once per machine: a dev-only TOTP encryption key in your shell environment (never committed)
 $env:KTS_DEV_TOTP_KEYS = "dev1:" + (.venv\Scripts\python -c "from app.core.security.totp import new_key; print(new_key())")
+# A separate key for integration credentials (Erply), kept for good in your user environment:
+# credentials saved with it cannot be read with another key (D-64). Then open a new shell.
+[Environment]::SetEnvironmentVariable("KTS_DEV_SECRET_KEYS", "dev1:" + (.venv\Scripts\python -c "from app.core.security.totp import new_key; print(new_key())"), "User")
 docker compose up -d --build              # migrate, web on http://127.0.0.1:8800, worker
 docker compose exec web python -m app.cli create-admin --login admin --name "Admin"
 ```

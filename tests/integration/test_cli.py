@@ -24,7 +24,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def cli(
-    settings: Settings, *args: str, keys: str = TEST_TOTP_KEYS
+    settings: Settings,
+    *args: str,
+    keys: str = TEST_TOTP_KEYS,
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
@@ -32,6 +35,7 @@ def cli(
         "KTS_TOTP_KEYS": keys,
         "KTS_PUBLIC_ORIGIN": TEST_ORIGIN,
         "PYTHONIOENCODING": "utf-8",
+        **(extra_env or {}),
     }
     return subprocess.run(  # noqa: S603  # the running interpreter with fixed arguments
         [sys.executable, "-m", "app.cli", *args],
@@ -159,3 +163,40 @@ def test_rotation_keeps_an_open_enrolment(settings: Settings, engine: Engine, ap
         rotated = db.get(UserSession, record_id)
         assert rotated is not None and rotated.pending_totp_key_id == "t3"
         assert service.pending_secret(rotated, KeyRing.parse(new_ring)) == secret
+
+
+def test_rotate_secret_key_reencrypts_integration_passwords(
+    settings: Settings, engine: Engine
+) -> None:
+    """D-64: the integration key rotates like the TOTP key; only counts are printed."""
+    from app.core.audit.journal import Actor
+    from app.core.credentials import service as credentials
+    from app.core.credentials.models import IntegrationCredential
+    from app.core.security.secret_box import SecretBox
+    from tests.conftest import TEST_SECRET_KEYS
+
+    marker = "Rotate-Marker-77"
+    with Session(engine) as db:
+        credentials.replace(
+            db,
+            SecretBox.parse(TEST_SECRET_KEYS),
+            Actor(user_id=None, login="test"),
+            "demo",
+            credentials.Credentials("1", "reader", marker),
+        )
+        db.commit()
+    env = {"KTS_SECRET_KEYS": f"s3:{new_key()},{TEST_SECRET_KEYS}"}
+    done = cli(settings, "rotate-secret-key", extra_env=env)
+    assert done.returncode == 0, done.stderr
+    assert "under key s3: 1" in done.stdout and marker not in done.stdout + done.stderr
+    with Session(engine) as db:
+        row = db.scalars(select(IntegrationCredential)).one()
+        assert row.key_id == "s3"
+        assert SecretBox.parse(env["KTS_SECRET_KEYS"]).decrypt(row.secret_enc or "", "s3") == marker
+    only_new = {"KTS_SECRET_KEYS": env["KTS_SECRET_KEYS"].split(",")[0]}
+    checked = cli(settings, "verify-secrets", extra_env=only_new)
+    assert checked.returncode == 0 and "decrypted: 1; failed: 0" in checked.stdout
+    wrong = cli(settings, "verify-secrets", extra_env={"KTS_SECRET_KEYS": f"s3:{new_key()}"})
+    assert wrong.returncode == 1 and "decrypted: 0; failed: 1" in wrong.stdout
+    missing = cli(settings, "verify-secrets", extra_env={"KTS_SECRET_KEYS": ""})
+    assert missing.returncode == 1
