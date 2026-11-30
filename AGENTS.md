@@ -10,7 +10,7 @@
 ## Проект в двух словах
 Единая внутренняя веб-платформа KTS на Zone VPS: общая авторизация, права, настройки и
 безопасность. В V1:
-- **Supply Planner (Thermex)** с заказами и контейнерами;
+- **Supply Planner** с заказами и контейнерами; первый производитель — Thermex, другие подключаются настройкой (D-65);
 - **Logistics Invoice Audit** — перенос `kts-logistics-auditor` как модуля.
 
 **Pricing вне V1** (D-30). Модульный монолит: FastAPI, PostgreSQL, Jinja2 и чистый JS. Erply —
