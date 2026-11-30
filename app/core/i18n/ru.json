@@ -237,5 +237,18 @@
   "ui.integrations.no_key": "Ключ шифрования реквизитов (KTS_SECRET_KEYS) не задан на сервере: сохранить реквизиты нельзя.",
   "ui.integrations.saved": "Подключение проверено, новые реквизиты сохранены.",
   "ui.integrations.mark_saved": "Отметка сохранена.",
-  "ui.integrations.removed": "Реквизиты удалены."
+  "ui.integrations.removed": "Реквизиты удалены.",
+  "ui.integrations.sync": "Синхронизация",
+  "ui.integrations.sync_intro": "Идёт по расписанию, если реквизиты заданы, синхронизация включена и стоит нужная отметка прав. Периодичность и пороги свежести —",
+  "ui.integrations.sync_settings": "в настройках.",
+  "ui.integrations.dataset": "Данные",
+  "ui.integrations.last_success": "Последняя успешная",
+  "ui.integrations.last_attempt": "Последняя попытка",
+  "ui.integrations.next_run": "Следующая",
+  "ui.integrations.stale": "устарели",
+  "ui.integrations.run.running": "идёт",
+  "ui.integrations.run.succeeded": "успешно",
+  "ui.integrations.run.failed": "ошибка",
+  "ui.integrations.run_now": "Запустить сейчас",
+  "ui.integrations.run_queued": "Синхронизация поставлена в очередь."
 }

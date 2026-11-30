@@ -23,5 +23,18 @@
   "error.E3010.message": "Erply answered with error {erply_code}.",
   "error.E3010.hint": "Try again later; if it repeats, look the number up in the Erply documentation.",
   "error.E3011.message": "Erply synchronisation does not run: the account lacks the required rights mark.",
-  "error.E3011.hint": "In development the \"development account\" mark is needed, in production \"rights checked\" (Integrations → Erply)."
+  "error.E3011.hint": "In development the \"development account\" mark is needed, in production \"rights checked\" (Integrations → Erply).",
+  "ui.dataset.catalog": "Catalogue: warehouses, brands, groups, suppliers, products",
+  "ui.dataset.stock": "Stock and reserves",
+  "ui.dataset.sales": "Sales and reserving documents",
+  "ui.dataset.purchases": "Purchase orders and receipts",
+  "ui.setting.enabled": "Erply: scheduled synchronisation",
+  "ui.setting.full_hour": "Erply: hour of the nightly full run (Tallinn, 0-23)",
+  "ui.setting.catalog_minutes": "Erply: catalogue every, min",
+  "ui.setting.stock_minutes": "Erply: stock every, min",
+  "ui.setting.sales_minutes": "Erply: sales every, min",
+  "ui.setting.purchases_minutes": "Erply: purchases every, min",
+  "ui.setting.stale_catalog_minutes": "Erply: catalogue out of date after, min",
+  "ui.setting.stale_stock_minutes": "Erply: stock out of date after, min",
+  "ui.setting.stale_documents_minutes": "Erply: documents out of date after, min"
 }

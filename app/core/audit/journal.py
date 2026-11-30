@@ -49,6 +49,7 @@ DETAIL_KEYS: Final[dict[str, frozenset[str]]] = {
     ),
     "integrations.credentials_removed": frozenset({"integration", "version"}),
     "integrations.rights_marked": frozenset({"integration", "version", "before", "after"}),
+    "integrations.sync_requested": frozenset({"integration", "dataset", "job_id"}),
     "core.integration_secrets_checked": frozenset({"ok", "failed"}),
     "core.integration_secrets_rotated": frozenset({"rotated", "current"}),
 }

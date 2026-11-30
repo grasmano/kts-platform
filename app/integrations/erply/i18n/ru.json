@@ -23,5 +23,18 @@
   "error.E3010.message": "Erply ответил ошибкой {erply_code}.",
   "error.E3010.hint": "Повторите позже; если ошибка повторяется — проверьте её номер в документации Erply.",
   "error.E3011.message": "Синхронизация Erply не запускается: у учётной записи нет нужной отметки прав.",
-  "error.E3011.hint": "В разработке нужна отметка «учётная запись разработки», в рабочей среде — «права проверены» (раздел «Интеграции → Erply»)."
+  "error.E3011.hint": "В разработке нужна отметка «учётная запись разработки», в рабочей среде — «права проверены» (раздел «Интеграции → Erply»).",
+  "ui.dataset.catalog": "Каталог: склады, бренды, группы, поставщики, товары",
+  "ui.dataset.stock": "Остатки и резервы",
+  "ui.dataset.sales": "Продажи и резервирующие документы",
+  "ui.dataset.purchases": "Заказы поставщикам и приходы",
+  "ui.setting.enabled": "Erply: синхронизация по расписанию",
+  "ui.setting.full_hour": "Erply: час ночного полного прогона (Таллин, 0–23)",
+  "ui.setting.catalog_minutes": "Erply: каталог — каждые, мин",
+  "ui.setting.stock_minutes": "Erply: остатки — каждые, мин",
+  "ui.setting.sales_minutes": "Erply: продажи — каждые, мин",
+  "ui.setting.purchases_minutes": "Erply: закупки — каждые, мин",
+  "ui.setting.stale_catalog_minutes": "Erply: каталог устарел через, мин",
+  "ui.setting.stale_stock_minutes": "Erply: остатки устарели через, мин",
+  "ui.setting.stale_documents_minutes": "Erply: документы устарели через, мин"
 }

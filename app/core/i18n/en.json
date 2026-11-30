@@ -237,5 +237,18 @@
   "ui.integrations.no_key": "The credentials encryption key (KTS_SECRET_KEYS) is not set on the server: credentials cannot be saved.",
   "ui.integrations.saved": "Connection checked, the new credentials are saved.",
   "ui.integrations.mark_saved": "Mark saved.",
-  "ui.integrations.removed": "Credentials removed."
+  "ui.integrations.removed": "Credentials removed.",
+  "ui.integrations.sync": "Synchronisation",
+  "ui.integrations.sync_intro": "Runs on schedule when credentials are set, synchronisation is on and the required rights mark is present. Periods and freshness thresholds are",
+  "ui.integrations.sync_settings": "in the settings.",
+  "ui.integrations.dataset": "Data",
+  "ui.integrations.last_success": "Last successful",
+  "ui.integrations.last_attempt": "Last attempt",
+  "ui.integrations.next_run": "Next",
+  "ui.integrations.stale": "out of date",
+  "ui.integrations.run.running": "running",
+  "ui.integrations.run.succeeded": "succeeded",
+  "ui.integrations.run.failed": "failed",
+  "ui.integrations.run_now": "Run now",
+  "ui.integrations.run_queued": "Synchronisation queued."
 }

@@ -13,8 +13,9 @@ not the account or the user name either.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Final
 
@@ -52,12 +53,30 @@ Checker = Callable[[Credentials], StrEnum | None]
 
 
 @dataclass(frozen=True)
+class DatasetStatus:
+    """State of one synchronised data set, for the integration's page (D-64, ERP-08)."""
+
+    dataset: str
+    title_key: str
+    last_success_at: datetime | None
+    last_attempt_at: datetime | None
+    last_status: str | None
+    last_error_code: str | None
+    next_at: datetime | None
+    stale: bool
+
+
+@dataclass(frozen=True)
 class Integration:
     key: str
     title_key: str
     account_label_key: str
     username_label_key: str
     checker: Checker
+    # The integration's data sets and their state; None: the integration has none.
+    status: Callable[[Session], Sequence[DatasetStatus]] | None = None
+    # Queue a run of a data set now: (session, data set, requested by) -> job id.
+    run_now: Callable[[Session, str, str], int] | None = None
 
 
 INTEGRATIONS: dict[str, Integration] = {}

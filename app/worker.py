@@ -1,8 +1,8 @@
 """Worker process: runs queued background jobs (D-07). Run: ``python -m app.worker``.
 
 Composition root for job handlers: modules register their job types here as they are delivered
-(Erply synchronisation in WP4, recalculation in WP6). Scheduling arrives with the first scheduled
-job (ERP-07, WP4).
+(Erply synchronisation in WP4, recalculation in WP6). The Erply schedule is asked about once a
+minute what is due (ERP-07); it queues nothing without credentials and the rights mark (D-59).
 
 The worker survives a database outage: every failure is logged through ``SafeFormatter``
 (without exception text), the loop pauses and retries, and abandoned ``running`` jobs are
@@ -12,21 +12,27 @@ recovered on start and again once the database answers after an error.
 import logging
 import signal
 import threading
+import time
+from collections.abc import Callable
 from types import FrameType
-from typing import Protocol
+from typing import Final, Protocol
 
 from sqlalchemy import text
 
 from app.core.config import Settings, get_settings
-from app.core.db import create_db_engine
+from app.core.db import create_db_engine, create_session_factory, session_scope
 from app.core.jobs import JobContext, JobRegistry, Worker
 from app.core.logging import configure_logging
 from app.core.security.secret_box import SecretBox
 from app.integrations import erply
+from app.integrations.erply import schedule as erply_schedule
 from app.integrations.erply.sync import jobs as erply_jobs
 from app.modules import logistics_audit, supply_planner
 
 logger = logging.getLogger(__name__)
+
+# How often the schedule is asked what is due (ERP-07).
+TICK_SECONDS: Final = 60.0
 
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
 logistics_audit.register()
@@ -61,14 +67,25 @@ def build_registry(settings: Settings | None = None) -> JobRegistry:
     return registry
 
 
-def run_loop(worker: JobWorker, stop: threading.Event, poll_seconds: float) -> None:
+def run_loop(
+    worker: JobWorker,
+    stop: threading.Event,
+    poll_seconds: float,
+    tick: Callable[[], None] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Run jobs until stopped. ``tick`` queues scheduled jobs, at most once a minute."""
     needs_recovery = True
+    last_tick: float | None = None
     while not stop.is_set():
         try:
             if needs_recovery:
                 recovered = worker.recover_abandoned()
                 needs_recovery = False
                 logger.info("worker.recovered", extra={"count": recovered})
+            if tick is not None and (last_tick is None or clock() - last_tick >= TICK_SECONDS):
+                last_tick = clock()
+                tick()
             ran = worker.run_once()
         except Exception as exc:
             # The database may be restarting: log safely, pause, recover once it answers.
@@ -93,7 +110,18 @@ def main() -> None:
     signal.signal(signal.SIGINT, request_stop)
     logger.info("worker.started")
     try:
-        run_loop(Worker(engine, build_registry(settings)), stop, settings.worker_poll_seconds)
+        factory = create_session_factory(engine)
+
+        def schedule_tick() -> None:
+            with session_scope(factory) as db:
+                erply_schedule.tick(db, settings.environment)
+
+        run_loop(
+            Worker(engine, build_registry(settings)),
+            stop,
+            settings.worker_poll_seconds,
+            schedule_tick,
+        )
     finally:
         engine.dispose()
 

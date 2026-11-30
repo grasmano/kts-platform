@@ -97,6 +97,10 @@ class CredentialsForm(FormModel):
     code: Annotated[str, Field(max_length=6)]
 
 
+class RunNowForm(FormModel):
+    dataset: Annotated[str, Field(pattern=r"^[a-z_]{1,32}$")]
+
+
 class RightsMarkForm(FormModel):
     mark: Annotated[str, Field(pattern=r"^(none|development|verified)$")]
     password: Secret

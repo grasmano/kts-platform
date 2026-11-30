@@ -15,10 +15,12 @@ CATALOG_DIR: Final = Path(__file__).resolve().parent / "i18n"
 def register() -> None:
     from app.core import i18n
     from app.core.credentials.service import Integration, register_integration
-    from app.integrations.erply import client, errors
+    from app.core.settings_store import register_settings
+    from app.integrations.erply import client, errors, schedule
 
     errors.register()
     i18n.register_catalog(errors.CATALOG_PREFIX, CATALOG_DIR)
+    register_settings(schedule.setting_definitions())
     register_integration(
         Integration(
             key="erply",
@@ -26,5 +28,7 @@ def register() -> None:
             account_label_key="erply.ui.account",
             username_label_key="erply.ui.username",
             checker=client.check_connection,
+            status=schedule.freshness,
+            run_now=schedule.run_now,
         )
     )

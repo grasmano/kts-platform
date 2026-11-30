@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Form, Path, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.core.audit import journal
 from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import CORE_INTEGRATIONS
 from app.core.credentials import service as credentials
@@ -27,7 +28,7 @@ from app.core.security.secret_box import SecretBox
 from app.core.web import pages
 from app.core.web.account_routes import second_factor_confirmed
 from app.core.web.auth_routes import IpQuota
-from app.core.web.forms import CredentialsForm, ReconfirmForm, RightsMarkForm
+from app.core.web.forms import CredentialsForm, ReconfirmForm, RightsMarkForm, RunNowForm
 
 router = APIRouter(prefix="/admin/integrations")
 
@@ -60,6 +61,7 @@ def page(
         key_ready=secret_box(request) is not None,
         environment=request.app.state.settings.environment,
         marks=[mark.value for mark in RightsMark],
+        datasets=item.status(db) if item.status is not None else [],
         error=error,
         problem=problem,
         notice=notice,
@@ -173,3 +175,33 @@ def remove_credentials(
             request, db, item, 409, problem=problem_view(request, ErrorCode.INTEGRATION_NOT_SET)
         )
     return page(request, db, item, notice="ui.integrations.removed")
+
+
+@router.post("/{key}/run")
+def run_now(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: IntegrationsAdmin,
+    key: IntegrationKey,
+    data: Annotated[RunNowForm, Form()],
+) -> Response:
+    """Queue a synchronisation of one data set now (D-64). A queued run of the same kind is
+    reused, so repeated clicks give one run."""
+    item = known(key)
+    if item is None or item.run_now is None:
+        return pages.render(request, "error.html", status_code=404, code="E1002")
+    known_sets = {row.dataset for row in item.status(db)} if item.status is not None else set()
+    if data.dataset not in known_sets:
+        return pages.render(request, "error.html", status_code=404, code="E1002")
+    job_id = item.run_now(db, data.dataset, auth.actor(request).login)
+    journal.write(
+        db,
+        auth.actor(request),
+        module="core",
+        action="integrations.sync_requested",
+        object_type="integration",
+        object_id=item.key,
+        details={"integration": item.key, "dataset": data.dataset, "job_id": job_id},
+    )
+    return page(request, db, item, notice="ui.integrations.run_queued")
