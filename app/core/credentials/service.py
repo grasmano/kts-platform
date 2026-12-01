@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.audit import journal
 from app.core.audit.journal import Actor
 from app.core.auth.permissions import CORE_INTEGRATIONS
+from app.core.config import Environment
 from app.core.credentials.models import CredentialStatus, IntegrationCredential, RightsMark
 from app.core.db import session_scope
 from app.core.errors import AppError, ErrorCode
@@ -73,8 +74,15 @@ class Integration:
     account_label_key: str
     username_label_key: str
     checker: Checker
-    # The integration's data sets and their state; None: the integration has none.
-    status: Callable[[Session], Sequence[DatasetStatus]] | None = None
+    # The integration's data sets and their state: (session, environment, key available).
+    status: Callable[[Session, Environment, bool], Sequence[DatasetStatus]] | None = None
+    # The account the stored data came from, or None while there is none: new credentials for
+    # another account are refused, the data of two accounts must not mix (review WP4).
+    bound_account: Callable[[Session], str | None] | None = None
+    # Problems of the synchronised data to show (E12): rows of text cells, no personal data.
+    problems: Callable[[Session], Sequence[Sequence[str]]] | None = None
+    # The code shown when new credentials name another account than the stored data.
+    account_change_code: StrEnum = ErrorCode.INTEGRATION_CHECK_FAILED
     # Queue a run of a data set now: (session, data set, requested by) -> job id.
     run_now: Callable[[Session, str, str], int] | None = None
 
@@ -221,12 +229,17 @@ def remove(db: Session, actor: Actor, integration: str) -> bool:
     return True
 
 
-def set_mark(db: Session, actor: Actor, integration: str, mark: RightsMark) -> bool:
-    """Set the rights mark of the active version; False when there is none."""
+def set_mark(
+    db: Session, actor: Actor, integration: str, mark: RightsMark, expected_version: int
+) -> str:
+    """Set the rights mark of the version the administrator saw: "ok", "missing" when no
+    version is active, "stale" when another version is active by now."""
     _lock(db, integration)
     row = active(db, integration)
     if row is None:
-        return False
+        return "missing"
+    if row.version != expected_version:
+        return "stale"
     before = row.rights_mark
     row.rights_mark = mark.value
     row.rights_marked_at = utc_now()
@@ -245,7 +258,7 @@ def set_mark(db: Session, actor: Actor, integration: str, mark: RightsMark) -> b
             "after": mark.value,
         },
     )
-    return True
+    return "ok"
 
 
 def decrypt_active(db: Session, box: SecretBox | None, integration: str) -> Credentials:

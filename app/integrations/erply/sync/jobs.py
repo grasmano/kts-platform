@@ -19,7 +19,8 @@ from app.core.auth.service import reserve_action
 from app.core.config import Environment
 from app.core.credentials import service as credentials
 from app.core.credentials.models import RightsMark
-from app.core.errors import AppError
+from app.core.credentials.service import Credentials
+from app.core.errors import AppError, ErrorCode
 from app.core.jobs import JobContext
 from app.core.security.secret_box import SecretBox
 from app.integrations.erply.client import ErplyClient, Transport, urllib_transport
@@ -50,6 +51,23 @@ def ready(db: Session, environment: Environment) -> bool:
     return row is not None and rights_allowed(row.rights_mark, environment)
 
 
+def load_credentials(
+    factory: sessionmaker[Session], box: SecretBox | None, environment: Environment
+) -> Credentials:
+    """The working credentials, checked and decrypted from one and the same version read once:
+    a replacement between a check and a read cannot slip unchecked credentials in (review WP4)."""
+    with factory() as db:
+        row = credentials.active(db, INTEGRATION)
+        if row is None:
+            raise AppError(ErrorCode.INTEGRATION_NOT_SET)
+        if not rights_allowed(row.rights_mark, environment):
+            raise AppError(ErplyError.RIGHTS_NOT_MARKED)
+        if box is None:
+            raise AppError(ErrorCode.SECRET_KEY_UNAVAILABLE)
+        assert row.secret_enc is not None and row.key_id is not None
+        return Credentials(row.account, row.username, box.decrypt(row.secret_enc, row.key_id))
+
+
 def throttle(
     factory: sessionmaker[Session], account: str, sleep: Callable[[float], None] = time.sleep
 ) -> Callable[[], None]:
@@ -72,10 +90,15 @@ def make_handler(
     def handler(context: JobContext) -> None:
         mode = str(context.params.get("mode", "incremental"))
         context.set_step("credentials")
-        if not ready(context.session, environment):
-            raise AppError(ErplyError.RIGHTS_NOT_MARKED)
-        working = credentials.decrypt_active(context.session, box, INTEGRATION)
+        # The job's own session stays unused until the worker marks the job done: the whole
+        # run works through short transactions of its own, so nothing sits idle in a
+        # transaction while Erply is waited on (review WP4).
         factory = sessionmaker(bind=context.session.get_bind(), expire_on_commit=False)
+        try:
+            working = load_credentials(factory, box, environment)
+        except AppError as exc:
+            engine.record_failure(factory, dataset, exc.code.value)
+            raise
         client = ErplyClient(
             working,
             transport,

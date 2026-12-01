@@ -103,5 +103,7 @@ class RunNowForm(FormModel):
 
 class RightsMarkForm(FormModel):
     mark: Annotated[str, Field(pattern=r"^(none|development|verified)$")]
+    # The version the administrator saw: the mark is refused if another one is active now.
+    version: Annotated[int, Field(ge=1, le=1_000_000)]
     password: Secret
     code: Annotated[str, Field(max_length=6)]

@@ -67,12 +67,24 @@
 </section>
 {% endif %}
 
+{% if problems %}
+<section class="mb-4" aria-labelledby="problems-title">
+  <h2 class="h5" id="problems-title">{{ t("ui.integrations.problems") }}</h2>
+  <div class="alert alert-warning" role="status">{{ t("ui.integrations.problems_intro", count=problems | length) }}</div>
+  <table class="table table-sm">
+    <thead><tr>{% for h in problem_header %}<th>{{ t(h) }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in problems[:200] %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+
 {% if current %}
 <section class="mb-4" aria-labelledby="mark-title">
   <h2 class="h5" id="mark-title">{{ t("ui.integrations.mark") }}</h2>
   <p class="muted">{{ t("ui.integrations.mark_intro") }}</p>
   <form method="post" action="/admin/integrations/{{ item.key }}/mark" autocomplete="off">
     {{ csrf() }}
+    <input type="hidden" name="version" value="{{ current.version }}">
     <div class="mb-2">
       <select class="form-select" name="mark" aria-label="{{ t('ui.integrations.mark') }}">{% for mark in marks %}<option value="{{ mark }}"{% if mark == current.rights_mark %} selected{% endif %}>{{ t("ui.integrations.mark." ~ mark) }}</option>{% endfor %}</select>
     </div>

@@ -22,8 +22,10 @@ from sqlalchemy.orm import Session
 
 from app.catalog.models import Product, Warehouse
 from app.core.db import session_scope
+from app.core.errors import AppError
 from app.core.types import utc_now
 from app.integrations.erply import allowlist as a
+from app.integrations.erply.errors import ErplyError
 from app.integrations.erply.models import StockHistory, StockState
 from app.integrations.erply.sync.engine import RunState
 
@@ -54,15 +56,15 @@ def _products(db: Session) -> dict[int, int]:
 
 def _read_answer(
     state: RunState, db: Session, records: list[dict[str, Any]], known: dict[int, int]
-) -> dict[int, tuple[Decimal, Decimal]]:
-    """Product id -> (physical, reserved) from one warehouse's answer; bad records journalled."""
+) -> tuple[dict[int, tuple[Decimal, Decimal]], set[int]]:
+    """Product id -> (physical, reserved) from one warehouse's answer, and the products named
+    with a bad value: those keep their previous state, never a restored zero (review WP4)."""
     found: dict[int, tuple[Decimal, Decimal]] = {}
+    bad: set[int] = set()
     for record in records:
         key = str(record.get("productID"))
         try:
             external = a.integer(record, "productID", required=True)
-            physical = a.decimal(record, "amountInStock") or ZERO
-            reserved = a.decimal(record, "amountReserved") or ZERO
         except a.BadValue as exc:
             state.record_error(db, key, f"bad:{exc.field}")
             continue
@@ -71,28 +73,53 @@ def _read_answer(
         if product_id is None:
             state.record_error(db, key, "unknown_product")
             continue
+        try:
+            physical = a.decimal(record, "amountInStock") or ZERO
+            reserved = a.decimal(record, "amountReserved") or ZERO
+        except a.BadValue as exc:
+            state.record_error(db, key, f"bad:{exc.field}")
+            bad.add(product_id)
+            continue
         found[product_id] = (physical, reserved)
-    return found
+    return found, bad
+
+
+def _complete(answer: dict[str, Any], records: list[dict[str, Any]]) -> None:
+    """Zeros may be restored only from a complete answer: no file link instead of records and,
+    when Erply states a total, every record (review WP4, ERP-03)."""
+    if any("reportLink" in record for record in records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    total = answer["status"].get("recordsTotal")
+    if isinstance(total, int) and total != len(records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
 
 
 def sync_stock(state: RunState) -> None:
     done: list[int] = list(state.cursor.get("stock:done", []))
-    for warehouse_id, external in _warehouses(state):
+    warehouses = _warehouses(state)
+    with state.factory() as db:
+        has_products = db.scalar(select(Product.id).where(Product.missing_since.is_(None)).limit(1))
+    if not warehouses or has_products is None:
+        # Nothing to check against: a run now would look successful without reading anything.
+        raise AppError(ErplyError.CATALOG_NOT_READY)
+    for warehouse_id, external in warehouses:
         if warehouse_id in done:
             continue
         state.set_step(f"getProductStock:{external}")
         answer = state.client.read("getProductStock", warehouseID=external, getAmountReserved=1)
         state.note_request_time(answer)
         records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
+        _complete(answer, records)
         with session_scope(state.factory) as db:
             known = _products(db)
-            found = _read_answer(state, db, records, known)
-            # Every known product: what Erply said, or a restored zero.
+            found, bad = _read_answer(state, db, records, known)
+            # Every known product: what Erply said, or a restored zero; a bad row keeps its state.
             wanted = {
                 product_id: (*found[product_id], False)
                 if product_id in found
                 else (ZERO, ZERO, True)
                 for product_id in known.values()
+                if product_id not in bad
             }
             _apply(state, db, warehouse_id, wanted)
             done.append(warehouse_id)
@@ -170,3 +197,22 @@ def _apply(
     state.count("changed", len(changed))
     state.count("checked", len(wanted))
     state.count("restored_zero", sum(1 for v in wanted.values() if v[2]))
+
+
+def warehouse_freshness(db: Session) -> dict[int, Any]:
+    """Warehouse external id -> when its stock was last read in full (review WP4).
+
+    Each warehouse is written in one transaction after its whole answer was read, so every
+    warehouse holds a consistent snapshot of its own. A failed run leaves some warehouses newer
+    than others; readers judge freshness per warehouse and block only the affected lines (D-61),
+    not the whole data set."""
+    from sqlalchemy import func
+
+    return {
+        external: checked
+        for external, checked in db.execute(
+            select(Warehouse.external_id, func.min(StockState.checked_at))
+            .join(Warehouse, Warehouse.id == StockState.warehouse_id)
+            .group_by(Warehouse.external_id)
+        )
+    }

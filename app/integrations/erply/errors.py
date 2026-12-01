@@ -25,6 +25,9 @@ class ErplyError(StrEnum):
     REQUEST_NOT_ALLOWED = "E3009"
     ERPLY_ERROR = "E3010"
     RIGHTS_NOT_MARKED = "E3011"
+    CATALOG_NOT_READY = "E3012"
+    INCOMPLETE_ANSWER = "E3013"
+    ACCOUNT_CHANGE_REFUSED = "E3014"
 
 
 HTTP_STATUS: Final[dict[StrEnum, int]] = {
@@ -39,6 +42,9 @@ HTTP_STATUS: Final[dict[StrEnum, int]] = {
     ErplyError.REQUEST_NOT_ALLOWED: 500,
     ErplyError.ERPLY_ERROR: 502,
     ErplyError.RIGHTS_NOT_MARKED: 409,
+    ErplyError.CATALOG_NOT_READY: 409,
+    ErplyError.INCOMPLETE_ANSWER: 502,
+    ErplyError.ACCOUNT_CHANGE_REFUSED: 409,
 }
 
 # Erply error number -> our code. 1050 username or password missing, 1051 login failed, 1053 no

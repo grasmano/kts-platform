@@ -12,12 +12,12 @@
   later; here are the rows as Erply gives them, with the row's delivery date (ETA, Q-06).
 """
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -43,17 +43,7 @@ def _date(record: Mapping[str, Any], field: str) -> date | None:
 
 
 def _ids(value: Any) -> list[int]:
-    """Ids of linked documents: Erply gives a list of objects with ``id`` or of numbers."""
-    found: list[int] = []
-    for item in value if isinstance(value, list) else []:
-        raw = item.get("id") if isinstance(item, Mapping) else item
-        try:
-            number = int(str(raw))
-        except ValueError:
-            continue
-        if number > 0:
-            found.append(number)
-    return found
+    return a.link_ids(value)
 
 
 def months(today: date, count: int) -> list[tuple[date, date]]:
@@ -66,23 +56,6 @@ def months(today: date, count: int) -> list[tuple[date, date]]:
         end = (date(year + (month + 1) // 12, (month + 1) % 12 + 1, 1)) - timedelta(days=1)
         ranges.append((start, min(end, today)))
     return ranges
-
-
-def _windows(state: RunState) -> list[dict[str, Any]]:
-    """Request parameters of each window of the run."""
-    if state.mode == "incremental" and state.since is not None:
-        return [{"changedSince": state.since}]
-    today = utc_now().date()
-    days = state.options.get("window_days")
-    if isinstance(days, int) and days > 0:
-        return [
-            {"dateFrom": (today - timedelta(days=days)).isoformat(), "dateTo": today.isoformat()}
-        ]
-    count = state.options.get("months", DEFAULT_MONTHS)
-    return [
-        {"dateFrom": start.isoformat(), "dateTo": end.isoformat()}
-        for start, end in months(today, count if isinstance(count, int) else DEFAULT_MONTHS)
-    ]
 
 
 def _store_document(
@@ -179,17 +152,79 @@ def _purchase_values(document: Mapping[str, Any], row: Mapping[str, Any]) -> dic
     }
 
 
-def _documents(
-    state: RunState, request: str, base: Mapping[str, Any]
-) -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    windows = _windows(state)
-    start = int(state.cursor.get(f"{request}:window", 0))
-    for index in range(start, len(windows)):
-        label = f"{request}:{index}"
-        for records in state.pages(request, {**base, **windows[index]}, PAGE, "id"):
-            yield label, records
-        state.cursor[f"{request}:window"] = index + 1
-    state.cursor.pop(f"{request}:window", None)
+def _windows(state: RunState, key: str) -> list[dict[str, Any]]:
+    """Request parameters of each window of the run, fixed when the run first computes them: a
+    resumed run continues the same windows, whatever the date is now (review WP4)."""
+    kept = state.cursor.get(f"{key}:windows")
+    if isinstance(kept, list):
+        return [dict(item) for item in kept]
+    windows: list[dict[str, Any]]
+    if state.mode == "incremental" and state.since is not None:
+        windows = [{"changedSince": state.since}]
+    else:
+        today = utc_now().date()
+        days = state.options.get("window_days")
+        if isinstance(days, int) and days > 0:
+            windows = [
+                {
+                    "dateFrom": (today - timedelta(days=days)).isoformat(),
+                    "dateTo": today.isoformat(),
+                }
+            ]
+        else:
+            count = state.options.get("months", DEFAULT_MONTHS)
+            windows = [
+                {"dateFrom": start.isoformat(), "dateTo": end.isoformat()}
+                for start, end in months(today, count if isinstance(count, int) else DEFAULT_MONTHS)
+            ]
+    state.cursor[f"{key}:windows"] = windows
+    return windows
+
+
+def _store_page(
+    state: RunState,
+    model: Any,
+    dataset: str,
+    records: list[dict[str, Any]],
+    values: Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]],
+    seen_key: str | None = None,
+) -> None:
+    """One page of documents in one transaction; the ids seen are kept with the page."""
+    with session_scope(state.factory) as db:
+        for document in records:
+
+            def apply(document: dict[str, Any] = document) -> None:
+                _store_document(state, db, model, dataset, document, values)
+
+            handle(state, db, str(document.get("id")), apply)
+        if seen_key is not None:
+            seen = set(state.cursor.get(seen_key, []))
+            seen.update(i for d in records if (i := a.integer(d, "id")) is not None)
+            state.cursor[seen_key] = sorted(seen)
+        state.save(db)
+
+
+def _close_window(
+    state: RunState, model: Any, window: Mapping[str, Any], seen_key: str, doc_type: str | None
+) -> None:
+    """After a date window was read in full: rows of documents dated in it that Erply no
+    longer returns were deleted there (a reconciliation run reads no deletion log)."""
+    seen = [int(i) for i in state.cursor.get(seen_key, [])]
+    with session_scope(state.factory) as db:
+        query = update(model).where(
+            model.source_system == "erply",
+            model.doc_date >= date.fromisoformat(window["dateFrom"]),
+            model.doc_date <= date.fromisoformat(window["dateTo"]),
+            model.removed_at.is_(None),
+        )
+        if seen:
+            query = query.where(model.document_id.not_in(seen))
+        if doc_type is not None:
+            query = query.where(model.doc_type == doc_type)
+        result = db.execute(query.values(removed_at=utc_now()))
+        state.count("removed_rows", int(getattr(result, "rowcount", 0) or 0))
+        state.cursor.pop(seen_key, None)
+        state.save(db)
 
 
 def _sync(
@@ -197,23 +232,30 @@ def _sync(
     request: str,
     dataset: str,
     model: Any,
-    table: str,
     base: Mapping[str, Any],
     values: Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]],
+    doc_type: str | None = None,
 ) -> None:
-    state.set_step(request)
-    for label, records in _documents(state, request, base):
-        state.set_step(label)
-        with session_scope(state.factory) as db:
-            for document in records:
-
-                def apply(document: dict[str, Any] = document) -> None:
-                    _store_document(state, db, model, dataset, document, values)
-
-                handle(state, db, str(document.get("id")), apply)
-            state.save(db)
-    if state.mode == "incremental" and state.since is not None:
-        _removed(state, model, table, state.since)
+    key = f"{request}:{doc_type or 'all'}"
+    windows = _windows(state, key)
+    start = int(state.cursor.get(f"{key}:window", 0))
+    for index in range(start, len(windows)):
+        window = windows[index]
+        state.set_step(f"{request}:{doc_type or 'all'}:{index}")
+        dated = "dateFrom" in window
+        seen_key = f"{key}:seen" if dated else None
+        for records in state.pages(request, {**base, **window}, PAGE, "id"):
+            _store_page(state, model, dataset, records, values, seen_key)
+        if dated and seen_key is not None:
+            _close_window(state, model, window, seen_key, doc_type)
+        state.cursor[f"{key}:window"] = index + 1
+    state.cursor.pop(f"{key}:window", None)
+    state.cursor.pop(f"{key}:windows", None)
+    days = state.options.get("window_days")
+    if isinstance(days, int) and days > 0:
+        # A reconciliation reads a window only: changes before it are still to be read from the
+        # old mark by the next incremental run.
+        state.advance_since = False
 
 
 def _removed(state: RunState, model: Any, table: str, since: int) -> None:
@@ -233,16 +275,79 @@ def _removed(state: RunState, model: Any, table: str, since: int) -> None:
             state.save(db)
 
 
+def _open_reserving_documents(db: Session) -> list[int]:
+    today = utc_now().date()
+    return sorted(
+        int(i)
+        for i in db.scalars(
+            select(SalesLine.document_id)
+            .where(
+                SalesLine.reserve_goods.is_(True),
+                SalesLine.removed_at.is_(None),
+                or_(SalesLine.invoice_state.is_(None), SalesLine.invoice_state != "CANCELLED"),
+                or_(SalesLine.reserve_until.is_(None), SalesLine.reserve_until >= today),
+            )
+            .distinct()
+        )
+    )
+
+
+def _refresh_open_reserves(state: RunState) -> None:
+    """Every run reads the open reserving documents again by id, whatever their date: an
+    unchanged reservation older than the windows is checked too (ARCHITECTURE §6, D-18). A
+    document Erply no longer returns was deleted there."""
+    if state.cursor.get("reserves:done"):
+        return
+    state.set_step("getSalesDocuments:open_reserves")
+    with state.factory() as db:
+        wanted = _open_reserving_documents(db)
+    for offset in range(int(state.cursor.get("reserves:offset", 0)), len(wanted), PAGE):
+        batch = wanted[offset : offset + PAGE]
+        answer = state.client.read(
+            "getSalesDocuments",
+            ids=",".join(str(i) for i in batch),
+            getRowsForAllInvoices=1,
+            recordsOnPage=PAGE,
+        )
+        state.note_request_time(answer)
+        records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
+        _store_page(state, SalesLine, "sales_documents", records, _sales_values)
+        returned = {i for r in records if (i := a.integer(r, "id")) is not None}
+        gone = [i for i in batch if i not in returned]
+        with session_scope(state.factory) as db:
+            if gone:
+                result = db.execute(
+                    update(SalesLine)
+                    .where(SalesLine.document_id.in_(gone), SalesLine.removed_at.is_(None))
+                    .values(removed_at=utc_now())
+                )
+                state.count("removed_rows", int(getattr(result, "rowcount", 0) or 0))
+            state.cursor["reserves:offset"] = offset + PAGE
+            state.save(db)
+    state.cursor.pop("reserves:offset", None)
+    state.cursor["reserves:done"] = True
+
+
 def sync_sales(state: RunState) -> None:
+    # Open reservations first: a document whose date moved out of the window is updated before
+    # the window looks for documents Erply no longer returns in it.
+    _refresh_open_reserves(state)
     _sync(
         state,
         "getSalesDocuments",
         "sales_documents",
         SalesLine,
-        "salesDocuments",
         {"getRowsForAllInvoices": 1},
         _sales_values,
     )
+    if state.mode == "incremental" and state.since is not None:
+        _removed(state, SalesLine, "salesDocuments", state.since)
+    with session_scope(state.factory) as db:
+        state.cursor.pop("reserves:done", None)
+        state.save(db)
+
+
+OPEN_ORDER_STATUSES: Final = "PENDING,PARTIALLY_RECEIVED,READY"
 
 
 def sync_purchases(state: RunState) -> None:
@@ -255,14 +360,28 @@ def sync_purchases(state: RunState) -> None:
             "getPurchaseDocuments",
             "purchase_documents",
             PurchaseLine,
-            "purchaseDocuments",
             {"type": kind, "getRowsForAllInvoices": 1},
             _purchase_values,
+            doc_type=kind,
         )
         done.append(kind)
         state.cursor["purchases:types"] = done
+    if state.mode == "full" and not state.cursor.get("purchases:open_done"):
+        # The nightly run checks every open order, whatever its date (ARCHITECTURE §6).
+        state.set_step("getPurchaseDocuments:open_orders")
+        for records in state.pages(
+            "getPurchaseDocuments",
+            {"type": "PRCORDER", "status": OPEN_ORDER_STATUSES, "getRowsForAllInvoices": 1},
+            PAGE,
+            "id",
+        ):
+            _store_page(state, PurchaseLine, "purchase_documents", records, _purchase_values)
+        state.cursor["purchases:open_done"] = True
+    if state.mode == "incremental" and state.since is not None:
+        _removed(state, PurchaseLine, "purchaseDocuments", state.since)
     with session_scope(state.factory) as db:
         state.cursor.pop("purchases:types", None)
+        state.cursor.pop("purchases:open_done", None)
         state.save(db)
 
 
@@ -319,4 +438,12 @@ def reserve_mismatches(db: Session) -> list[tuple[int, int, Any, Any]]:
         (int(p), int(w), r, s)
         for p, w, r, s in db.execute(joined)
         if p is not None and w is not None and r != s
+    ]
+
+
+def reserve_problems(db: Session) -> list[list[str]]:
+    """E12 on the Integrations page: product, warehouse (Erply ids), rows sum, stock reserve."""
+    return [
+        [str(product), str(warehouse), str(rows), str(stock)]
+        for product, warehouse, rows, stock in sorted(reserve_mismatches(db))
     ]

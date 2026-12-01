@@ -103,6 +103,30 @@ PACKAGE_FIELDS: Final = frozenset(
 )
 
 
+# Fields that hold links to other documents; only the ids of the linked documents are kept.
+LINK_FIELDS: Final = frozenset({"baseDocuments", "followUpDocuments", "baseToDocuments"})
+
+
+def link_ids(value: Any) -> list[int]:
+    """Ids of linked documents: Erply gives a list of objects with ``id`` or of numbers."""
+    found: list[int] = []
+    for item in value if isinstance(value, list) else []:
+        raw = item.get("id") if isinstance(item, Mapping) else item
+        try:
+            number = int(str(raw))
+        except ValueError:
+            continue
+        if number > 0:
+            found.append(number)
+    return found
+
+
+# Numbers are stored as NUMERIC(18, 6): a value that does not fit is a bad value of its record,
+# found before anything is written (review WP4).
+SCALE: Final = 6
+INTEGER_DIGITS: Final = 12
+
+
 class BadValue(ValueError):
     """A field of a record cannot be read; the record is skipped and counted (ERP-09)."""
 
@@ -118,7 +142,10 @@ def pick(dataset: str, record: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in record.items():
         if key not in allowed:
             continue
-        if key == "productPackages":
+        if key in LINK_FIELDS:
+            # Links to other documents: only their ids, never the nested object (D-19).
+            value = link_ids(value)
+        elif key == "productPackages":
             value = [
                 {k: _plain(v) for k, v in item.items() if k in PACKAGE_FIELDS}
                 for item in (value if isinstance(value, list) else [])
@@ -163,6 +190,13 @@ def decimal(record: Mapping[str, Any], field: str) -> Decimal | None:
     except InvalidOperation:
         raise BadValue(field) from None
     if not number.is_finite():
+        raise BadValue(field)
+    _sign, digits, exponent = number.as_tuple()
+    assert isinstance(exponent, int)
+    fraction = digits[exponent:] if exponent < 0 else ()
+    while fraction and fraction[-1] == 0:
+        fraction = fraction[:-1]
+    if len(fraction) > SCALE or abs(number) >= Decimal(10) ** INTEGER_DIGITS:
         raise BadValue(field)
     return number
 

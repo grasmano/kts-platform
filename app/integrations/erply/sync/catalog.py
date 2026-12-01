@@ -71,11 +71,19 @@ def _simple(
     key: str,
     values: Any,
 ) -> list[int]:
-    """Upsert a page of reference records; the external ids seen."""
+    """Upsert a page of reference records; the external ids present in the answer. A record
+    with a bad field is still present: it keeps its previous state and is never marked missing
+    (review WP4)."""
     seen: list[int] = []
     with session_scope(state.factory) as db:
         for record in records:
             raw_key = str(record.get(key))
+            try:
+                present = a.integer(record, key, required=True)
+            except a.BadValue:
+                present = None
+            if present is not None:
+                seen.append(present)
 
             def apply(record: dict[str, Any] = record) -> None:
                 external = a.integer(record, key, required=True)
@@ -91,7 +99,6 @@ def _simple(
                         **values(record),
                     },
                 )
-                seen.append(external)
                 state.count("records")
 
             handle(state, db, raw_key, apply)

@@ -201,7 +201,7 @@ def test_new_credentials_supersede_the_old_and_drop_their_password_and_mark(
         client,
         PAGE,
         f"{PAGE}/mark",
-        {"mark": "development", "password": person.password, "code": person.code()},
+        {"mark": "development", "version": "1", "password": person.password, "code": person.code()},
     )
     assert marked.status_code == 200
     assert rows(engine)[0].rights_mark == "development"
@@ -238,7 +238,7 @@ def test_every_change_needs_the_password_and_a_current_code(
         client,
         PAGE,
         f"{PAGE}/mark",
-        {"mark": "verified", "password": "wrong-one", "code": person.code()},
+        {"mark": "verified", "version": "1", "password": "wrong-one", "code": person.code()},
     )
     assert wrong_password.status_code == 401
     no_code = post_form(
@@ -307,7 +307,7 @@ def test_the_integration_pages_need_core_integrations(
     token = csrf_from(client.get("/account").text)
     for action, data in (
         ("credentials", {"account": "1", "username": "u", "new_password": FIRST}),
-        ("mark", {"mark": "verified"}),
+        ("mark", {"mark": "verified", "version": "1"}),
         ("remove", {}),
     ):
         response = client.post(

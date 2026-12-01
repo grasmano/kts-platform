@@ -256,7 +256,7 @@ def test_a_bad_record_is_skipped_and_counted_the_rest_goes_on(
         errors = db.scalars(select(SyncError).where(SyncError.sync_run_id == run_id)).all()
         assert sorted((e.record_key, e.code) for e in errors) == [
             ("2", "bad:netWeight"),
-            ("3", "bad_value"),
+            ("3", "bad:purchasePrice"),
         ]
 
 
@@ -282,7 +282,7 @@ def test_the_job_needs_the_rights_mark_for_its_environment(
         run_job()
     assert unmarked.value.code == ErplyError.RIGHTS_NOT_MARKED and erply.calls == []
     with Session(engine) as db:
-        credentials.set_mark(db, actor, "erply", RightsMark.DEVELOPMENT)
+        credentials.set_mark(db, actor, "erply", RightsMark.DEVELOPMENT, 1)
         db.commit()
     run_job()
     assert erply.calls and erply.calls[0]["request"] == "verifyUser"

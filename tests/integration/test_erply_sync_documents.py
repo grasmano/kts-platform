@@ -112,7 +112,8 @@ def test_sales_rows_are_kept_by_stable_row_without_customer_data(
 ) -> None:
     erply = DocErply()
     sync_engine.run(factory, client(erply), "sales", "full", documents.sync_sales, {"months": 2})
-    assert len(erply.windows) == 3 and all("dateFrom" in w for w in erply.windows)
+    dated = [w for w in erply.windows if "dateFrom" in w]
+    assert len(dated) == 3  # two months back and the current one; then the open reserves by id
     with Session(engine) as db:
         lines = {line.stable_row_id: line for line in db.scalars(select(SalesLine))}
         raw = db.scalars(select(RawRecord).where(RawRecord.dataset == "sales_documents")).one()

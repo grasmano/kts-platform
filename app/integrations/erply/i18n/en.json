@@ -36,5 +36,11 @@
   "ui.setting.purchases_minutes": "Erply: purchases every, min",
   "ui.setting.stale_catalog_minutes": "Erply: catalogue out of date after, min",
   "ui.setting.stale_stock_minutes": "Erply: stock out of date after, min",
-  "ui.setting.stale_documents_minutes": "Erply: documents out of date after, min"
+  "ui.setting.stale_documents_minutes": "Erply: documents out of date after, min",
+  "error.E3012.message": "Stock is not loaded: the Erply catalogue (warehouses and products) is not loaded yet.",
+  "error.E3012.hint": "Wait for a successful catalogue synchronisation.",
+  "error.E3013.message": "Erply sent an incomplete answer (not every record, or a file link instead of records).",
+  "error.E3013.hint": "The previous data is kept. Try again later; if it repeats, tell the developer.",
+  "error.E3014.message": "The Erply account cannot be changed: the platform already holds data of the previous account.",
+  "error.E3014.hint": "The user and password of the same account can be changed. Moving to another account is a separate procedure that clears the data."
 }

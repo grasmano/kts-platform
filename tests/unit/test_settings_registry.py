@@ -143,7 +143,9 @@ def test_a_whole_number_setting_accepts_numbers_within_its_bounds(raw: str, expe
     assert settings_store.validate(item, raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["0", "53", "-1", "1.5", "x", "", "１", "9" * 13])
+@pytest.mark.parametrize(
+    "raw", ["0", "53", "-1", "--1", "-", "1.5", "x", "", "１", "9" * 13, "+5", " - 1"]
+)
 def test_a_whole_number_setting_refuses_anything_else(raw: str) -> None:
     item = SettingDefinition(
         key="demo.n", title_key="x", default=1, integer=True, minimum=1, maximum=52

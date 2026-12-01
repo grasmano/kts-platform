@@ -16,6 +16,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -51,6 +52,9 @@ class RunState:
     step: str | None = None
     # Options of the job (a window in days for a reconciliation run).
     options: Mapping[str, Any] = field(default_factory=dict)
+    # False for a run that did not read every change since ``since`` (a windowed reconciliation):
+    # the next incremental run must still start from the old mark (review WP4).
+    advance_since: bool = True
 
     def count(self, name: str, by: int = 1) -> None:
         self.counts[name] = self.counts.get(name, 0) + by
@@ -178,23 +182,43 @@ def run(
             db.add(fresh)
         fresh.last_attempt_at = now
         previous = db.scalars(
-            select(SyncRun).where(SyncRun.dataset == dataset).order_by(SyncRun.id.desc()).limit(1)
+            select(SyncRun)
+            .where(SyncRun.dataset == dataset)
+            .order_by(SyncRun.id.desc())
+            .limit(1)
+            .with_for_update()
         ).first()
+        if previous is not None and previous.status == "running":
+            # One job of a type runs at a time (the worker's lock), so a run still "running"
+            # here was left by a stopped worker: close it; its committed pages are resumed.
+            previous.status = "failed"
+            previous.error_code = ErrorCode.JOB_ABANDONED.value
+            previous.finished_at = now
+        wanted = {k: v for k, v in sorted((options or {}).items())}
         cursor: dict[str, Any] = {}
         if (
             previous is not None
             and previous.status == "failed"
             and previous.mode == mode
             and previous.cursor
+            and previous.cursor.get("options", {}) == wanted
         ):
-            # Resume: the pages already done are not fetched again.
+            # Resume: the pages already committed are not fetched again. The cursor in the
+            # database holds only committed progress.
             cursor = dict(previous.cursor)
         since = fresh.erply_since if mode == "incremental" else None
         if "since" in cursor:
             since = cursor["since"]
         cursor["since"] = since
+        cursor["options"] = wanted
         record = SyncRun(
-            dataset=dataset, mode=mode, status="running", started_at=now, cursor=cursor, counts={}
+            dataset=dataset,
+            mode=mode,
+            status="running",
+            started_at=now,
+            cursor=cursor,
+            counts={},
+            account=client.account,
         )
         db.add(record)
         db.flush()
@@ -222,10 +246,12 @@ def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: 
         record.status = status
         record.finished_at = now
         record.error_code = code
-        record.counts = dict(state.counts)
         record.step = state.step
-        # A finished run leaves nothing to resume; a failed one keeps where it stopped.
-        record.cursor = dict(state.cursor) if status == "failed" else {}
+        if status == "succeeded":
+            record.counts = dict(state.counts)
+            record.cursor = {}
+        # A failed run keeps the cursor and counts of its last committed page, as the database
+        # has them: progress held only in memory was never saved and must be read again.
         fresh = db.get(DatasetFreshness, state.dataset, with_for_update=True)
         assert fresh is not None
         fresh.last_status = status
@@ -233,7 +259,33 @@ def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: 
         if status == "succeeded":
             fresh.last_success_at = now
             request_time = state.cursor.get("request_time")
-            if isinstance(request_time, int):
+            if isinstance(request_time, int) and state.advance_since:
                 fresh.erply_since = request_time
             if state.mode == "full":
                 fresh.last_full_at = now
+
+
+def record_failure(
+    factory: sessionmaker[Session], dataset: str, code: str, now: datetime | None = None
+) -> None:
+    """A run that could not start (no key, no rights mark): the attempt and its code are shown
+    like any failed run, so the page and the schedule see it (review WP4)."""
+    now = now or utc_now()
+    with session_scope(factory) as db:
+        fresh = db.get(DatasetFreshness, dataset, with_for_update=True)
+        if fresh is None:
+            fresh = DatasetFreshness(dataset=dataset)
+            db.add(fresh)
+        fresh.last_attempt_at = now
+        fresh.last_status = "failed"
+        fresh.last_error_code = code
+
+
+def bound_account(db: Session) -> str | None:
+    """The Erply account the stored data came from: the account of the latest run."""
+    return db.scalar(
+        select(SyncRun.account)
+        .where(SyncRun.account.is_not(None))
+        .order_by(SyncRun.id.desc())
+        .limit(1)
+    )

@@ -250,5 +250,12 @@
   "ui.integrations.run.succeeded": "успешно",
   "ui.integrations.run.failed": "ошибка",
   "ui.integrations.run_now": "Запустить сейчас",
-  "ui.integrations.run_queued": "Синхронизация поставлена в очередь."
+  "ui.integrations.run_queued": "Синхронизация поставлена в очередь.",
+  "ui.integrations.version_changed": "Реквизиты заменили после открытия страницы: отметка не сохранена. Проверьте права новой версии и поставьте отметку снова.",
+  "ui.integrations.problems": "Расхождения данных",
+  "ui.integrations.problems_intro": "Сумма открытых строк резерва не совпадает с резервом в остатках Erply: {count}. Правило, какие документы резервируют, — допущение до ответа KTS (Q-04).",
+  "ui.integrations.problem.product": "Товар (ID Erply)",
+  "ui.integrations.problem.warehouse": "Склад (ID Erply)",
+  "ui.integrations.problem.rows": "Строки резерва",
+  "ui.integrations.problem.stock": "Резерв в остатках"
 }

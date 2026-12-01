@@ -61,11 +61,24 @@ def page(
         key_ready=secret_box(request) is not None,
         environment=request.app.state.settings.environment,
         marks=[mark.value for mark in RightsMark],
-        datasets=item.status(db) if item.status is not None else [],
+        datasets=item.status(db, environment_of(request), secret_box(request) is not None)
+        if item.status is not None
+        else [],
+        problems=item.problems(db) if item.problems is not None else [],
+        problem_header=(
+            "ui.integrations.problem.product",
+            "ui.integrations.problem.warehouse",
+            "ui.integrations.problem.rows",
+            "ui.integrations.problem.stock",
+        ),
         error=error,
         problem=problem,
         notice=notice,
     )
+
+
+def environment_of(request: Request) -> Any:
+    return request.app.state.settings.environment
 
 
 def problem_view(request: Request, code: Any) -> ErrorView:
@@ -114,14 +127,18 @@ def change_credentials(
         # Nothing can be saved without the key: the administrator's attempt is not spent.
         problem = problem_view(request, ErrorCode.SECRET_KEY_UNAVAILABLE)
         return page(request, db, item, 503, problem=problem)
+    candidate = credentials.Credentials(
+        account=data.account.strip(), username=data.username.strip(), password=data.new_password
+    )
+    bound = item.bound_account(db) if item.bound_account is not None else None
+    if bound is not None and bound != candidate.account:
+        # Data of two accounts must not mix (review WP4); the attempt is not spent.
+        return page(request, db, item, 409, problem=problem_view(request, item.account_change_code))
     ok, status, error = reconfirmed(request, db, auth, quota, data.password, data.code)
     if not ok:
         return page(request, db, item, status, error=error)
     # The re-confirmation is kept, and the user row released, before the network is waited on.
     db.commit()
-    candidate = credentials.Credentials(
-        account=data.account.strip(), username=data.username.strip(), password=data.new_password
-    )
     failed = credentials.check(item, candidate)
     actor = auth.actor(request)
     if failed is not None:
@@ -147,10 +164,17 @@ def change_mark(
     ok, status, error = reconfirmed(request, db, auth, quota, data.password, data.code)
     if not ok:
         return page(request, db, item, status, error=error)
-    if not credentials.set_mark(db, auth.actor(request), item.key, RightsMark(data.mark)):
+    outcome = credentials.set_mark(
+        db, auth.actor(request), item.key, RightsMark(data.mark), data.version
+    )
+    if outcome == "missing":
         return page(
             request, db, item, 409, problem=problem_view(request, ErrorCode.INTEGRATION_NOT_SET)
         )
+    if outcome == "stale":
+        # The credentials were replaced after the form was opened: the mark would land on a
+        # version nobody checked (review WP4).
+        return page(request, db, item, 409, error="ui.integrations.version_changed")
     return page(request, db, item, notice="ui.integrations.mark_saved")
 
 
@@ -191,7 +215,11 @@ def run_now(
     item = known(key)
     if item is None or item.run_now is None:
         return pages.render(request, "error.html", status_code=404, code="E1002")
-    known_sets = {row.dataset for row in item.status(db)} if item.status is not None else set()
+    known_sets = (
+        {row.dataset for row in item.status(db, environment_of(request), True)}
+        if item.status is not None
+        else set()
+    )
     if data.dataset not in known_sets:
         return pages.render(request, "error.html", status_code=404, code="E1002")
     job_id = item.run_now(db, data.dataset, auth.actor(request).login)

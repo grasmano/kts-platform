@@ -39,7 +39,7 @@ def credentials_with(engine: Engine, mark: RightsMark | None) -> None:
             credentials.Credentials("123456", "reader", "pw"),
         )
         if mark is not None:
-            credentials.set_mark(db, ACTOR, "erply", mark)
+            credentials.set_mark(db, ACTOR, "erply", mark, 1)
         db.commit()
 
 
@@ -66,10 +66,11 @@ def test_nothing_is_queued_without_credentials_the_mark_or_when_switched_off(
     credentials_with(engine, None)
     assert due(engine) == {}
     with Session(engine) as db:
-        credentials.set_mark(db, ACTOR, "erply", RightsMark.DEVELOPMENT)
+        credentials.set_mark(db, ACTOR, "erply", RightsMark.DEVELOPMENT, 1)
         db.commit()
     assert due(engine, "prod") == {}  # production needs "verified" (D-59)
-    assert set(due(engine)) == {"erply.catalog", "erply.stock", "erply.sales", "erply.purchases"}
+    # Stock waits for the first successful catalogue: it is read against it (review WP4).
+    assert set(due(engine)) == {"erply.catalog", "erply.sales", "erply.purchases"}
     with Session(engine) as db:
         settings_store.change(db, ACTOR, "integrations.erply.enabled", "off", None)
         db.commit()
@@ -109,7 +110,7 @@ def test_a_queued_or_running_job_is_not_queued_again(engine: Engine) -> None:
         again = schedule.tick(db, "dev", NOW)
         db.commit()
         jobs = db.scalars(select(JobRun)).all()
-    assert len(ids) == 4 and again == [] and len(jobs) == 4
+    assert len(ids) == 3 and again == [] and len(jobs) == 3
     assert all(job.requested_by == "schedule" for job in jobs)
 
 
@@ -129,10 +130,11 @@ def test_periods_and_thresholds_come_from_settings(engine: Engine) -> None:
         settings_store.change(db, ACTOR, "integrations.erply.stock_minutes", "15", None)
         settings_store.change(db, ACTOR, "integrations.erply.stale_stock_minutes", "20", None)
         db.commit()
-        state = {row.dataset: row for row in schedule.freshness(db, NOW)}
+        state = {row.dataset: row for row in schedule.freshness(db, "dev", True, NOW)}
     assert set(due(engine)) == {"erply.stock"}
     assert state["stock"].stale and not state["sales"].stale
-    assert state["stock"].next_at == recent + timedelta(minutes=15)
+    assert state["stock"].next_at == NOW  # overdue: due now
+    assert state["sales"].next_at == recent + timedelta(minutes=60)
 
 
 def test_the_integration_page_shows_state_and_runs_a_data_set_now(

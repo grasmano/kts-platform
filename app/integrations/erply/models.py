@@ -66,6 +66,8 @@ class SyncRun(Base):
     error_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
     counts: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict)
     cursor: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # The Erply account the run read from: the data must not mix two accounts.
+    account: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class SyncError(Base):

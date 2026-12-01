@@ -250,5 +250,12 @@
   "ui.integrations.run.succeeded": "succeeded",
   "ui.integrations.run.failed": "failed",
   "ui.integrations.run_now": "Run now",
-  "ui.integrations.run_queued": "Synchronisation queued."
+  "ui.integrations.run_queued": "Synchronisation queued.",
+  "ui.integrations.version_changed": "The credentials were replaced after the page was opened: the mark was not saved. Check the rights of the new version and set the mark again.",
+  "ui.integrations.problems": "Data discrepancies",
+  "ui.integrations.problems_intro": "The sum of open reserving rows does not match the reserve in Erply stock: {count}. Which documents reserve is an assumption until KTS answers (Q-04).",
+  "ui.integrations.problem.product": "Product (Erply ID)",
+  "ui.integrations.problem.warehouse": "Warehouse (Erply ID)",
+  "ui.integrations.problem.rows": "Reserving rows",
+  "ui.integrations.problem.stock": "Reserve in stock"
 }

@@ -12,6 +12,7 @@ visible. Security limits (session lifetimes, lockout) are deliberately not setti
 fixed by SECURITY_BASELINE and cannot be weakened from the interface.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -68,6 +69,9 @@ class SettingDefinition:
     maximum: int | None = None
     # A change makes the planning results out of date and queues a recalculation (D-62).
     recalculates: bool = False
+
+
+WHOLE_NUMBER = re.compile(r"-?[0-9]{1,12}")
 
 
 class InvalidSettingValue(ValueError):
@@ -189,7 +193,8 @@ def validate(item: SettingDefinition, raw: str) -> Any:
     if item.choices and value not in item.choices:
         raise InvalidSettingValue(item.key)
     if item.integer:
-        if not value.isascii() or not value.lstrip("-").isdigit() or len(value) > 12:
+        # One optional minus, then 1-12 ASCII digits ("--1" is refused here, not by int()).
+        if not WHOLE_NUMBER.fullmatch(value):
             raise InvalidSettingValue(item.key)
         number = int(value)
         if item.minimum is not None and number < item.minimum:

@@ -17,6 +17,7 @@ def register() -> None:
     from app.core.credentials.service import Integration, register_integration
     from app.core.settings_store import register_settings
     from app.integrations.erply import client, errors, schedule
+    from app.integrations.erply.sync import documents, engine
 
     errors.register()
     i18n.register_catalog(errors.CATALOG_PREFIX, CATALOG_DIR)
@@ -30,5 +31,8 @@ def register() -> None:
             checker=client.check_connection,
             status=schedule.freshness,
             run_now=schedule.run_now,
+            bound_account=engine.bound_account,
+            problems=documents.reserve_problems,
+            account_change_code=errors.ErplyError.ACCOUNT_CHANGE_REFUSED,
         )
     )

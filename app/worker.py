@@ -111,10 +111,11 @@ def main() -> None:
     logger.info("worker.started")
     try:
         factory = create_session_factory(engine)
+        key_ready = bool(settings.secret_keys and settings.secret_keys.get_secret_value().strip())
 
         def schedule_tick() -> None:
             with session_scope(factory) as db:
-                erply_schedule.tick(db, settings.environment)
+                erply_schedule.tick(db, settings.environment, key_ready=key_ready)
 
         run_loop(
             Worker(engine, build_registry(settings)),
