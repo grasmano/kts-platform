@@ -17,6 +17,7 @@ Facts about the API (session default 3600 s, at most 86400; quota 2000 an hour; 
 are from learn-api.erply.com, read 30.11.2026.
 """
 
+import http.client
 import json
 import logging
 import ssl
@@ -78,8 +79,10 @@ def urllib_transport(url: str, body: bytes, timeout: float) -> tuple[int, bytes]
             return int(response.status), response.read()
     except urllib.error.HTTPError as exc:
         return int(exc.code), b""
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        # The exception text may name the host; only its class is kept.
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        # HTTPException: an answer cut off while read (IncompleteRead, met on the first real
+        # account) or a broken status line - a network failure, retried like the others.
+        # The exception text may name the host or hold the partial body; only its class is kept.
         raise TransportFailed(type(exc).__name__) from None
 
 

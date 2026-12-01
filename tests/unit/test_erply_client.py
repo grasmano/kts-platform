@@ -188,3 +188,31 @@ def test_no_secret_reaches_errors_repr_or_the_log(caplog: pytest.LogCaptureFixtu
     texts = [str(failed.value), repr(failed.value.params), repr(erply), caplog.text]
     for text in texts:
         assert PASSWORD not in text and SESSION not in text and "api-reader" not in text
+
+
+def test_an_answer_cut_off_while_read_is_a_network_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Met on the first real account: Erply closed a chunked answer midway. Retried like any
+    network failure; neither the partial body nor the host reaches the error."""
+    import http.client
+    import urllib.request
+
+    from app.integrations.erply import client as client_module
+
+    class CutOff:
+        status = 200
+
+        def __enter__(self) -> "CutOff":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            raise http.client.IncompleteRead(b'{"secret-part": 1', 4096)
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: CutOff())
+    with pytest.raises(TransportFailed) as failed:
+        client_module.urllib_transport("https://123456.erply.com/api/", b"", 1.0)
+    assert str(failed.value) == "IncompleteRead"
