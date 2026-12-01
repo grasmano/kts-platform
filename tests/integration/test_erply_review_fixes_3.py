@@ -62,6 +62,29 @@ def run(
     return sync_engine.run(factory, erply_client(erply), dataset, mode, work, options)
 
 
+def old_open_order(engine: Engine) -> None:
+    """A PRCORDER of 2020, still open locally: outside every date window, whatever today is."""
+    from datetime import date
+
+    with Session(engine) as db:
+        db.add(
+            PurchaseLine(
+                source_system="erply",
+                document_id=500,
+                stable_row_id=1,
+                doc_type="PRCORDER",
+                doc_date=date(2020, 1, 15),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=Decimal(40),
+                status="PENDING",
+                delivery_date=date(2020, 3, 1),
+                base_documents=[],
+            )
+        )
+        db.commit()
+
+
 # --- credentials and accounts
 
 
@@ -194,8 +217,7 @@ def test_an_old_open_reservation_outside_every_window_is_stored(
 def test_an_incomplete_answer_by_id_removes_nothing(
     engine: Engine, factory: sessionmaker[Session]
 ) -> None:
-    erply = DocErply()
-    run(factory, erply, "purchases", "full", {"months": 1})
+    old_open_order(engine)
 
     class Incomplete(DocErply):
         def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
@@ -205,9 +227,11 @@ def test_an_incomplete_answer_by_id_removes_nothing(
                 return ok([])
             return super().answer(request, sent)
 
+    incomplete = Incomplete()
     with pytest.raises(AppError) as refused:
-        run(factory, Incomplete(), "purchases", "full", {"window_days": 35})
+        run(factory, incomplete, "purchases", "full", {"window_days": 35})
     assert refused.value.code == ErplyError.INCOMPLETE_ANSWER
+    assert any("ids" in c for c in incomplete.calls)  # the re-read by id did happen
     with Session(engine) as db:
         line = db.scalars(select(PurchaseLine)).one()
     assert line.removed_at is None and line.delivery_date is not None

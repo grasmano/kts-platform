@@ -54,7 +54,9 @@ def due(
 
 def freshness_row(engine: Engine, dataset: str, **values: object) -> None:
     with Session(engine) as db:
-        row = db.get(DatasetFreshness, dataset) or DatasetFreshness(dataset=dataset)
+        row = db.get(DatasetFreshness, dataset) or DatasetFreshness(
+            account="123456", dataset=dataset
+        )
         for key, value in values.items():
             setattr(row, key, value)
         db.add(row)

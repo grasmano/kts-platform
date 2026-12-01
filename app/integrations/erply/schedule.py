@@ -149,9 +149,8 @@ def _plan_next(
             return None  # stock is read against the catalogue (review WP4)
     last_full = fresh.last_full_at if fresh else None
     last_attempt = fresh.last_attempt_at if fresh else None
-    working = credentials.active(db, jobs.INTEGRATION)
-    if fresh is not None and working is not None and fresh.account not in (None, working.account):
-        last_full = None  # marks of another account: the new one starts with a full load
+    if not _owned(db, fresh):
+        last_full = None  # marks of another or no known account: a full load first
     nightly = _nightly_start(now, int(_setting(db, "full_hour")))
     next_nightly = nightly + timedelta(days=1)
     params: dict[str, Any]
@@ -176,6 +175,14 @@ def _plan_next(
     if pause_until is not None:
         when = max(when, pause_until)
     return when, params
+
+
+def _owned(db: Session, fresh: DatasetFreshness | None) -> bool:
+    """Whether the data set's marks belong to the working account."""
+    if fresh is None:
+        return True
+    working = credentials.active(db, jobs.INTEGRATION)
+    return working is not None and fresh.account == working.account
 
 
 def blocked(db: Session, environment: Environment, key_ids: frozenset[str]) -> str | None:
@@ -252,7 +259,8 @@ def freshness(
     rows: list[DatasetStatus] = []
     for plan in PLANS:
         fresh = db.get(DatasetFreshness, plan.dataset)
-        success = fresh.last_success_at if fresh else None
+        # Marks of another or no known account are not this account's freshness (review WP4).
+        success = fresh.last_success_at if fresh is not None and _owned(db, fresh) else None
         threshold = timedelta(minutes=int(_setting(db, plan.stale_setting)))
         queue = _queue_state(db, f"erply.{plan.dataset}")
         planned = _plan_next(db, plan, now, pause_until) if active and queue is None else None

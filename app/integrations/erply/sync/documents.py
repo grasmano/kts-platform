@@ -256,7 +256,12 @@ def _sync(
         for records in state.pages(request, {**base, **window}, PAGE, "id"):
             _store_page(state, model, dataset, records, values, seen_key)
         if dated and seen_key is not None:
-            _close_window(state, model, window, seen_key, doc_type)
+            if state.paging_complete:
+                _close_window(state, model, window, seen_key, doc_type)
+            else:
+                # The window was not read to its end: no absence is concluded (review WP4).
+                state.cursor.pop(seen_key, None)
+                state.count("windows_not_closed")
         state.cursor[f"{key}:window"] = index + 1
     state.cursor.pop(f"{key}:window", None)
     state.cursor.pop(f"{key}:windows", None)

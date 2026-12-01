@@ -80,9 +80,11 @@ def complete_records(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
     if any("reportLink" in record for record in records):
         raise AppError(ErplyError.INCOMPLETE_ANSWER)
     for stated_field in ("recordsTotal", "recordsInResponse"):
-        stated_value = answer["status"].get(stated_field)
-        if stated_value is None:
+        if stated_field not in answer["status"]:
             continue
+        stated_value = answer["status"][stated_field]
+        if stated_value is None:
+            raise AppError(ErplyError.INCOMPLETE_ANSWER)
         try:
             stated = int(str(stated_value))
         except ValueError:
@@ -113,6 +115,8 @@ class RunState:
     advance_since: bool = True
     # Counters of the record being handled: kept only if its savepoint survives (review WP4).
     _pending: dict[str, int] | None = None
+    # Whether the last paging reached its natural end (not a page Erply repeated whole).
+    paging_complete: bool = True
 
     def count(self, name: str, by: int = 1) -> None:
         target = self._pending if self._pending is not None else self.counts
@@ -174,6 +178,7 @@ class RunState:
         page = int(self.cursor.get(f"{request}:page", 1))
         seen: set[Any] = set()
         previous: str | None = None
+        self.paging_complete = True
         while True:
             answer = self.client.read(
                 request, recordsOnPage=page_size, pageNo=page, **dict(parameters)
@@ -187,6 +192,8 @@ class RunState:
             ).hexdigest()
             if records and fingerprint == previous:
                 self.cursor.pop(f"{request}:page", None)
+                # Erply ignored paging: what lies beyond this page is unknown (review WP4).
+                self.paging_complete = False
                 return
             previous = fingerprint
             fresh = [r for r in records if _dedup_key(r.get(key)) not in seen]
@@ -220,25 +227,30 @@ Work = Callable[[RunState], None]
 
 def handle(state: RunState, db: Session, key: str, action: Callable[[], None]) -> None:
     """One record: a bad value is journalled and skipped (ERP-09). Its counters count only if
-    its savepoint survived."""
+    its savepoint survived; a rolled-back record counts only as an error (review WP4)."""
     state._pending = {}
     try:
         with db.begin_nested():
             action()
-        for name, by in state._pending.items():
-            state.counts[name] = state.counts.get(name, 0) + by
-    except BadValue as exc:
-        state.record_error(db, key, f"bad:{exc.field}")
-    except (ValueError, TypeError):
-        state.record_error(db, key, "bad_value")
-    except StatementError as exc:
-        # A value the column type refuses (StrictNumeric: too many digits); a database failure
-        # is not a bad record and goes on up.
-        if isinstance(exc, DBAPIError) or not isinstance(exc.orig, (ValueError, TypeError)):
+    except (ValueError, TypeError, StatementError) as exc:
+        state._pending = None  # the record's own counters went with its savepoint
+        if isinstance(exc, BadValue):
+            state.record_error(db, key, f"bad:{exc.field}")
+        elif isinstance(exc, StatementError) and (
+            # A value the column type refuses (StrictNumeric: too many digits) is a bad record;
+            # a database failure is not, and goes on up.
+            isinstance(exc, DBAPIError) or not isinstance(exc.orig, (ValueError, TypeError))
+        ):
             raise
-        state.record_error(db, key, "bad_value")
-    finally:
-        state._pending = None
+        else:
+            state.record_error(db, key, "bad_value")
+        return
+    except BaseException:
+        state._pending = None  # any other failure ends the page; no counters linger
+        raise
+    pending, state._pending = state._pending, None
+    for name, by in pending.items():
+        state.counts[name] = state.counts.get(name, 0) + by
 
 
 def quota_until(db: Session, account: str) -> datetime | None:
@@ -325,13 +337,18 @@ def _start(
         if fresh is None:
             fresh = DatasetFreshness(dataset=dataset)
             db.add(fresh)
-        if fresh.account is not None and fresh.account != client.account:
-            # Another account's marks say nothing about this one: its first run loads in full
-            # (review WP4). The change of account itself is allowed only without stored data.
+        if fresh.account != client.account:
+            # Marks of another account, or of no confirmed owner (kept from before migration
+            # 0012), say nothing about this one: its first run loads in full (review WP4). The
+            # change of account itself is allowed only without stored data.
             fresh.erply_since = None
             fresh.last_full_at = None
             fresh.last_success_at = None
         fresh.account = client.account
+        if fresh.last_full_at is None and "window_days" in wanted:
+            # A reconciliation queued before the marks were reset (another account): without a
+            # full load of this account there is nothing to reconcile, so it loads in full.
+            del wanted["window_days"]
         fresh.last_attempt_at = now
         running = db.scalars(
             select(SyncRun)

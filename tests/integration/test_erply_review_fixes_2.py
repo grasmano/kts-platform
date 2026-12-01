@@ -135,7 +135,11 @@ def test_a_resumed_reconciliation_keeps_the_incremental_mark(
 ) -> None:
     erply = DocErply()
     with Session(engine) as db:
-        db.add(DatasetFreshness(dataset="purchases", erply_since=1_700_000_000))
+        db.add(
+            DatasetFreshness(
+                account="123456", dataset="purchases", erply_since=1_700_000_000, last_full_at=NOW
+            )
+        )
         db.add(
             SyncRun(
                 dataset="purchases",

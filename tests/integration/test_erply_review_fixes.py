@@ -385,6 +385,7 @@ def test_no_schedule_without_the_key_and_a_pause_after_failures_and_the_quota(
         # A run that began at 07:00 and failed at 07:55: the pause counts from its end.
         db.add(
             DatasetFreshness(
+                account="123456",
                 dataset="sales",
                 last_status="failed",
                 last_error_code="E3008",
@@ -410,6 +411,7 @@ def test_the_next_run_shows_the_nightly_run_when_it_comes_first(engine: Engine) 
     with Session(engine) as db:
         db.add(
             DatasetFreshness(
+                account="123456",
                 dataset="catalog",
                 last_status="succeeded",
                 last_attempt_at=late - timedelta(minutes=30),

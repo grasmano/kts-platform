@@ -1,6 +1,7 @@
 """Findings of the WP4 verification review, cycle 3 (docs/reviews/2026-12-01-wp4-verify-3.md)."""
 
 import threading
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -78,6 +79,29 @@ def waiting_on_advisory_locks(engine: Engine) -> int:
             ).scalar()
             or 0
         )
+
+
+def old_open_order(engine: Engine) -> None:
+    """A PRCORDER of 2020, still open locally: outside every date window, whatever today is."""
+    from datetime import date
+
+    with Session(engine) as db:
+        db.add(
+            PurchaseLine(
+                source_system="erply",
+                document_id=500,
+                stable_row_id=1,
+                doc_type="PRCORDER",
+                doc_date=date(2020, 1, 15),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=Decimal(40),
+                status="PENDING",
+                delivery_date=date(2020, 3, 1),
+                base_documents=[],
+            )
+        )
+        db.commit()
 
 
 # --- accounts
@@ -216,9 +240,8 @@ def test_a_new_account_starts_with_a_full_load_not_the_old_marks(
 def test_an_unreadable_id_in_a_reread_removes_nothing(
     engine: Engine, factory: sessionmaker[Session]
 ) -> None:
-    erply = DocErply()
-    run(factory, erply, "purchases", "full", {"months": 1})
-    damaged = dict(erply.purchases["PRCORDER"][0], id=None)
+    old_open_order(engine)
+    damaged = dict(DocErply().purchases["PRCORDER"][0], id=None)
 
     class Damaged(DocErply):
         def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
@@ -228,7 +251,9 @@ def test_an_unreadable_id_in_a_reread_removes_nothing(
                 return ok([])
             return super().answer(request, sent)
 
-    run(factory, Damaged(), "purchases", "full", {"window_days": 35})
+    fake = Damaged()
+    run(factory, fake, "purchases", "full", {"window_days": 35})
+    assert any("ids" in c for c in fake.calls)
     with Session(engine) as db:
         line = db.scalars(select(PurchaseLine)).one()
     assert line.removed_at is None
@@ -237,8 +262,7 @@ def test_an_unreadable_id_in_a_reread_removes_nothing(
 def test_a_stated_number_in_response_must_match(
     engine: Engine, factory: sessionmaker[Session]
 ) -> None:
-    erply = DocErply()
-    run(factory, erply, "purchases", "full", {"months": 1})
+    old_open_order(engine)
 
     class Contradicting(DocErply):
         def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
@@ -250,8 +274,10 @@ def test_a_stated_number_in_response_must_match(
                 return ok([])
             return super().answer(request, sent)
 
+    contradicting = Contradicting()
     with pytest.raises(AppError) as refused:
-        run(factory, Contradicting(), "purchases", "full", {"window_days": 35})
+        run(factory, contradicting, "purchases", "full", {"window_days": 35})
+    assert any("ids" in c for c in contradicting.calls)
     assert refused.value.code == ErplyError.INCOMPLETE_ANSWER
     with Session(engine) as db:
         assert db.scalars(select(PurchaseLine)).one().removed_at is None
