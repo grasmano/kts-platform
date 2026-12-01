@@ -21,10 +21,11 @@ docker compose up -d --wait postgres      # dev database and the kts_test databa
 .venv\Scripts\python -m pytest            # database tests fail, not skip, without it
 powershell -ExecutionPolicy Bypass -File tools/check.ps1   # all mandatory checks, as in CI
 
-# Once per machine: a dev-only TOTP encryption key in your shell environment (never committed)
-$env:KTS_DEV_TOTP_KEYS = "dev1:" + (.venv\Scripts\python -c "from app.core.security.totp import new_key; print(new_key())")
-# A separate key for integration credentials (Erply), kept for good in your user environment:
-# credentials saved with it cannot be read with another key (D-64). Then open a new shell.
+# Once per machine: two dev-only keys, kept for good in your user environment (never committed).
+# Without the TOTP key the web container stops at start. Data saved with a key cannot be read with
+# another one: second factors (TOTP key) and integration credentials (D-64). Skip a line whose
+# variable is already set, then open a new shell (in VS Code: restart VS Code).
+[Environment]::SetEnvironmentVariable("KTS_DEV_TOTP_KEYS", "dev1:" + (.venv\Scripts\python -c "from app.core.security.totp import new_key; print(new_key())"), "User")
 [Environment]::SetEnvironmentVariable("KTS_DEV_SECRET_KEYS", "dev1:" + (.venv\Scripts\python -c "from app.core.security.totp import new_key; print(new_key())"), "User")
 docker compose up -d --build              # migrate, web on http://127.0.0.1:8800, worker
 docker compose exec web python -m app.cli create-admin --login admin --name "Admin"
