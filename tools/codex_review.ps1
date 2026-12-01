@@ -10,9 +10,9 @@
      secret-like content. Only paths are reported, never content.
   3. Snapshot Git history: baseline commit = -Base ref (default HEAD; empty when the repository has
      no commits); working tree = current files. Codex reviews the resulting uncommitted diff.
-  4. Takes the project-wide lock .codex/review.lock (one review at a time; refused while another
-     live process holds it), then runs pre-review tests when application code exists
-     (pyproject.toml); red tests stop the review.
+  4. Holds the project-wide lock .codex/review.lock for the whole run (one review at a time; a
+     second run is refused while the first is open), then runs pre-review tests when application
+     code exists (pyproject.toml); red tests stop the review. -DryRun runs no tests, takes no lock.
   5. Runs `codex exec review` with an explicit model and effort, read-only sandbox, without the
      user's Codex config (no plugins or MCP servers), ephemeral session.
   6. Saves the result to docs/reviews/<date>-<label>.md and prints VERDICT=... and RESULT_PATH=....
@@ -139,40 +139,37 @@ if ($suspicious.Count -gt 0) {
 
 # ---------------------------------------------------------------- one review at a time
 # Two sessions once ran the same verification cycle in parallel and got different verdicts; the
-# pre-review tests also share one test database. The lock is created atomically and names the
-# process holding it; a lock of a process that no longer runs is taken over.
+# pre-review tests also share one test database. The lock is an open handle on .codex/review.lock
+# held for the whole run: Windows refuses a second write handle while it is open and closes it
+# when the process ends, so there is no stale lock to take over and nothing is ever deleted. A dry
+# run (snapshot check only) runs no tests and takes no lock.
 $lockPath = Join-Path $projectRoot ".codex\review.lock"
-$lockHeld = $false
-function Release-ReviewLock {
-    if ($script:lockHeld -and (Test-Path -LiteralPath $lockPath)) {
-        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
-    }
-    $script:lockHeld = $false
-}
+$lockStream = $null
 if (-not $DryRun) {
     New-Item -ItemType Directory -Path (Split-Path $lockPath) -Force | Out-Null
-    for ($attempt = 0; -not $lockHeld -and $attempt -lt 2; $attempt++) {
+    try {
+        $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+    } catch [IO.IOException] {
+        $held = ""
         try {
-            $stream = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-            $line = "pid=$PID label=$Label started=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
-            $bytes = $utf8.GetBytes($line)
-            $stream.Write($bytes, 0, $bytes.Length)
-            $stream.Close()
-            $lockHeld = $true
-        } catch [IO.IOException] {
-            $held = ""
-            try { $held = [IO.File]::ReadAllText($lockPath, $utf8) } catch { }
-            $holder = if ($held -match 'pid=(\d+)') { Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue } else { $null }
-            if ($holder) { throw "Another Codex review is running ($held). Wait for its result; do not start a second one." }
-            Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue  # stale lock
-        }
+            $reader = New-Object IO.StreamReader([IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite), $utf8)
+            try { $held = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } catch { }
+        throw "Another Codex review is running ($held). Wait for its result; do not start a second one."
     }
-    if (-not $lockHeld) { throw "Cannot take the review lock: $lockPath" }
+    $bytes = $utf8.GetBytes("pid=$PID label=$Label started=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))")
+    $lockStream.SetLength(0)
+    $lockStream.Write($bytes, 0, $bytes.Length)
+    $lockStream.Flush()
 }
+# Everything after the lock runs under this try: the handle is closed on any exit (review lock).
+try {
 
 # ---------------------------------------------------------------- pre-review tests
 $testSummary = "PRE_REVIEW_TESTS=NOT_APPLICABLE (no application code yet: pyproject.toml is absent)."
-if (Test-Path (Join-Path $projectRoot "pyproject.toml")) {
+if ($DryRun) {
+    $testSummary = "PRE_REVIEW_TESTS=SKIPPED (dry run: snapshot check only)."
+} elseif (Test-Path (Join-Path $projectRoot "pyproject.toml")) {
     $venvPython = Join-Path $projectRoot ".venv\Scripts\python.exe"
     $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { "python" }
     $prev = $ErrorActionPreference
@@ -180,10 +177,7 @@ if (Test-Path (Join-Path $projectRoot "pyproject.toml")) {
     Push-Location -LiteralPath $projectRoot
     try { $testOutput = @(& $python -m pytest -q 2>&1 | ForEach-Object { "$_" }) } finally { Pop-Location }
     $ErrorActionPreference = $prev
-    if ($LASTEXITCODE -ne 0) {
-        Release-ReviewLock
-        throw "Pre-review pytest failed:`n$($testOutput -join [Environment]::NewLine)"
-    }
+    if ($LASTEXITCODE -ne 0) { throw "Pre-review pytest failed:`n$($testOutput -join [Environment]::NewLine)" }
     $tail = ($testOutput | Select-Object -Last 5) -join [Environment]::NewLine
     $testSummary = "PRE_REVIEW_TESTS=PASS`n$tail"
 }
@@ -334,7 +328,10 @@ $fileList
     Write-Output ""
     Write-Output $message
 } finally {
-    Release-ReviewLock
     if (Test-Path -LiteralPath $messageFile) { Remove-Item -LiteralPath $messageFile -Force }
     if (Test-Path -LiteralPath $snap) { Remove-Item -LiteralPath $snap -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+} finally {
+    if ($lockStream) { $lockStream.Dispose() }  # review lock
 }
