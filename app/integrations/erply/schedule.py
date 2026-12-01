@@ -149,6 +149,9 @@ def _plan_next(
             return None  # stock is read against the catalogue (review WP4)
     last_full = fresh.last_full_at if fresh else None
     last_attempt = fresh.last_attempt_at if fresh else None
+    working = credentials.active(db, jobs.INTEGRATION)
+    if fresh is not None and working is not None and fresh.account not in (None, working.account):
+        last_full = None  # marks of another account: the new one starts with a full load
     nightly = _nightly_start(now, int(_setting(db, "full_hour")))
     next_nightly = nightly + timedelta(days=1)
     params: dict[str, Any]

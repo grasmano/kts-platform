@@ -213,18 +213,28 @@ def warehouse_freshness(db: Session) -> dict[int, Any]:
     not the whole data set."""
     from sqlalchemy import func
 
-    products = db.scalar(
-        select(func.count()).select_from(Product).where(Product.missing_since.is_(None))
+    # Both counts in one statement, on one snapshot: a product added between two queries would
+    # otherwise make an incomplete warehouse look complete (review WP4).
+    products = (
+        select(func.count())
+        .select_from(Product)
+        .where(Product.missing_since.is_(None))
+        .scalar_subquery()
     )
     found: dict[int, Any] = {}
-    for external, checked, rows in db.execute(
-        select(Warehouse.external_id, func.min(StockState.checked_at), func.count())
+    for external, checked, rows, total in db.execute(
+        select(
+            Warehouse.external_id,
+            func.min(StockState.checked_at),
+            func.count(),
+            products,
+        )
         .join(Warehouse, Warehouse.id == StockState.warehouse_id)
         .join(Product, Product.id == StockState.product_id)
         .where(Product.missing_since.is_(None))
         .group_by(Warehouse.external_id)
     ):
-        found[external] = checked if rows == products else None
+        found[external] = checked if rows == total else None
     for external in db.scalars(
         select(Warehouse.external_id).where(Warehouse.missing_since.is_(None))
     ):

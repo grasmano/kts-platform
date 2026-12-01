@@ -245,7 +245,7 @@ def test_a_document_with_a_bad_id_does_not_take_its_page_down(
         assert db.scalars(select(SalesLine).where(SalesLine.document_id == 100)).all()
         errors = db.scalars(select(SyncError).where(SyncError.sync_run_id == run_id)).all()
     # The fake returns the document in several passes; each one journals it and goes on.
-    assert errors and {e.record_key for e in errors} == {"not-a-number"}
+    assert errors and {e.record_key for e in errors} == {"unreadable"}
 
 
 # --- stock

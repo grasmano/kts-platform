@@ -98,6 +98,8 @@ class DatasetFreshness(Base):
     last_full_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # When the last run ended; the pause after a failure counts from here.
     last_finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # The Erply account the marks above belong to; another account starts from scratch.
+    account: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class AccountState(Base):

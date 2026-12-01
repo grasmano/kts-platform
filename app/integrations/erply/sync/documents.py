@@ -328,7 +328,10 @@ def _reread(
         records = complete_records(answer)
         _store_page(state, model, dataset, records, values)
         returned = {i for r in records if (i := _safe_id(r)) is not None}
-        gone = [i for i in batch if i not in returned]
+        # A record whose id cannot be read may be any of the asked documents: then nothing is
+        # concluded about absence in this batch (review WP4).
+        unreadable = any(_safe_id(r) is None for r in records)
+        gone = [] if unreadable else [i for i in batch if i not in returned]
         with session_scope(state.factory) as db:
             if gone:
                 result = db.execute(

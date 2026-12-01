@@ -14,12 +14,13 @@ measured from the last successful run, not from the last change.
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Integer, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
@@ -49,6 +50,15 @@ INTEGRATION = "erply"
 WRITTEN_COUNTS = ("records", "rows", "documents", "changed", "checked")
 
 
+def record_label(value: Any) -> str:
+    """The key of a record in the error journal: its number, or a fixed label. A damaged id may
+    carry anything, personal data included; it is never copied (review WP4, D-19)."""
+    text = str(value) if isinstance(value, int | str) and not isinstance(value, bool) else ""
+    if re.fullmatch(r"-?[0-9]{1,20}", text):
+        return text
+    return "unreadable"
+
+
 def _dedup_key(value: Any) -> Any:
     """A record id usable to recognise a repeated page, or None. Anything else (a list, an
     object) is not a key: the record goes to its own handler, which journals it (ERP-09)."""
@@ -69,10 +79,12 @@ def complete_records(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
         raise AppError(ErplyError.INCOMPLETE_ANSWER)
     if any("reportLink" in record for record in records):
         raise AppError(ErplyError.INCOMPLETE_ANSWER)
-    total = answer["status"].get("recordsTotal")
-    if total is not None:
+    for stated_field in ("recordsTotal", "recordsInResponse"):
+        stated_value = answer["status"].get(stated_field)
+        if stated_value is None:
+            continue
         try:
-            stated = int(str(total))
+            stated = int(str(stated_value))
         except ValueError:
             raise AppError(ErplyError.INCOMPLETE_ANSWER) from None
         if stated != len(records):
@@ -99,9 +111,12 @@ class RunState:
     # False for a run that did not read every change since ``since`` (a windowed reconciliation):
     # the next incremental run must still start from the old mark (review WP4).
     advance_since: bool = True
+    # Counters of the record being handled: kept only if its savepoint survives (review WP4).
+    _pending: dict[str, int] | None = None
 
     def count(self, name: str, by: int = 1) -> None:
-        self.counts[name] = self.counts.get(name, 0) + by
+        target = self._pending if self._pending is not None else self.counts
+        target[name] = target.get(name, 0) + by
 
     def set_step(self, name: str) -> None:
         self.step = name[:64]
@@ -117,7 +132,10 @@ class RunState:
     def record_error(self, db: Session, key: str, code: str) -> None:
         db.add(
             SyncError(
-                sync_run_id=self.run_id, step=self.step or "-", record_key=key[:64], code=code[:32]
+                sync_run_id=self.run_id,
+                step=self.step or "-",
+                record_key=record_label(key),
+                code=code[:32],
             )
         )
         self.count("errors")
@@ -155,12 +173,22 @@ class RunState:
         a page brings nothing new (a request that ignores paging), or at ``recordsTotal``."""
         page = int(self.cursor.get(f"{request}:page", 1))
         seen: set[Any] = set()
+        previous: str | None = None
         while True:
             answer = self.client.read(
                 request, recordsOnPage=page_size, pageNo=page, **dict(parameters)
             )
             self.note_request_time(answer)
             records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
+            # A request that ignores paging repeats the same page: it ends here, also when
+            # its ids cannot be compared (review WP4).
+            fingerprint = hashlib.sha256(
+                json.dumps(records, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+            if records and fingerprint == previous:
+                self.cursor.pop(f"{request}:page", None)
+                return
+            previous = fingerprint
             fresh = [r for r in records if _dedup_key(r.get(key)) not in seen]
             seen.update(k for r in records if (k := _dedup_key(r.get(key))) is not None)
             if fresh:
@@ -191,10 +219,14 @@ Work = Callable[[RunState], None]
 
 
 def handle(state: RunState, db: Session, key: str, action: Callable[[], None]) -> None:
-    """One record: a bad value is journalled and skipped (ERP-09)."""
+    """One record: a bad value is journalled and skipped (ERP-09). Its counters count only if
+    its savepoint survived."""
+    state._pending = {}
     try:
         with db.begin_nested():
             action()
+        for name, by in state._pending.items():
+            state.counts[name] = state.counts.get(name, 0) + by
     except BadValue as exc:
         state.record_error(db, key, f"bad:{exc.field}")
     except (ValueError, TypeError):
@@ -205,6 +237,8 @@ def handle(state: RunState, db: Session, key: str, action: Callable[[], None]) -
         if isinstance(exc, DBAPIError) or not isinstance(exc.orig, (ValueError, TypeError)):
             raise
         state.record_error(db, key, "bad_value")
+    finally:
+        state._pending = None
 
 
 def quota_until(db: Session, account: str) -> datetime | None:
@@ -291,6 +325,13 @@ def _start(
         if fresh is None:
             fresh = DatasetFreshness(dataset=dataset)
             db.add(fresh)
+        if fresh.account is not None and fresh.account != client.account:
+            # Another account's marks say nothing about this one: its first run loads in full
+            # (review WP4). The change of account itself is allowed only without stored data.
+            fresh.erply_since = None
+            fresh.last_full_at = None
+            fresh.last_success_at = None
+        fresh.account = client.account
         fresh.last_attempt_at = now
         running = db.scalars(
             select(SyncRun)
@@ -397,13 +438,16 @@ def bound_account(db: Session) -> str | None:
     """The Erply account the stored data came from: the account of the latest run that is
     running or committed at least one page (a first attempt that failed before writing
     anything binds nothing). Called under the credentials lock by a change of credentials."""
-    for account, status, counts in db.execute(
-        select(SyncRun.account, SyncRun.status, SyncRun.counts)
-        .where(SyncRun.account.is_not(None))
+    written = or_(
+        *(
+            func.coalesce(cast(SyncRun.counts[name].astext, Integer), 0) > 0
+            for name in WRITTEN_COUNTS
+        )
+    )
+    found = db.scalar(
+        select(SyncRun.account)
+        .where(SyncRun.account.is_not(None), or_(SyncRun.status == "running", written))
         .order_by(SyncRun.id.desc())
-        .limit(500)
-    ):
-        written = any(int((counts or {}).get(name, 0) or 0) > 0 for name in WRITTEN_COUNTS)
-        if status == "running" or written:
-            return str(account)
-    return None
+        .limit(1)
+    )
+    return str(found) if found is not None else None
