@@ -6,7 +6,6 @@ Each stored secret carries the ``key_id`` it was encrypted with, so an old backu
 key version named in its manifest (§6.1).
 """
 
-import base64
 import hmac
 import secrets
 import time
@@ -91,9 +90,11 @@ def provisioning_uri(secret: str, login: str) -> str:
 
 
 def qr_data_uri(uri: str) -> str:
-    """An SVG QR code as a data: URI (CSP allows img-src data:); generated locally."""
-    svg = segno.make(uri, error="m").svg_inline(scale=5, dark="#000000", light="#ffffff")
-    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    """An SVG QR code as a data: URI (CSP allows img-src data:); generated locally.
+
+    A standalone SVG document with its namespace: an ``<img>`` does not draw the HTML-inline form
+    (no ``xmlns``), and the code stayed blank on the enrollment page."""
+    return segno.make(uri, error="m").svg_data_uri(scale=5, dark="#000000", light="#ffffff")
 
 
 def grouped(secret: str) -> str:
