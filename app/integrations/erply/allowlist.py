@@ -171,10 +171,15 @@ def integer(record: Mapping[str, Any], field: str, *, required: bool = False) ->
     value = record.get(field)
     if value in (None, "", 0, "0") and not required:
         return None
+    if isinstance(value, bool):
+        raise BadValue(field)
     try:
         number = int(str(value))
     except ValueError:
         raise BadValue(field) from None
+    # Ids and counts are stored as BIGINT: a number beyond it is a bad value of its record.
+    if not -(2**63) <= number < 2**63:
+        raise BadValue(field)
     if required and number <= 0:
         raise BadValue(field)
     return number

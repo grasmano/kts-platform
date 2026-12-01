@@ -88,7 +88,7 @@ def test_ids_are_one_number_whatever_their_spelling(
         run_catalog(factory, erply)  # 3 and "3" are one id: four brands, not the stated five
     assert cut.value.code == ErplyError.INCOMPLETE_ANSWER
     assert sync_engine._dedup_key("3") == 3 and sync_engine._dedup_key(3) == 3
-    for value in ("a@b.c", "x3", "-1", "0", None, [3], {"id": 3}, True, "1" * 19):
+    for value in ("a@b.c", "x3", "-1", "0", None, [3], {"id": 3}, True, "9" * 20):
         assert sync_engine._dedup_key(value) is None
 
 

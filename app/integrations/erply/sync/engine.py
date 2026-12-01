@@ -30,7 +30,7 @@ from app.core.credentials.service import lock as credential_lock
 from app.core.db import session_scope
 from app.core.errors import AppError, ErrorCode
 from app.core.types import utc_now
-from app.integrations.erply.allowlist import BadValue, pick
+from app.integrations.erply.allowlist import BadValue, integer, pick
 from app.integrations.erply.client import ErplyClient
 from app.integrations.erply.errors import ErplyError
 from app.integrations.erply.models import (
@@ -63,16 +63,13 @@ def record_label(value: Any) -> str:
 
 
 def _dedup_key(value: Any) -> int | None:
-    """A record id as the record handlers read it - a positive whole number - or None for
-    anything else (unreadable; the record's handler journals it, ERP-09). "3" and 3 are one id;
-    no other value is ever kept (review WP4)."""
-    if isinstance(value, bool) or not isinstance(value, int | str) or len(str(value)) > 24:
-        return None
+    """A record id exactly as the record handlers read it (``allowlist.integer``, required):
+    the same set of ids is counted and written, or None for an unreadable one (its handler
+    journals it, ERP-09). No other value is ever kept (review WP4)."""
     try:
-        number = int(str(value))  # the same reading as allowlist.integer (" 3 " is 3)
-    except ValueError:
+        return integer({"id": value}, "id", required=True)
+    except BadValue:
         return None
-    return number if 0 < number < 10**18 else None
 
 
 def _stated(value: Any) -> int:

@@ -176,7 +176,12 @@ def _windows(state: RunState, key: str) -> list[dict[str, Any]]:
     if state.mode == "incremental" and state.since is not None:
         windows = [{"changedSince": state.since}]
     else:
-        today = utc_now().date()
+        # One reference day for every window of the run, fixed when the first window is
+        # computed: a document type started only after a resume gets the same windows as the
+        # others (review WP4).
+        today = date.fromisoformat(
+            str(state.cursor.setdefault("run:today", utc_now().date().isoformat()))
+        )
         days = state.options.get("window_days")
         if isinstance(days, int) and days > 0:
             windows = [
@@ -253,8 +258,8 @@ def _sync(
         for records in state.pages(request, {**base, **window}, PAGE, "id"):
             _store_page(state, model, dataset, records, values)
         state.cursor[f"{key}:window"] = index + 1
-    state.cursor.pop(f"{key}:window", None)
-    state.cursor.pop(f"{key}:windows", None)
+    # The windows and their progress stay in the cursor until the run succeeds (a successful
+    # run clears its cursor): a resumed run reads exactly these windows again where needed.
 
 
 def _removed(state: RunState, target: str, table: str, since: int) -> None:
