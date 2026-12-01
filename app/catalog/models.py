@@ -15,13 +15,14 @@ origin class (D-61). Nothing has a default in code: a warehouse or document type
 row has "no data" and the data quality screen shows it.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Final
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     ForeignKey,
     Identity,
     Index,
@@ -120,30 +121,57 @@ class Product(_Reference, Base):
 
 
 class LegalEntity(Base):
-    """The one legal entity of V1 (CAT-01). Erply data is bound to the account (D-66), and the
-    account to this entity; its name is set by the platform administrator, never invented."""
+    """The one legal entity of V1 (CAT-01). Its name is set by the platform administrator, never
+    invented, and kept in versions (``LegalEntityName``)."""
 
     __tablename__ = "legal_entity"
     __table_args__ = ({"schema": SCHEMA},)
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    name: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
-    updated_by_login: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
-class _Version:
-    """One version of a value set by a person: current while ``valid_to`` is empty."""
+class _Change:
+    """Who changed a value and why; current while ``valid_to`` is empty."""
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    origin: Mapped[str] = mapped_column(String(16))
-    # Who in KTS confirmed it and when, required for "confirmed" (D-49).
-    confirmed_source: Mapped[str | None] = mapped_column(String(256), nullable=True)
     reason: Mapped[str] = mapped_column(String(256))
     valid_from: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     valid_to: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_by_login: Mapped[str] = mapped_column(String(64))
+
+
+class LegalEntityName(_Change, Base):
+    """A version of the legal entity's name with the Erply account it was given for (D-69): if
+    another account becomes active, the screens say the name belongs to a different account."""
+
+    __tablename__ = "legal_entity_name"
+    __table_args__ = (
+        Index(
+            "uq_legal_entity_name_current",
+            "legal_entity_id",
+            unique=True,
+            postgresql_where=text("valid_to IS NULL"),
+        ),
+        {"schema": SCHEMA},
+    )
+
+    legal_entity_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.legal_entity.id"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(256))
+    erply_account: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+
+class _Version(_Change):
+    """One version of a value set by a person, with its origin class (D-61)."""
+
+    origin: Mapped[str] = mapped_column(String(16))
+    # "Confirmed by KTS" names who in KTS confirmed it and on what date (D-49, D-61), apart from
+    # who saved the version and when.
+    confirmed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    confirmed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class WarehouseRole(_Version, Base):

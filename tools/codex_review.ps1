@@ -157,13 +157,16 @@ if (-not $DryRun) {
         } catch { }
         throw "Another Codex review is running ($held). Wait for its result; do not start a second one."
     }
+}
+# Everything after the lock is taken runs under this try, the note about its holder included: the
+# handle is closed on any exit, also when that note cannot be written (review lock).
+try {
+if ($lockStream) {
     $bytes = $utf8.GetBytes("pid=$PID label=$Label started=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))")
     $lockStream.SetLength(0)
     $lockStream.Write($bytes, 0, $bytes.Length)
     $lockStream.Flush()
 }
-# Everything after the lock runs under this try: the handle is closed on any exit (review lock).
-try {
 
 # ---------------------------------------------------------------- pre-review tests
 $testSummary = "PRE_REVIEW_TESTS=NOT_APPLICABLE (no application code yet: pyproject.toml is absent)."

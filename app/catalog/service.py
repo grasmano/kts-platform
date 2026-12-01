@@ -17,16 +17,17 @@ from sqlalchemy.orm import Session
 from app.catalog.models import (
     DOCUMENT_CLASSES,
     MANUAL,
-    ORIGINS,
     SALES,
     WAREHOUSE_ROLES,
     DocumentTypeClass,
     LegalEntity,
+    LegalEntityName,
     Warehouse,
     WarehouseRole,
 )
 from app.core.audit import journal
 from app.core.audit.journal import Actor
+from app.core.origin import Origin
 from app.core.types import utc_now
 
 MODULE: Final = "catalog"
@@ -36,7 +37,7 @@ DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
     "catalog.warehouse_role_set": ("before", "after", "origin", "reason"),
     "catalog.warehouse_added": ("source_system",),
     "catalog.document_class_set": ("doc_type", "before", "after", "origin", "reason"),
-    "catalog.legal_entity_named": ("changed",),
+    "catalog.legal_entity_named": ("changed", "reason", "account_bound"),
 }
 
 Outcome = Literal["saved", "unchanged", "missing"]
@@ -44,21 +45,6 @@ Outcome = Literal["saved", "unchanged", "missing"]
 
 class InvalidValue(ValueError):
     """A value outside the allowed set; the form validation should have stopped it."""
-
-
-@dataclass(frozen=True)
-class Origin:
-    """The origin class of a value set by a person (D-61)."""
-
-    kind: str
-    confirmed_source: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.kind not in ORIGINS:
-            raise InvalidValue(self.kind)
-        if self.kind == "confirmed" and not (self.confirmed_source or "").strip():
-            # "Confirmed" names who in KTS confirmed it (D-49); otherwise it is a manual setting.
-            raise InvalidValue("confirmed_source")
 
 
 @dataclass(frozen=True)
@@ -79,19 +65,52 @@ def legal_entity(db: Session) -> LegalEntity | None:
     return db.scalars(select(LegalEntity).order_by(LegalEntity.id).limit(1)).first()
 
 
-def name_legal_entity(db: Session, actor: Actor, name: str) -> Outcome:
+def legal_entity_name(db: Session) -> LegalEntityName | None:
+    return db.scalars(
+        select(LegalEntityName).where(LegalEntityName.valid_to.is_(None)).limit(1)
+    ).first()
+
+
+def legal_entity_names(db: Session, limit: int = 50) -> list[LegalEntityName]:
+    return list(
+        db.scalars(
+            select(LegalEntityName)
+            .order_by(LegalEntityName.valid_from.desc(), LegalEntityName.id.desc())
+            .limit(limit)
+        ).all()
+    )
+
+
+def name_legal_entity(
+    db: Session, actor: Actor, name: str, reason: str, erply_account: str | None
+) -> Outcome:
+    """A new version of the name, bound to the Erply account active now (D-69): a later account
+    shows the name as given for another account until it is named again."""
     entity = db.scalars(
         select(LegalEntity).order_by(LegalEntity.id).limit(1).with_for_update()
     ).first()
     if entity is None:
         return "missing"
-    clean = name.strip()
-    if entity.name == clean:
+    current = legal_entity_name(db)
+    if current is not None and current.name == name and current.erply_account == erply_account:
         return "unchanged"
-    entity.name = clean
-    entity.updated_at = utc_now()
-    entity.updated_by_login = actor.login[:64]
-    # The name is a company name, not personal data; the journal keeps only that it changed.
+    now = utc_now()
+    if current is not None:
+        current.valid_to = now
+        db.flush()
+    db.add(
+        LegalEntityName(
+            legal_entity_id=entity.id,
+            name=name,
+            erply_account=erply_account,
+            reason=reason,
+            valid_from=now,
+            created_by_user_id=actor.user_id,
+            created_by_login=actor.login[:64],
+        )
+    )
+    db.flush()
+    # A company name, not personal data; the journal keeps that it changed and why.
     journal.write(
         db,
         actor,
@@ -99,7 +118,7 @@ def name_legal_entity(db: Session, actor: Actor, name: str) -> Outcome:
         action="catalog.legal_entity_named",
         object_type="legal_entity",
         object_id=entity.id,
-        details={"changed": True},
+        details={"changed": True, "reason": reason, "account_bound": erply_account is not None},
     )
     return "saved"
 
@@ -157,12 +176,7 @@ def set_warehouse_role(
             WarehouseRole.warehouse_id == warehouse_id, WarehouseRole.valid_to.is_(None)
         )
     ).first()
-    if (
-        current is not None
-        and current.role == role
-        and current.origin == origin.kind
-        and current.confirmed_source == origin.confirmed_source
-    ):
+    if current is not None and current.role == role and origin.same_as(current):
         return "unchanged"
     _close_and_add(
         db,
@@ -171,8 +185,9 @@ def set_warehouse_role(
             warehouse_id=warehouse_id,
             role=role,
             origin=origin.kind,
-            confirmed_source=origin.confirmed_source,
-            reason=reason.strip(),
+            confirmed_by=origin.confirmed_by,
+            confirmed_on=origin.confirmed_on,
+            reason=reason,
             created_by_user_id=actor.user_id,
             created_by_login=actor.login[:64],
         ),
@@ -188,7 +203,7 @@ def set_warehouse_role(
             "before": current.role if current is not None else None,
             "after": role,
             "origin": origin.kind,
-            "reason": reason.strip(),
+            "reason": reason,
         },
     )
     return "saved"
@@ -265,12 +280,7 @@ def set_document_class(
     key = f"catalog.document_class:{SALES}:{doc_type}"
     db.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
     current = current_classes(db).get(doc_type)
-    if (
-        current is not None
-        and current.doc_class == doc_class
-        and current.origin == origin.kind
-        and current.confirmed_source == origin.confirmed_source
-    ):
+    if current is not None and current.doc_class == doc_class and origin.same_as(current):
         return "unchanged"
     _close_and_add(
         db,
@@ -280,8 +290,9 @@ def set_document_class(
             doc_type=doc_type,
             doc_class=doc_class,
             origin=origin.kind,
-            confirmed_source=origin.confirmed_source,
-            reason=reason.strip(),
+            confirmed_by=origin.confirmed_by,
+            confirmed_on=origin.confirmed_on,
+            reason=reason,
             created_by_user_id=actor.user_id,
             created_by_login=actor.login[:64],
         ),
@@ -298,7 +309,7 @@ def set_document_class(
             "before": current.doc_class if current is not None else None,
             "after": doc_class,
             "origin": origin.kind,
-            "reason": reason.strip(),
+            "reason": reason,
         },
     )
     return "saved"

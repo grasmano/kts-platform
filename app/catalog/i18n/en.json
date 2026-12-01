@@ -16,7 +16,6 @@
   "ui.origin": "Origin",
   "ui.origin.manual": "Manual setting",
   "ui.origin.confirmed": "Confirmed by KTS",
-  "ui.confirmed_source": "Who in KTS confirmed it and when (for \"confirmed\")",
   "ui.reason": "Reason",
   "ui.changed": "Changed",
   "ui.change": "Change",
@@ -47,7 +46,14 @@
   "ui.unchanged": "The value is already set: no new version.",
   "ui.warehouse_added": "Warehouse added. Set its planning role.",
   "ui.warehouse_missing": "Warehouse not found.",
-  "ui.source_required": "For \"confirmed by KTS\", say who confirmed it and when. Without a confirmation, choose \"manual setting\".",
+  "ui.source_required": "For \"confirmed by KTS\", give who in KTS confirmed it and the date of confirmation (not later than today). Without a confirmation, choose \"manual setting\".",
   "ui.settings.reference_link": "Warehouses and document types",
-  "ui.settings.legal_entity_link": "Legal entity"
+  "ui.settings.legal_entity_link": "Legal entity",
+  "ui.confirmed_by": "Who in KTS confirmed it (for \"confirmed\")",
+  "ui.confirmed_on": "Date of confirmation",
+  "ui.type_missing": "Erply gave no type: a data error, nothing to classify",
+  "ui.type_unknown": "There is no such document type in the data.",
+  "ui.legal_entity.account": "given for Erply account {account}",
+  "ui.legal_entity.account_differs": "The name was given for another Erply account. Account {account} is active now: name the legal entity for it.",
+  "ui.legal_entity.erply_account": "Erply account"
 }

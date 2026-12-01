@@ -5,10 +5,20 @@
 <h1 class="content__title">{{ t("catalog.ui.legal_entity") }}</h1>
 {{ messages(notice=notice) }}
 <p class="muted">{{ t("catalog.ui.legal_entity.intro") }}</p>
+<p>{{ t("catalog.ui.legal_entity.name") }}: <strong>{{ current.name if current else t("catalog.ui.not_set") }}</strong>{% if current %} — {{ t("catalog.ui.legal_entity.account", account=current.erply_account or t("catalog.ui.not_set")) }}{% endif %}</p>
+{% if account_differs %}<div class="alert alert-warning" role="alert">{{ t("catalog.ui.legal_entity.account_differs", account=active_account or t("catalog.ui.not_set")) }}</div>{% endif %}
 <form method="post" action="/catalog/legal-entity" class="row g-2">
   {{ csrf() }}
-  <div class="col-md-6"><input class="form-control" name="name" minlength="2" maxlength="256" required value="{{ legal_entity.name or '' }}" aria-label="{{ t('catalog.ui.legal_entity.name') }}" placeholder="{{ t('catalog.ui.legal_entity.name') }}"></div>
+  <div class="col-md-5"><input class="form-control" name="name" minlength="2" maxlength="256" required value="{{ current.name if current else '' }}" aria-label="{{ t('catalog.ui.legal_entity.name') }}" placeholder="{{ t('catalog.ui.legal_entity.name') }}"></div>
+  <div class="col-md-5"><input class="form-control" name="reason" minlength="3" maxlength="256" required aria-label="{{ t('catalog.ui.reason') }}" placeholder="{{ t('catalog.ui.reason') }}"></div>
   <div class="col-md-2"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
 </form>
-{% if legal_entity.updated_at %}<p class="muted mt-2">{{ t("catalog.ui.changed") }}: {{ legal_entity.updated_at | dt }}, {{ legal_entity.updated_by_login }}</p>{% endif %}
+{% if names %}
+<details class="mt-3"><summary>{{ t("catalog.ui.history") }}</summary>
+  <table class="table table-sm">
+    <thead><tr><th>{{ t("catalog.ui.legal_entity.name") }}</th><th>{{ t("catalog.ui.legal_entity.erply_account") }}</th><th>{{ t("catalog.ui.reason") }}</th><th>{{ t("catalog.ui.valid_from") }}</th><th>{{ t("catalog.ui.valid_to") }}</th><th>{{ t("catalog.ui.author") }}</th></tr></thead>
+    <tbody>{% for v in names %}<tr><td>{{ v.name }}</td><td>{{ v.erply_account or "" }}</td><td>{{ v.reason }}</td><td>{{ v.valid_from | dt }}</td><td>{% if v.valid_to %}{{ v.valid_to | dt }}{% endif %}</td><td>{{ v.created_by_login }}</td></tr>{% endfor %}</tbody>
+  </table>
+</details>
+{% endif %}
 {% endblock %}

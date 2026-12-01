@@ -7,12 +7,19 @@ are enforced by the CSRF dependency of every write route, not by the form model.
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Csrf = Annotated[str, Field(max_length=128)]
 Secret = Annotated[str, Field(max_length=128)]
 Reason = Annotated[str, Field(min_length=3, max_length=256)]
 IsoDate = Annotated[str, Field(max_length=10, pattern=r"^(|\d{4}-\d{2}-\d{2})$")]
+# Text a person types where blanks are no value: trimmed before its length is checked, so a name
+# or reason of spaces is refused, not stored empty.
+TrimmedReason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=3, max_length=256)
+]
+OriginKind = Annotated[str, Field(pattern=r"^(manual|confirmed)$")]
+ConfirmedBy = Annotated[str, StringConstraints(strip_whitespace=True, max_length=128)]
 
 
 class FormModel(BaseModel):

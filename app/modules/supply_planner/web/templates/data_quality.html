@@ -1,5 +1,15 @@
 {% extends "base.html" %}
 {% set active = "/admin/settings" %}
+{% macro badge(issue) %}<span class="badge {{ 'text-bg-danger' if issue in critical else ('text-bg-warning' if issue in assumption else 'text-bg-secondary') }} me-1" title="{{ t('supply_planner.ui.dq.critical') if issue in critical else (t('supply_planner.ui.dq.assumption') if issue in assumption else t('supply_planner.ui.dq.info')) }}">{{ t("supply_planner.ui.dq.issue." ~ issue) }}</span>{% endmacro %}
+{% macro pager(state, param, total) %}
+{% set current, pages, first, last = state %}
+{% if pages > 1 %}
+<p class="small">{{ t("supply_planner.ui.dq.shown", first=first, last=last, total=total) }}
+  {% if current > 1 %}<a href="?{{ param }}={{ current - 1 }}">{{ t("supply_planner.ui.dq.previous") }}</a>{% endif %}
+  {% if current < pages %}<a href="?{{ param }}={{ current + 1 }}">{{ t("supply_planner.ui.dq.next") }}</a>{% endif %}
+</p>
+{% endif %}
+{% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.dq.title") }}</h1>
 <p class="muted">{{ t("supply_planner.ui.dq.intro") }}</p>
@@ -18,18 +28,19 @@
   <p>{{ t("supply_planner.ui.dq.products_checked", count=report.products_checked, issues=report.products | length) }}</p>
   {% if report.products %}
   <ul class="list-inline">
-    {% for issue, count in report.counts.items() %}{% if count %}<li class="list-inline-item"><span class="badge {{ 'text-bg-danger' if issue in critical else 'text-bg-secondary' }}">{{ t("supply_planner.ui.dq.issue." ~ issue) }}: {{ count }}</span></li>{% endif %}{% endfor %}
+    {% for issue, count in report.counts.items() %}{% if count %}<li class="list-inline-item">{{ badge(issue) }}{{ count }}</li>{% endif %}{% endfor %}
   </ul>
+  {{ pager(products_page, "page", report.products | length) }}
   <table class="table table-sm">
     <thead><tr><th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.dq.name") }}</th><th>{{ t("supply_planner.ui.dq.erply_id") }}</th><th>{{ t("supply_planner.ui.dq.owners") }}</th><th>{{ t("supply_planner.ui.dq.issues") }}</th></tr></thead>
     <tbody>
-    {% for item in report.products %}
+    {% for item in products %}
       <tr>
         <td>{{ item.product.code or "" }}</td>
         <td>{{ item.product.name }}</td>
         <td>{{ item.product.external_id }}</td>
         <td>{{ item.manufacturers | join(", ") }}</td>
-        <td>{% for issue in item.issues %}<span class="badge {{ 'text-bg-danger' if issue in critical else 'text-bg-secondary' }} me-1" title="{{ t('supply_planner.ui.dq.critical') if issue in critical else t('supply_planner.ui.dq.info') }}">{{ t("supply_planner.ui.dq.issue." ~ issue) }}</span>{% endfor %}</td>
+        <td>{% for issue in item.issues %}{{ badge(issue) }}{% endfor %}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -43,23 +54,25 @@
   <h2 class="h5" id="dq-warehouses">{{ t("supply_planner.ui.dq.warehouses") }}</h2>
   {% if report.warehouses_without_role %}
   <ul>{% for w in report.warehouses_without_role %}<li>{{ w.name }}{% if w.source_system == "erply" %} (#{{ w.external_id }}){% endif %}</li>{% endfor %}</ul>
-  <p><a href="/catalog/reference">{{ t("supply_planner.ui.dq.fix_link") }}</a></p>
+  {% if can_fix %}<p><a href="/catalog/reference">{{ t("supply_planner.ui.dq.fix_link") }}</a></p>{% endif %}
   {% else %}<p class="muted">{{ t("supply_planner.ui.dq.none") }}</p>{% endif %}
 </section>
 
 <section class="mb-4" aria-labelledby="dq-types">
   <h2 class="h5" id="dq-types">{{ t("supply_planner.ui.dq.document_types") }}</h2>
+  {% if report.untyped_lines %}<p class="text-danger">{{ t("supply_planner.ui.dq.no_type", lines=report.untyped_lines) }}</p>{% endif %}
   {% if report.unclassified_types %}
   <ul>{% for doc_type, lines in report.unclassified_types %}<li><code>{{ doc_type }}</code> — {{ lines }} {{ t("supply_planner.ui.dq.lines") }}</li>{% endfor %}</ul>
-  <p><a href="/catalog/reference">{{ t("supply_planner.ui.dq.fix_link") }}</a></p>
-  {% else %}<p class="muted">{{ t("supply_planner.ui.dq.none") }}</p>{% endif %}
+  {% if can_fix %}<p><a href="/catalog/reference">{{ t("supply_planner.ui.dq.fix_link") }}</a></p>{% endif %}
+  {% elif not report.untyped_lines %}<p class="muted">{{ t("supply_planner.ui.dq.none") }}</p>{% endif %}
 </section>
 
 <section class="mb-4" aria-labelledby="dq-reserve">
   <h2 class="h5" id="dq-reserve">{{ t("supply_planner.ui.dq.reserve") }}</h2>
   {% if report.reserve_mismatches %}
   <p class="muted small">{{ t("supply_planner.ui.dq.reserve_head") }}</p>
-  <ul>{% for product, warehouse, rows, stock in report.reserve_mismatches %}<li>{{ product }} · {{ warehouse }} · {{ rows }} · {{ stock }}</li>{% endfor %}</ul>
+  {{ pager(reserve_page, "rpage", report.reserve_mismatches | length) }}
+  <ul>{% for product, warehouse, rows, stock in reserve %}<li>{{ product }} · {{ warehouse }} · {{ rows }} · {{ stock }}</li>{% endfor %}</ul>
   {% else %}<p class="muted">{{ t("supply_planner.ui.dq.none") }}</p>{% endif %}
 </section>
 {% endblock %}

@@ -16,7 +16,6 @@
   "ui.origin": "Происхождение",
   "ui.origin.manual": "Ручная настройка",
   "ui.origin.confirmed": "Подтверждено KTS",
-  "ui.confirmed_source": "Кто и когда подтвердил в KTS (для «подтверждено»)",
   "ui.reason": "Причина",
   "ui.changed": "Изменено",
   "ui.change": "Изменить",
@@ -47,7 +46,14 @@
   "ui.unchanged": "Значение уже такое: новая версия не создана.",
   "ui.warehouse_added": "Склад добавлен. Задайте его роль в планировании.",
   "ui.warehouse_missing": "Склад не найден.",
-  "ui.source_required": "Для «подтверждено KTS» укажите, кто и когда подтвердил. Если подтверждения нет, выберите «ручная настройка».",
+  "ui.source_required": "Для «подтверждено KTS» укажите, кто в KTS подтвердил, и дату подтверждения (не позже сегодняшней). Если подтверждения нет, выберите «ручная настройка».",
   "ui.settings.reference_link": "Склады и типы документов",
-  "ui.settings.legal_entity_link": "Юрлицо"
+  "ui.settings.legal_entity_link": "Юрлицо",
+  "ui.confirmed_by": "Кто в KTS подтвердил (для «подтверждено»)",
+  "ui.confirmed_on": "Дата подтверждения",
+  "ui.type_missing": "Тип не указан в Erply — ошибка данных, классифицировать нечего",
+  "ui.type_unknown": "Такого типа документа нет в данных.",
+  "ui.legal_entity.account": "задано для аккаунта Erply {account}",
+  "ui.legal_entity.account_differs": "Имя задано для другого аккаунта Erply. Сейчас активен аккаунт {account}: задайте имя юрлица для него.",
+  "ui.legal_entity.erply_account": "Аккаунт Erply"
 }

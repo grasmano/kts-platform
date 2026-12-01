@@ -7,20 +7,23 @@ from decimal import Decimal
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Brand, Product, Supplier, Warehouse
 from app.core.audit.journal import Actor
-from app.integrations.erply.models import SalesLine
+from app.core.origin import Origin
+from app.core.types import utc_now
+from app.integrations.erply.models import SalesLine, StockState
 from app.modules.supply_planner.services import data_quality, reference
+from app.modules.supply_planner.web import data_quality as data_quality_web
 from tests.integration.conftest import make_person, sign_in
 
 pytestmark = pytest.mark.db
 
 PAGE = "/supply-planner/data-quality"
 ACTOR = Actor(user_id=None, login="test")
-MANUAL = reference.Origin("manual")
+MANUAL = Origin("manual")
 
 
 def product(external_id: int, brand: int, supplier: int | None = None, **values: object) -> Product:
@@ -68,7 +71,42 @@ def seeded(engine: Engine) -> None:
                     doc_date=date(2026, 11, 2),
                     amount=Decimal(1),
                 ),
+                SalesLine(
+                    document_id=2,
+                    stable_row_id=1,
+                    doc_type="?",
+                    doc_date=date(2026, 11, 3),
+                    amount=Decimal(1),
+                ),
+                # Product 6 (no manufacturer of the module): reserving rows sum to 7 at warehouse
+                # 1, while Erply's reserve there is 10.
+                SalesLine(
+                    document_id=3,
+                    stable_row_id=1,
+                    doc_type="ORDER",
+                    doc_date=date(2026, 11, 4),
+                    warehouse_external_id=1,
+                    product_external_id=6,
+                    amount=Decimal(7),
+                    reserve_goods=True,
+                ),
             ]
+        )
+        db.flush()
+        stock_product = db.scalars(select(Product).where(Product.external_id == 6)).one()
+        main = db.scalars(select(Warehouse).where(Warehouse.external_id == 1)).one()
+        now = utc_now()
+        db.add(
+            StockState(
+                product_id=stock_product.id,
+                warehouse_id=main.id,
+                physical=Decimal(20),
+                reserved=Decimal(10),
+                available=Decimal(10),
+                reconstructed_zero=False,
+                changed_at=now,
+                checked_at=now,
+            )
         )
         db.flush()
         reference.save_manufacturer(
@@ -98,11 +136,14 @@ def test_the_report_names_each_missing_parameter(engine: Engine, seeded: None) -
     assert by_product == {
         2: ("no_weight",),
         3: ("no_dimensions",),
-        4: ("no_reorder_multiple", "no_price", "no_packages"),
+        # Without package data the product's own values stand in for the package: Q-27, an
+        # assumption, apart from the missing price (information only).
+        4: ("no_reorder_multiple", "package_from_product", "no_price"),
         5: ("two_manufacturers",),
     }
     assert [w.name for w in found.warehouses_without_role] == ["Main", "Poland"]
-    assert found.unclassified_types == [("INVWAYBILL", 1)]
+    assert found.unclassified_types == [("INVWAYBILL", 1), ("ORDER", 1)]
+    assert found.untyped_lines == 1  # a document Erply gave without a type: a data error
     assert found.counts["no_weight"] == 1 and found.counts["two_manufacturers"] == 1
 
 
@@ -115,6 +156,7 @@ def test_the_screen_shows_issues_but_never_a_price(
     assert "нет массы" in page.text and "у двух производителей" in page.text
     assert "Maker One, Maker Two" in page.text
     assert "731" not in page.text  # the price value stays behind supply_planner.financials
+    assert "Исправить" not in page.text  # the fix links lead to admin screens: not for a viewer
 
 
 def test_the_screen_needs_the_planner_view_permission(
@@ -122,3 +164,31 @@ def test_the_screen_needs_the_planner_view_permission(
 ) -> None:
     sign_in(client, make_person(engine, app, "auditor", ("logistics_audit.viewer",)))
     assert client.get(PAGE).status_code == 403
+
+
+def test_every_reserve_mismatch_is_shown_before_manufacturers_matter(
+    engine: Engine, seeded: None
+) -> None:
+    """E12: product 6 belongs to no manufacturer of the module, its mismatch is still shown."""
+    with Session(engine) as db:
+        found = data_quality.report(db)
+    assert found.reserve_mismatches == [(6, 1, Decimal(7), Decimal(10))]
+
+
+def test_long_lists_are_paged_and_counts_stay_whole(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    seeded: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(data_quality_web, "PAGE_SIZE", 2)
+    sign_in(client, make_person(engine, app, "sp_admin", ("supply_planner.admin",)))
+    first = client.get(PAGE).text
+    second = client.get(f"{PAGE}?page=2").text
+    assert "P2" in first and "P3" in first and "P4" not in first
+    assert "P4" in second and "P5" in second and "P2" not in second
+    for text in (first, second):
+        assert "С замечаниями: 4." in text  # the count is over every product
+    assert "Исправить" in first  # the module administrator gets the links
+    assert client.get(f"{PAGE}?page=0").status_code == 422

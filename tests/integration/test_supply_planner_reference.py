@@ -114,16 +114,18 @@ def test_container_types_keep_exact_values(engine: Engine, admin: TestClient) ->
         "constraints": "No stacking",
         "active": "true",
         "origin": "confirmed",
-        "confirmed_source": "Julia, e-mail 01.12.2026",
+        "confirmed_by": "Julia (KTS)",
+        "confirmed_on": "2026-12-01",
         "reason": "Q-27",
     }
     assert post_form(admin, PAGE, "/supply-planner/admin/container-types", form).status_code == 200
     with Session(engine) as db:
         row = db.scalars(select(ContainerTypeVersion)).one()
-        assert (row.volume_m3, row.max_weight_kg, row.origin) == (
+        assert (row.volume_m3, row.max_weight_kg, row.origin, row.confirmed_by) == (
             Decimal("67.700"),
             Decimal("26500.0"),
             "confirmed",
+            "Julia (KTS)",
         )
     entry = journal(engine, "supply_planner.container_type_saved")[0]
     assert (entry.details["volume_m3"], entry.details["created"]) == ("67.7", True)
@@ -132,7 +134,10 @@ def test_container_types_keep_exact_values(engine: Engine, admin: TestClient) ->
         {**form, "volume_m3": "67.7001"},
         {**form, "max_weight_kg": "26500.55"},
         {**form, "volume_m3": "0"},
-        {**form, "confirmed_source": ""},
+        {**form, "confirmed_by": ""},
+        {**form, "confirmed_on": ""},
+        {**form, "name": "  "},
+        {**form, "reason": "   "},
     ):
         assert (
             post_form(admin, PAGE, "/supply-planner/admin/container-types", bad).status_code == 422
@@ -161,3 +166,30 @@ def test_the_settings_section_links_both_reference_screens(
     page = admin.get("/admin/settings").text
     assert 'href="/supply-planner/admin/reference"' in page
     assert 'href="/catalog/reference"' in page
+
+
+def test_a_creation_redirects_so_a_reload_does_not_repeat_it(
+    engine: Engine, admin: TestClient
+) -> None:
+    response = post_form(
+        admin, PAGE, "/supply-planner/admin/manufacturers", manufacturer("Maker One", ["18"])
+    )
+    assert [r.status_code for r in response.history] == [303]
+    assert "Производитель добавлен" in response.text
+    admin.get(f"{PAGE}?notice=manufacturer_added")  # the reload: a GET, nothing created
+    with Session(engine) as db:
+        assert len(reference.current_manufacturers(db)) == 1
+
+
+def test_a_mapping_names_only_brands_and_suppliers_of_the_catalog(
+    engine: Engine, admin: TestClient
+) -> None:
+    for form in (
+        manufacturer("Maker One", ["18", "424242"]),
+        {**manufacturer("Maker One", ["18"]), "supplier_ids": ["424242"]},
+        manufacturer("   ", ["18"]),
+    ):
+        refused = post_form(admin, PAGE, "/supply-planner/admin/manufacturers", form)
+        assert refused.status_code == 422, form
+    with Session(engine) as db:
+        assert reference.current_manufacturers(db) == []

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import journal
 from app.core.audit.journal import Actor
+from app.core.origin import Origin
 from app.core.types import utc_now
 from app.modules.supply_planner.models import (
     ContainerType,
@@ -24,7 +25,6 @@ from app.modules.supply_planner.models import (
 )
 
 MODULE: Final = "supply_planner"
-ORIGINS: Final = ("manual", "confirmed")
 
 DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
     "supply_planner.manufacturer_saved": (
@@ -52,18 +52,6 @@ Outcome = Literal["saved", "unchanged", "missing"]
 
 class InvalidValue(ValueError):
     pass
-
-
-@dataclass(frozen=True)
-class Origin:
-    kind: str
-    confirmed_source: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.kind not in ORIGINS:
-            raise InvalidValue(self.kind)
-        if self.kind == "confirmed" and not (self.confirmed_source or "").strip():
-            raise InvalidValue("confirmed_source")
 
 
 @dataclass(frozen=True)
@@ -133,10 +121,6 @@ def module_brand_ids(db: Session) -> set[int]:
     }
 
 
-def _same_origin(current: ManufacturerVersion | ContainerTypeVersion, origin: Origin) -> bool:
-    return current.origin == origin.kind and current.confirmed_source == origin.confirmed_source
-
-
 def save_manufacturer(
     db: Session,
     actor: Actor,
@@ -168,11 +152,11 @@ def save_manufacturer(
         ).first()
         if (
             current is not None
-            and current.name == values.name.strip()
+            and current.name == values.name
             and current.in_module == values.in_module
             and sorted(current.brand_external_ids) == brands
             and sorted(current.supplier_external_ids) == suppliers
-            and _same_origin(current, origin)
+            and origin.same_as(current)
         ):
             return "unchanged", entity.id
     now = utc_now()
@@ -182,13 +166,14 @@ def save_manufacturer(
     db.add(
         ManufacturerVersion(
             manufacturer_id=entity.id,
-            name=values.name.strip(),
+            name=values.name,
             in_module=values.in_module,
             brand_external_ids=brands,
             supplier_external_ids=suppliers,
             origin=origin.kind,
-            confirmed_source=origin.confirmed_source,
-            reason=reason.strip(),
+            confirmed_by=origin.confirmed_by,
+            confirmed_on=origin.confirmed_on,
+            reason=reason,
             valid_from=now,
             created_by_user_id=actor.user_id,
             created_by_login=actor.login[:64],
@@ -203,12 +188,12 @@ def save_manufacturer(
         object_type="manufacturer",
         object_id=entity.id,
         details={
-            "name": values.name.strip(),
+            "name": values.name,
             "in_module": values.in_module,
             "brands": brands,
             "suppliers": suppliers,
             "origin": origin.kind,
-            "reason": reason.strip(),
+            "reason": reason,
             "created": created,
         },
     )
@@ -225,7 +210,7 @@ def save_container_type(
 ) -> tuple[Outcome, int | None]:
     if values.volume_m3 <= 0 or values.max_weight_kg <= 0:
         raise InvalidValue("dimensions")
-    constraints = (values.constraints or "").strip() or None
+    constraints = values.constraints or None
     created = container_type_id is None
     if created:
         entity = ContainerType()
@@ -247,12 +232,12 @@ def save_container_type(
         ).first()
         if (
             current is not None
-            and current.name == values.name.strip()
+            and current.name == values.name
             and current.volume_m3 == values.volume_m3
             and current.max_weight_kg == values.max_weight_kg
             and current.constraints == constraints
             and current.active == values.active
-            and _same_origin(current, origin)
+            and origin.same_as(current)
         ):
             return "unchanged", entity.id
     now = utc_now()
@@ -262,14 +247,15 @@ def save_container_type(
     db.add(
         ContainerTypeVersion(
             container_type_id=entity.id,
-            name=values.name.strip(),
+            name=values.name,
             volume_m3=values.volume_m3,
             max_weight_kg=values.max_weight_kg,
             constraints=constraints,
             active=values.active,
             origin=origin.kind,
-            confirmed_source=origin.confirmed_source,
-            reason=reason.strip(),
+            confirmed_by=origin.confirmed_by,
+            confirmed_on=origin.confirmed_on,
+            reason=reason,
             valid_from=now,
             created_by_user_id=actor.user_id,
             created_by_login=actor.login[:64],
@@ -284,12 +270,12 @@ def save_container_type(
         object_type="container_type",
         object_id=entity.id,
         details={
-            "name": values.name.strip(),
+            "name": values.name,
             "volume_m3": str(values.volume_m3),
             "max_weight_kg": str(values.max_weight_kg),
             "active": values.active,
             "origin": origin.kind,
-            "reason": reason.strip(),
+            "reason": reason,
             "created": created,
         },
     )

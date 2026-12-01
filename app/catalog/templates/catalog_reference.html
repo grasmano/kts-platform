@@ -7,14 +7,14 @@
     {% for o in origins %}<option value="{{ o }}">{{ t('catalog.ui.origin.' ~ o) }}</option>{% endfor %}
   </select>
 </div>
-<div class="col-md-3"><input class="form-control form-control-sm" name="confirmed_source" maxlength="256" placeholder="{{ t('catalog.ui.confirmed_source') }}" aria-label="{{ t('catalog.ui.confirmed_source') }}"></div>
+<div class="col-md-2"><input class="form-control form-control-sm" name="confirmed_by" maxlength="128" placeholder="{{ t('catalog.ui.confirmed_by') }}" aria-label="{{ t('catalog.ui.confirmed_by') }}"></div>
+<div class="col-md-1"><input class="form-control form-control-sm" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('catalog.ui.confirmed_on') }}" title="{{ t('catalog.ui.confirmed_on') }}"></div>
 <div class="col-md-3"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('catalog.ui.reason') }}" aria-label="{{ t('catalog.ui.reason') }}"></div>
 {% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ t("catalog.ui.reference.title") }}</h1>
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("catalog.ui.reference.intro") }}</p>
-<p>{{ t("catalog.ui.legal_entity") }}: <strong>{{ legal_entity.name if legal_entity and legal_entity.name else t("catalog.ui.not_set") }}</strong></p>
 
 <section class="mb-5" aria-labelledby="warehouses-title">
   <h2 class="h4" id="warehouses-title">{{ t("catalog.ui.warehouses") }}</h2>
@@ -29,7 +29,7 @@
         <td>{{ view.warehouse.name }}{% if view.warehouse.code %} <span class="muted">({{ view.warehouse.code }})</span>{% endif %}{% if view.warehouse.missing_since %} <span class="badge text-bg-warning">{{ t("catalog.ui.missing") }}</span>{% endif %}</td>
         <td>{{ t("catalog.ui.source." ~ view.warehouse.source_system) }}{% if view.warehouse.source_system == "erply" %} #{{ view.warehouse.external_id }}{% endif %}</td>
         <td>{% if view.role %}{{ t("catalog.ui.role." ~ view.role.role) }}{% else %}<span class="badge text-bg-secondary">{{ t("catalog.ui.no_data") }}</span>{% endif %}</td>
-        <td>{% if view.role %}{{ t("catalog.ui.origin." ~ view.role.origin) }}{% if view.role.confirmed_source %} — {{ view.role.confirmed_source }}{% endif %}{% endif %}</td>
+        <td>{% if view.role %}{{ t("catalog.ui.origin." ~ view.role.origin) }}{% if view.role.confirmed_by %} — {{ view.role.confirmed_by }}, {{ view.role.confirmed_on }}{% endif %}{% endif %}</td>
         <td>{% if view.role %}{{ view.role.valid_from | dt }}, {{ view.role.created_by_login }}{% endif %}</td>
         <td>
           <form method="post" action="/catalog/warehouses/role" class="row g-1">
@@ -61,7 +61,7 @@
   <details><summary>{{ t("catalog.ui.history") }}</summary>
     <table class="table table-sm">
       <thead><tr><th>{{ t("catalog.ui.warehouse") }}</th><th>{{ t("catalog.ui.role") }}</th><th>{{ t("catalog.ui.origin") }}</th><th>{{ t("catalog.ui.reason") }}</th><th>{{ t("catalog.ui.valid_from") }}</th><th>{{ t("catalog.ui.valid_to") }}</th><th>{{ t("catalog.ui.author") }}</th></tr></thead>
-      <tbody>{% for role, wh in role_history %}<tr><td>{{ wh.name }}</td><td>{{ t("catalog.ui.role." ~ role.role) }}</td><td>{{ t("catalog.ui.origin." ~ role.origin) }}{% if role.confirmed_source %} — {{ role.confirmed_source }}{% endif %}</td><td>{{ role.reason }}</td><td>{{ role.valid_from | dt }}</td><td>{% if role.valid_to %}{{ role.valid_to | dt }}{% endif %}</td><td>{{ role.created_by_login }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for role, wh in role_history %}<tr><td>{{ wh.name }}</td><td>{{ t("catalog.ui.role." ~ role.role) }}</td><td>{{ t("catalog.ui.origin." ~ role.origin) }}{% if role.confirmed_by %} — {{ role.confirmed_by }}, {{ role.confirmed_on }}{% endif %}</td><td>{{ role.reason }}</td><td>{{ role.valid_from | dt }}</td><td>{% if role.valid_to %}{{ role.valid_to | dt }}{% endif %}</td><td>{{ role.created_by_login }}</td></tr>{% endfor %}</tbody>
     </table>
   </details>
   {% endif %}
@@ -82,8 +82,11 @@
         <td>{{ view.lines }}</td>
         <td>{{ view.last_date or "" }}</td>
         <td>{% if view.current %}{{ t("catalog.ui.class." ~ view.current.doc_class) }}{% else %}<span class="badge text-bg-secondary">{{ t("catalog.ui.no_data") }}</span>{% endif %}</td>
-        <td>{% if view.current %}{{ t("catalog.ui.origin." ~ view.current.origin) }}{% if view.current.confirmed_source %} — {{ view.current.confirmed_source }}{% endif %}{% endif %}</td>
+        <td>{% if view.current %}{{ t("catalog.ui.origin." ~ view.current.origin) }}{% if view.current.confirmed_by %} — {{ view.current.confirmed_by }}, {{ view.current.confirmed_on }}{% endif %}{% endif %}</td>
         <td>
+          {% if view.doc_type == no_type %}
+          <span class="text-danger">{{ t("catalog.ui.type_missing") }}</span>
+          {% else %}
           <form method="post" action="/catalog/document-types/class" class="row g-1">
             {{ csrf() }}
             <input type="hidden" name="doc_type" value="{{ view.doc_type }}">
@@ -95,6 +98,7 @@
             {{ origin_fields() }}
             <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
           </form>
+          {% endif %}
         </td>
       </tr>
     {% else %}
@@ -106,7 +110,7 @@
   <details><summary>{{ t("catalog.ui.history") }}</summary>
     <table class="table table-sm">
       <thead><tr><th>{{ t("catalog.ui.doc_type") }}</th><th>{{ t("catalog.ui.doc_class") }}</th><th>{{ t("catalog.ui.origin") }}</th><th>{{ t("catalog.ui.reason") }}</th><th>{{ t("catalog.ui.valid_from") }}</th><th>{{ t("catalog.ui.valid_to") }}</th><th>{{ t("catalog.ui.author") }}</th></tr></thead>
-      <tbody>{% for row in class_history %}<tr><td><code>{{ row.doc_type }}</code></td><td>{{ t("catalog.ui.class." ~ row.doc_class) }}</td><td>{{ t("catalog.ui.origin." ~ row.origin) }}{% if row.confirmed_source %} — {{ row.confirmed_source }}{% endif %}</td><td>{{ row.reason }}</td><td>{{ row.valid_from | dt }}</td><td>{% if row.valid_to %}{{ row.valid_to | dt }}{% endif %}</td><td>{{ row.created_by_login }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for row in class_history %}<tr><td><code>{{ row.doc_type }}</code></td><td>{{ t("catalog.ui.class." ~ row.doc_class) }}</td><td>{{ t("catalog.ui.origin." ~ row.origin) }}{% if row.confirmed_by %} — {{ row.confirmed_by }}, {{ row.confirmed_on }}{% endif %}</td><td>{{ row.reason }}</td><td>{{ row.valid_from | dt }}</td><td>{% if row.valid_to %}{{ row.valid_to | dt }}{% endif %}</td><td>{{ row.created_by_login }}</td></tr>{% endfor %}</tbody>
     </table>
   </details>
   {% endif %}

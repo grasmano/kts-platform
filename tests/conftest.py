@@ -122,11 +122,6 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
                 "RESTART IDENTITY CASCADE"
             )
         )
-        # The one legal entity is created by the migration and kept, without a name (CAT-01).
-        connection.execute(
-            text(
-                "UPDATE catalog.legal_entity SET name = NULL, updated_at = NULL, "
-                "updated_by_login = NULL"
-            )
-        )
+        # The one legal entity is created by the migration and kept; its names go (CAT-01).
+        connection.execute(text("TRUNCATE catalog.legal_entity_name RESTART IDENTITY"))
     yield migrated_engine

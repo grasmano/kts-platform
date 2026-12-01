@@ -7,7 +7,8 @@
     {% for o in origins %}<option value="{{ o }}">{{ t('supply_planner.ui.origin.' ~ o) }}</option>{% endfor %}
   </select>
 </div>
-<div class="col-md-3"><input class="form-control form-control-sm" name="confirmed_source" maxlength="256" placeholder="{{ t('supply_planner.ui.confirmed_source') }}" aria-label="{{ t('supply_planner.ui.confirmed_source') }}"></div>
+<div class="col-md-2"><input class="form-control form-control-sm" name="confirmed_by" maxlength="128" placeholder="{{ t('supply_planner.ui.confirmed_by') }}" aria-label="{{ t('supply_planner.ui.confirmed_by') }}"></div>
+<div class="col-md-1"><input class="form-control form-control-sm" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('supply_planner.ui.confirmed_on') }}" title="{{ t('supply_planner.ui.confirmed_on') }}"></div>
 <div class="col-md-3"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div>
 {% endmacro %}
 {% macro manufacturer_form(m=None) %}
@@ -60,7 +61,7 @@
   <div class="border rounded p-2 mb-3">
     <p class="mb-1"><strong>{{ m.name }}</strong>
       {% if m.in_module %}<span class="badge text-bg-success">{{ t("supply_planner.ui.in_module") }}</span>{% endif %}
-      <span class="muted">— {{ t("supply_planner.ui.origin." ~ m.origin) }}{% if m.confirmed_source %} ({{ m.confirmed_source }}){% endif %}, {{ m.valid_from | dt }}, {{ m.created_by_login }}</span></p>
+      <span class="muted">— {{ t("supply_planner.ui.origin." ~ m.origin) }}{% if m.confirmed_by %} ({{ m.confirmed_by }}, {{ m.confirmed_on }}){% endif %}, {{ m.valid_from | dt }}, {{ m.created_by_login }}</span></p>
     <p class="mb-1 small">{{ t("supply_planner.ui.brands") }}: {% for b in m.brand_external_ids %}{{ brand_names.get(b, "#" ~ b) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %};
       {{ t("supply_planner.ui.suppliers") }}: {% for s in m.supplier_external_ids %}{{ supplier_names.get(s, "#" ~ s) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</p>
     {{ manufacturer_form(m) }}
@@ -87,7 +88,7 @@
   <div class="border rounded p-2 mb-3">
     <p class="mb-1"><strong>{{ c.name }}</strong>: {{ c.volume_m3 }} {{ t("supply_planner.ui.m3") }}, {{ c.max_weight_kg }} {{ t("supply_planner.ui.kg") }}{% if c.constraints %}; {{ c.constraints }}{% endif %}
       {% if not c.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
-      <span class="muted">— {{ t("supply_planner.ui.origin." ~ c.origin) }}{% if c.confirmed_source %} ({{ c.confirmed_source }}){% endif %}, {{ c.valid_from | dt }}, {{ c.created_by_login }}</span></p>
+      <span class="muted">— {{ t("supply_planner.ui.origin." ~ c.origin) }}{% if c.confirmed_by %} ({{ c.confirmed_by }}, {{ c.confirmed_on }}){% endif %}, {{ c.valid_from | dt }}, {{ c.created_by_login }}</span></p>
     {{ container_form(c) }}
   </div>
   {% else %}

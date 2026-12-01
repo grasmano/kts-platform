@@ -5,11 +5,11 @@ a new one with its author, reason and origin class (D-61). Nothing is listed in 
 manufacturer, brand or container is a constant (D-62, D-65).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Identity, Index, String, text
+from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Identity, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,7 +27,9 @@ class _Entity:
 class _Version:
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     origin: Mapped[str] = mapped_column(String(16))
-    confirmed_source: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    # "Confirmed by KTS": who in KTS confirmed it and on what date (D-49, D-61).
+    confirmed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    confirmed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     reason: Mapped[str] = mapped_column(String(256))
     valid_from: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     valid_to: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)

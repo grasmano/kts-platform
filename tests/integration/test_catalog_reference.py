@@ -10,14 +10,26 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.catalog.models import DocumentTypeClass, LegalEntity, Warehouse, WarehouseRole
+from app.catalog.models import (
+    DocumentTypeClass,
+    LegalEntity,
+    LegalEntityName,
+    Warehouse,
+    WarehouseRole,
+)
+from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
+from app.core.credentials import service as credentials
+from app.core.security.secret_box import SecretBox
 from app.integrations.erply.models import SalesLine
+from tests.conftest import TEST_SECRET_KEYS
 from tests.integration.conftest import make_person, post_form, sign_in
 
 pytestmark = pytest.mark.db
 
 PAGE = "/catalog/reference"
+ACTOR = Actor(user_id=None, login="test")
+BOX = SecretBox.parse(TEST_SECRET_KEYS)
 
 
 def warehouse(engine: Engine, external_id: int = 1, name: str = "Main") -> int:
@@ -93,25 +105,63 @@ def test_the_same_value_again_adds_no_version(engine: Engine, admin: TestClient)
     assert len(journal(engine, "catalog.warehouse_role_set")) == 1
 
 
-def test_confirmed_needs_who_confirmed_it(engine: Engine, admin: TestClient) -> None:
-    """D-49, D-61: "confirmed by KTS" names its source; without one it is refused, not saved as
-    a confirmation."""
+def test_confirmed_needs_who_confirmed_it_and_when(engine: Engine, admin: TestClient) -> None:
+    """D-49, D-61: "confirmed by KTS" names who in KTS confirmed it and on what date, apart from
+    who saved it; without both, or with a future date, it is refused, never saved as one."""
     wid = warehouse(engine)
     form = {"warehouse_id": str(wid), "role": "planning", "origin": "confirmed", "reason": "Q-03"}
-    refused = post_form(admin, PAGE, "/catalog/warehouses/role", form)
-    assert refused.status_code == 422
+    for incomplete in (
+        form,
+        {**form, "confirmed_by": "подтвердили"},
+        {**form, "confirmed_on": "2026-11-30"},
+        {**form, "confirmed_by": "   ", "confirmed_on": "2026-11-30"},
+        {**form, "confirmed_by": "Anatoli", "confirmed_on": "2999-01-01"},
+        {**form, "confirmed_by": "Anatoli", "confirmed_on": "2026-02-30"},
+    ):
+        refused = post_form(admin, PAGE, "/catalog/warehouses/role", incomplete)
+        assert refused.status_code == 422, incomplete
     with Session(engine) as db:
         assert db.scalars(select(WarehouseRole)).all() == []
     ok = post_form(
         admin,
         PAGE,
         "/catalog/warehouses/role",
-        {**form, "confirmed_source": "Anatoli, e-mail 01.12.2026"},
+        {**form, "confirmed_by": " Anatoli (KTS) ", "confirmed_on": "2026-11-30"},
     )
     assert ok.status_code == 200
     with Session(engine) as db:
         row = db.scalars(select(WarehouseRole)).one()
-        assert (row.origin, row.confirmed_source) == ("confirmed", "Anatoli, e-mail 01.12.2026")
+        assert (row.origin, row.confirmed_by, row.confirmed_on) == (
+            "confirmed",
+            "Anatoli (KTS)",
+            date(2026, 11, 30),
+        )
+        assert row.created_by_login == "sp_admin"
+    # A manual setting never carries a confirmation, even if the fields were filled.
+    manual = {**form, "origin": "manual", "role": "excluded", "confirmed_by": "x"}
+    assert post_form(admin, PAGE, "/catalog/warehouses/role", manual).status_code == 200
+    with Session(engine) as db:
+        current = db.scalars(select(WarehouseRole).where(WarehouseRole.valid_to.is_(None))).one()
+        assert (current.origin, current.confirmed_by, current.confirmed_on) == (
+            "manual",
+            None,
+            None,
+        )
+
+
+def test_names_and_reasons_of_blanks_are_refused(engine: Engine, admin: TestClient) -> None:
+    wid = warehouse(engine)
+    blank_reason = {"warehouse_id": str(wid), "role": "planning", "origin": "manual"}
+    assert (
+        post_form(
+            admin, PAGE, "/catalog/warehouses/role", {**blank_reason, "reason": "    "}
+        ).status_code
+        == 422
+    )
+    assert post_form(admin, PAGE, "/catalog/warehouses", {"name": "   "}).status_code == 422
+    with Session(engine) as db:
+        assert db.scalars(select(WarehouseRole)).all() == []
+        assert db.scalars(select(Warehouse).where(Warehouse.source_system == "manual")).all() == []
 
 
 def test_unknown_values_and_fields_are_refused(engine: Engine, admin: TestClient) -> None:
@@ -135,7 +185,10 @@ def test_a_warehouse_without_erply_is_added_and_kept_apart(
     warehouse(engine, external_id=1)
     for name in ("Spain", "Spain 2"):
         response = post_form(admin, PAGE, "/catalog/warehouses", {"name": name, "code": "ES"})
-        assert response.status_code == 200
+        # A creation answers with a redirect: reloading the page repeats a GET, not the POST.
+        assert [r.status_code for r in response.history] == [303]
+        assert response.status_code == 200 and "Склад добавлен" in response.text
+    admin.get(f"{PAGE}?notice=warehouse_added")
     with Session(engine) as db:
         manual = db.scalars(
             select(Warehouse).where(Warehouse.source_system == "manual").order_by(Warehouse.id)
@@ -167,8 +220,25 @@ def test_document_types_come_from_the_data_and_get_classes(
         ]
     entries = journal(engine, "catalog.document_class_set")
     assert [e.details["after"] for e in entries] == ["demand", "ignore"]
-    bad = {**form, "doc_type": "INV WAYBILL"}
-    assert post_form(admin, PAGE, "/catalog/document-types/class", bad).status_code == 422
+    # Only types the data has can be classified; the form takes them as the import stores them.
+    unknown = {**form, "doc_type": "NOTINDATA"}
+    assert post_form(admin, PAGE, "/catalog/document-types/class", unknown).status_code == 404
+
+
+def test_any_stored_type_is_classified_and_a_missing_type_is_a_data_error(
+    engine: Engine, admin: TestClient
+) -> None:
+    sales_line(engine, "SALE-V2", 1, date(2026, 11, 2))
+    sales_line(engine, "?", 2, date(2026, 11, 3))
+    page = admin.get(PAGE).text
+    assert "Тип не указан в Erply" in page
+    assert 'name="doc_type" value="?"' not in page  # no form for a type Erply did not give
+    form = {"doc_type": "SALE-V2", "doc_class": "ignore", "origin": "manual", "reason": "Test"}
+    assert post_form(admin, PAGE, "/catalog/document-types/class", form).status_code == 200
+    missing = {**form, "doc_type": "?"}
+    assert post_form(admin, PAGE, "/catalog/document-types/class", missing).status_code == 404
+    with Session(engine) as db:
+        assert [r.doc_type for r in db.scalars(select(DocumentTypeClass)).all()] == ["SALE-V2"]
 
 
 def test_the_reference_screens_need_their_permissions(
@@ -185,21 +255,51 @@ def test_the_reference_screens_need_their_permissions(
     }
 
 
-def test_the_legal_entity_is_named_by_the_platform_administrator(
+def test_the_legal_entity_name_is_versioned_and_bound_to_the_erply_account(
     engine: Engine, app: FastAPI, client: TestClient
 ) -> None:
     sign_in(client, make_person(engine, app, "admin", ("core.admin",)))
-    page = client.get("/catalog/legal-entity")
-    assert page.status_code == 200
-    saved = post_form(client, "/catalog/legal-entity", "/catalog/legal-entity", {"name": "KTS OÜ"})
-    assert saved.status_code == 200
     with Session(engine) as db:
-        entity = db.scalars(select(LegalEntity)).one()
-        assert (entity.name, entity.updated_by_login) == ("KTS OÜ", "admin")
-    # The journal keeps that the name changed, not the name.
+        credentials.replace(db, BOX, ACTOR, "erply", credentials.Credentials("123456", "r", "pw"))
+        db.commit()
+    path = "/catalog/legal-entity"
+    assert client.get(path).status_code == 200
+    assert post_form(client, path, path, {"name": "KTS OÜ", "reason": "  "}).status_code == 422
+    first = post_form(client, path, path, {"name": " KTS OÜ ", "reason": "From the contract"})
+    assert first.status_code == 200 and "KTS OÜ" in first.text
+    second = post_form(client, path, path, {"name": "KTS Baltic OÜ", "reason": "Renamed"})
+    assert second.status_code == 200
+    with Session(engine) as db:
+        names = db.scalars(select(LegalEntityName).order_by(LegalEntityName.id)).all()
+        assert [(n.name, n.erply_account, n.reason, n.valid_to is None) for n in names] == [
+            ("KTS OÜ", "123456", "From the contract", False),
+            ("KTS Baltic OÜ", "123456", "Renamed", True),
+        ]
     entries = journal(engine, "catalog.legal_entity_named")
-    assert [e.details for e in entries] == [{"changed": True}]
-    # The settings screen links both reference screens for whoever may use them.
+    assert [e.details for e in entries] == [
+        {"changed": True, "reason": "From the contract", "account_bound": True},
+        {"changed": True, "reason": "Renamed", "account_bound": True},
+    ]
+    # Another account becomes active: the name is shown as given for the previous one.
+    with Session(engine) as db:
+        credentials.replace(db, BOX, ACTOR, "erply", credentials.Credentials("654321", "r", "pw"))
+        db.commit()
+    assert "Имя задано для другого аккаунта Erply" in client.get(path).text
+    # The settings screen links the legal entity for the platform administrator only.
     settings = client.get("/admin/settings").text
     assert 'href="/catalog/legal-entity"' in settings
     assert 'href="/catalog/reference"' not in settings  # core.admin is no planning administrator
+
+
+def test_the_planning_screen_does_not_show_the_legal_entity_name(
+    engine: Engine, admin: TestClient
+) -> None:
+    with Session(engine) as db:
+        entity = db.scalars(select(LegalEntity)).one()
+        db.add(
+            LegalEntityName(
+                legal_entity_id=entity.id, name="Secret Name OÜ", reason="Set", created_by_login="x"
+            )
+        )
+        db.commit()
+    assert "Secret Name OÜ" not in admin.get(PAGE).text  # D-63: core.settings only
