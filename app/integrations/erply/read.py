@@ -4,6 +4,7 @@ The raw layer stays private to the integration. Each function returns plain valu
 """
 
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,3 +22,11 @@ def sales_document_types(db: Session) -> list[tuple[str, int, date | None]]:
         .order_by(SalesLine.doc_type)
     ).all()
     return [(doc_type, int(lines), last) for doc_type, lines, last in rows]
+
+
+def reserve_mismatches(db: Session) -> list[tuple[int, int, Decimal, Decimal]]:
+    """E12, D-18: product and warehouse (Erply ids) whose open reserving rows do not sum to the
+    reserve in the stock answer: (product, warehouse, rows sum, stock reserve)."""
+    from app.integrations.erply.sync.documents import reserve_mismatches as found
+
+    return [(p, w, Decimal(rows), Decimal(stock)) for p, w, rows, stock in sorted(found(db))]

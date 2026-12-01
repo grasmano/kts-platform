@@ -38,6 +38,7 @@ from app.integrations import erply
 from app.modules import logistics_audit, supply_planner
 from app.modules.logistics_audit.web import api as logistics_audit_api
 from app.modules.logistics_audit.web import page as logistics_audit_page
+from app.modules.supply_planner.web import data_quality as supply_planner_data_quality
 from app.modules.supply_planner.web import reference as supply_planner_reference
 
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
@@ -159,6 +160,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(integration_router)
     app.include_router(catalog_web.router)
     app.include_router(supply_planner_reference.router)
+    app.include_router(supply_planner_data_quality.router)
     app.mount(
         logistics_audit_page.STATIC_PATH,
         logistics_audit_page.static_files(),

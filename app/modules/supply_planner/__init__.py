@@ -13,6 +13,7 @@ PREFIX: Final = "supply_planner."
 REFERENCE_PATH: Final = "/supply-planner/admin/reference"
 # The catalog's screen of warehouses and document types, administered with the module (D-62).
 CATALOG_REFERENCE_PATH: Final = "/catalog/reference"
+DATA_QUALITY_PATH: Final = "/supply-planner/data-quality"
 
 
 def register() -> None:
@@ -40,6 +41,14 @@ def register() -> None:
                 SettingsLink(
                     CATALOG_REFERENCE_PATH,
                     "catalog.ui.settings.reference_link",
+                    SUPPLY_PLANNER_ADMIN,
+                ),
+                # Linked for the administrator only: a link's permission opens the settings
+                # screen (D-63), which a viewer must not reach. The screen itself needs
+                # supply_planner.view; the module's navigation links it from WP6.
+                SettingsLink(
+                    DATA_QUALITY_PATH,
+                    "supply_planner.ui.settings.data_quality_link",
                     SUPPLY_PLANNER_ADMIN,
                 ),
             ),
