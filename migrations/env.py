@@ -14,7 +14,8 @@ import app.core.auth.models
 import app.core.credentials.models
 import app.core.jobs.models
 import app.integrations.erply.models
-import app.modules.logistics_audit.models  # noqa: F401  (registers the module's tables)
+import app.modules.logistics_audit.models
+import app.modules.supply_planner.models  # noqa: F401
 from app.core.db import CORE_SCHEMA, Base
 from app.modules.logistics_audit.db import Base as LogisticsAuditBase
 

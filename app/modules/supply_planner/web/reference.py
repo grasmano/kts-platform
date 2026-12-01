@@ -1,0 +1,182 @@
+"""Manufacturers and container types screen (WP5, D-62, D-65, D-68): ``supply_planner.admin``.
+
+Every form is validated on the server with unknown fields refused; every write needs the CSRF
+token and is journalled. Brands and suppliers come from the catalog's read interface (D-06).
+"""
+
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated, Any, Final
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import Response
+from fastapi.templating import Jinja2Templates
+from jinja2 import ChoiceLoader, Environment, FileSystemLoader
+from pydantic import Field
+from sqlalchemy.orm import Session
+
+from app.catalog import read as catalog_read
+from app.core.auth.deps import DB, AuthContext, Write, require
+from app.core.auth.permissions import SUPPLY_PLANNER_ADMIN
+from app.core.web import pages
+from app.core.web.forms import FormModel, Reason
+from app.modules.supply_planner import REFERENCE_PATH as REFERENCE_PATH
+from app.modules.supply_planner.services import reference as service
+
+WEB_DIR: Final = Path(__file__).resolve().parent
+
+_shell_loader = pages.TEMPLATES.env.loader
+assert _shell_loader is not None
+_environment = Environment(
+    loader=ChoiceLoader([FileSystemLoader(WEB_DIR / "templates"), _shell_loader]),
+    autoescape=True,
+)
+_environment.filters.update(pages.TEMPLATES.env.filters)
+TEMPLATES: Final = Jinja2Templates(env=_environment)
+
+router = APIRouter(prefix="/supply-planner/admin")
+
+PlannerAdmin = Annotated[AuthContext, Depends(require(SUPPLY_PLANNER_ADMIN))]
+
+EntityId = Annotated[int, Field(ge=0, le=2**63 - 1)]
+ExternalId = Annotated[int, Field(ge=1, le=2**63 - 1)]
+# Decimal point or comma, as typed in either language; no more places than stored (a value is
+# never rounded silently, ARCHITECTURE §5.3).
+Volume = Annotated[str, Field(pattern=r"^\d{1,4}([.,]\d{1,3})?$")]
+Weight = Annotated[str, Field(pattern=r"^\d{1,6}([.,]\d)?$")]
+Source = Annotated[str, Field(max_length=256)]
+OriginKind = Annotated[str, Field(pattern=r"^(manual|confirmed)$")]
+
+
+class ManufacturerForm(FormModel):
+    manufacturer_id: EntityId = 0  # 0: a new manufacturer
+    name: Annotated[str, Field(min_length=2, max_length=128)]
+    in_module: bool = False
+    brand_ids: Annotated[list[ExternalId], Field(default_factory=list, max_length=500)]
+    supplier_ids: Annotated[list[ExternalId], Field(default_factory=list, max_length=500)]
+    origin: OriginKind
+    confirmed_source: Source = ""
+    reason: Reason
+
+
+class ContainerTypeForm(FormModel):
+    container_type_id: EntityId = 0  # 0: a new container type
+    name: Annotated[str, Field(min_length=2, max_length=64)]
+    volume_m3: Volume
+    max_weight_kg: Weight
+    constraints: Annotated[str, Field(max_length=256)] = ""
+    active: bool = False
+    origin: OriginKind
+    confirmed_source: Source = ""
+    reason: Reason
+
+
+def render(request: Request, name: str, status_code: int = 200, **extra: Any) -> Response:
+    return TEMPLATES.TemplateResponse(
+        request,
+        name,
+        pages.context(request, **extra),
+        status_code=status_code,
+        headers=pages.NO_STORE,
+    )
+
+
+def reference_page(
+    request: Request,
+    db: Session,
+    status_code: int = 200,
+    *,
+    error: str | None = None,
+    notice: str | None = None,
+) -> Response:
+    brands = catalog_read.brands(db)
+    suppliers = catalog_read.suppliers(db)
+    return render(
+        request,
+        "planner_reference.html",
+        status_code,
+        manufacturers=service.current_manufacturers(db),
+        manufacturer_history=service.manufacturer_history(db),
+        containers=service.current_container_types(db),
+        container_history=service.container_history(db),
+        brands=brands,
+        suppliers=suppliers,
+        brand_names={b.external_id: b.name for b in brands},
+        supplier_names={s.external_id: s.name for s in suppliers},
+        origins=service.ORIGINS,
+        error=error,
+        notice=notice,
+    )
+
+
+def origin_of(kind: str, source: str) -> service.Origin | None:
+    try:
+        return service.Origin(kind, source.strip() or None)
+    except service.InvalidValue:
+        return None
+
+
+def amount(text: str) -> Decimal:
+    return Decimal(text.replace(",", "."))
+
+
+def notice_of(outcome: service.Outcome) -> str:
+    return "supply_planner.ui.saved" if outcome == "saved" else "supply_planner.ui.unchanged"
+
+
+@router.get("/reference")
+def reference(request: Request, db: DB, auth: PlannerAdmin) -> Response:
+    return reference_page(request, db)
+
+
+@router.post("/manufacturers")
+def save_manufacturer(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: PlannerAdmin,
+    data: Annotated[ManufacturerForm, Form()],
+) -> Response:
+    origin = origin_of(data.origin, data.confirmed_source)
+    if origin is None:
+        return reference_page(request, db, 422, error="supply_planner.ui.source_required")
+    outcome, _ = service.save_manufacturer(
+        db,
+        auth.actor(request),
+        data.manufacturer_id or None,
+        service.ManufacturerValues(
+            data.name, data.in_module, tuple(data.brand_ids), tuple(data.supplier_ids)
+        ),
+        origin,
+        data.reason,
+    )
+    if outcome == "missing":
+        return reference_page(request, db, 404, error="supply_planner.ui.not_found")
+    return reference_page(request, db, notice=notice_of(outcome))
+
+
+@router.post("/container-types")
+def save_container_type(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: PlannerAdmin,
+    data: Annotated[ContainerTypeForm, Form()],
+) -> Response:
+    origin = origin_of(data.origin, data.confirmed_source)
+    if origin is None:
+        return reference_page(request, db, 422, error="supply_planner.ui.source_required")
+    volume, weight = amount(data.volume_m3), amount(data.max_weight_kg)
+    if volume <= 0 or weight <= 0:
+        return reference_page(request, db, 422, error="supply_planner.ui.positive_required")
+    outcome, _ = service.save_container_type(
+        db,
+        auth.actor(request),
+        data.container_type_id or None,
+        service.ContainerValues(data.name, volume, weight, data.constraints, data.active),
+        origin,
+        data.reason,
+    )
+    if outcome == "missing":
+        return reference_page(request, db, 404, error="supply_planner.ui.not_found")
+    return reference_page(request, db, notice=notice_of(outcome))

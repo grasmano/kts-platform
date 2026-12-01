@@ -38,12 +38,12 @@ from app.integrations import erply
 from app.modules import logistics_audit, supply_planner
 from app.modules.logistics_audit.web import api as logistics_audit_api
 from app.modules.logistics_audit.web import page as logistics_audit_page
+from app.modules.supply_planner.web import reference as supply_planner_reference
 
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
 logistics_audit.register()
 supply_planner.register()
 erply.register()
-# After the modules: the catalog links its screens into their settings sections.
 catalog.register()
 
 # Navigation entries. ``available`` turns true when the module's gate is delivered.
@@ -158,6 +158,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(admin_router)
     app.include_router(integration_router)
     app.include_router(catalog_web.router)
+    app.include_router(supply_planner_reference.router)
     app.mount(
         logistics_audit_page.STATIC_PATH,
         logistics_audit_page.static_files(),
