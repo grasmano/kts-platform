@@ -74,21 +74,20 @@ def run_catalog(factory: sessionmaker[Session], erply: Any) -> int:
     return sync_engine.run(factory, erply_client(erply), "catalog", "full", catalog.sync_catalog)
 
 
-def test_a_resumed_reading_remembers_the_ids_already_read(
+def test_a_resumed_run_reads_an_interrupted_request_from_its_first_page(
     engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Owner's decision 01.12.2026 (variant 1): no resume inside a reading; the repeat check
+    holds within the reading."""
     monkeypatch.setattr(catalog, "DOCUMENT_PAGE", 2)
     first = brands({1: [brand(1), brand(2)], 2: [brand(3), brand(4)], 3: [brand(5)]}, fail_on=3)
     with pytest.raises(AppError):
         run_catalog(factory, first)
-    # Resumed at page 3, Erply now answers with an id read before: the reading is not complete.
     again = brands({1: [brand(1), brand(2)], 2: [brand(3), brand(4)], 3: [brand(1)]})
     with pytest.raises(AppError) as cut:
         run_catalog(factory, again)
-    assert cut.value.code == ErplyError.INCOMPLETE_ANSWER
-    # The last committed page is read again (a failing page is never taken as read); the ids
-    # of the pages before it come from the cursor, so the repeat on page 3 is recognised.
-    assert [c["pageNo"] for c in again.calls if c["request"] == "getBrands"] == ["2", "3"]
+    assert cut.value.code == ErplyError.INCOMPLETE_ANSWER  # id 1 again on page 3
+    assert [c["pageNo"] for c in again.calls if c["request"] == "getBrands"] == ["1", "2", "3"]
 
 
 def test_a_total_stated_on_an_earlier_page_is_kept_and_null_is_refused(
@@ -151,9 +150,10 @@ def test_conclusions_about_absence_wait_for_the_runs_success(
     assert lines and all(line.removed_at is None for line in lines)
 
 
-def test_a_conclusion_of_a_failed_run_is_applied_when_its_resume_succeeds(
+def test_conclusions_of_a_failed_run_are_dropped_and_drawn_again_by_the_next(
     engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Owner's decision 01.12.2026 (variant 1): conclusions live within one successful run."""
     erply = DocErply()
     sync_engine.run(
         factory, erply_client(erply), "sales", "full", documents.sync_sales, {"months": 1}
@@ -177,7 +177,7 @@ def test_a_conclusion_of_a_failed_run_is_applied_when_its_resume_succeeds(
         )
     with Session(engine) as db:
         assert all(line.removed_at is None for line in db.scalars(select(SalesLine)))
-        assert db.scalars(select(PendingChange)).all()  # kept for the resume
+        assert db.scalars(select(PendingChange)).all() == []  # dropped with the failed run
 
     class LogPage2Empty(DocErply):
         def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:

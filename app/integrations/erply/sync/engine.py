@@ -62,13 +62,15 @@ def record_label(value: Any) -> str:
     return "unreadable"
 
 
-def _dedup_key(value: Any) -> Any:
-    """A record id usable to recognise a repeated page, or None. Anything else (a list, an
-    object) is not a key: the record goes to its own handler, which journals it (ERP-09)."""
+def _dedup_key(value: Any) -> int | None:
+    """A record id as the record handlers read it - a positive whole number - or None for
+    anything else (unreadable; the record's handler journals it, ERP-09). "3" and 3 are one id;
+    no other value is ever kept (review WP4)."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, int | str):
-        return value
+    text = str(value) if isinstance(value, int | str) else ""
+    if re.fullmatch(r"[0-9]{1,18}", text) and int(text) > 0:
+        return int(text)
     return None
 
 
@@ -80,9 +82,17 @@ def _stated(value: Any) -> int:
         raise AppError(ErplyError.INCOMPLETE_ANSWER) from None
 
 
-def page_records(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The records of one page: a list of records matching ``recordsInResponse`` when stated,
-    or E3013. The total is checked by the paging itself."""
+def page_dicts(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The records of a page that are records at all; the page is judged by ``check_page``."""
+    records = answer.get("records")
+    if not isinstance(records, list):
+        return []
+    return [r for r in records if isinstance(r, dict)]
+
+
+def check_page(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A page is acceptable only as a list of records matching ``recordsInResponse`` when
+    stated, with no file link instead of records; otherwise E3013."""
     records = answer.get("records")
     if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
         raise AppError(ErplyError.INCOMPLETE_ANSWER)
@@ -198,58 +208,53 @@ class RunState:
     def pages(
         self, request: str, parameters: Mapping[str, Any], page_size: int, key: str
     ) -> Iterator[list[dict[str, Any]]]:
-        """Pages of a paged request; the reading is complete or the run fails (E3013).
+        """Pages of a paged request, always from page 1; the reading is complete or the run
+        fails (E3013). A failed run resumes at the start of its step or window, never in the
+        middle of a reading (review WP4, owner's decision 01.12.2026).
 
-        Its state lives in the cursor, so a resumed run continues it exactly: the page reached,
-        the ids already read, the records with an unreadable id, the largest total Erply stated.
         Each page goes to the caller first (records stored, bad ones journalled; conclusions
-        about absence wait for the run's success), then it is checked: ``recordsInResponse``
-        when given, a page with records but no new id is E3013 (ids repeated in any order).
-        The reading ends only at a short or empty page; then every stated total must equal the
-        unique ids read plus the unreadable records (review WP4)."""
-        prefix = f"{request}:paging"
-        state = self.cursor.get(prefix) or {}
-        page = int(state.get("page", 1))
-        seen: set[Any] = set(state.get("ids", []))
-        unreadable = int(state.get("unreadable", 0))
-        stated: int | None = state.get("total")
+        about absence wait for the run's success), then it is judged: a list of records
+        matching ``recordsInResponse``; every ``recordsTotal`` Erply states must be the same
+        number (``null`` or a different one is E3013); a page bringing no new id is E3013 (ids
+        repeated in any order). The reading ends only at a short or empty page, and then the
+        stated total must equal the unique ids read plus the records whose id is unreadable."""
+        page = 1
+        seen: set[int] = set()
+        unreadable = 0
+        stated: int | None = None
         while True:
             answer = self.client.read(
                 request, recordsOnPage=page_size, pageNo=page, **dict(parameters)
             )
             self.note_request_time(answer)
-            records = page_records(answer)
+            given = page_dicts(answer)
+            if given:
+                yield given
+            records = check_page(answer)
             keys = [_dedup_key(r.get(key)) for r in records]
             new = {k for k in keys if k is not None and k not in seen}
             bad = sum(1 for k in keys if k is None)
             if bad:
                 self.ids_unknown = True
-            if records:
-                yield records
             if "recordsTotal" in answer["status"]:
                 total = _stated(answer["status"]["recordsTotal"])
-                stated = total if stated is None else max(stated, total)
+                if stated is not None and total != stated:
+                    raise AppError(ErplyError.INCOMPLETE_ANSWER)
+                stated = total
             if records and not new and (not bad or len(records) == page_size):
                 # A page with nothing new - any full one, or a short one of readable ids only:
                 # Erply repeats itself and the rest is unknown.
-                raise AppError(ErplyError.INCOMPLETE_ANSWER)
-            if page >= MAX_PAGES:
-                # A safety net: no request of this integration has that many pages.
                 raise AppError(ErplyError.INCOMPLETE_ANSWER)
             seen.update(new)
             unreadable += bad
             if len(records) < page_size:
                 if stated is not None and stated != len(seen) + unreadable:
                     raise AppError(ErplyError.INCOMPLETE_ANSWER)
-                self.cursor.pop(prefix, None)
                 return
+            if page >= MAX_PAGES:
+                # A safety net: no request of this integration has that many pages.
+                raise AppError(ErplyError.INCOMPLETE_ANSWER)
             page += 1
-            self.cursor[prefix] = {
-                "page": page,
-                "ids": sorted(seen, key=str),
-                "unreadable": unreadable,
-                "total": stated,
-            }
 
     def defer(self, db: Session, kind: str, target: str, ids: list[int]) -> None:
         """A conclusion about absence, applied only when the run succeeds (review WP4)."""
@@ -418,17 +423,15 @@ def _start(
             .limit(1)
         ).first()
         cursor: dict[str, Any] = {}
-        resumed: int | None = None
         if (
             previous is not None
             and previous.status == "failed"
             and previous.cursor
             and previous.cursor.get("options", {}) == wanted
         ):
-            # The cursor in the database holds only committed progress; its conclusions
-            # about absence come along (applied when this run succeeds).
+            # The cursor in the database holds only committed progress: the steps and windows
+            # already done. Conclusions about absence are not carried over (review WP4).
             cursor = dict(previous.cursor)
-            resumed = previous.id
         since = fresh.erply_since if mode == "incremental" else None
         if "since" in cursor:
             since = cursor["since"]
@@ -446,18 +449,13 @@ def _start(
         db.add(record)
         db.flush()
         run_id = record.id
-        if resumed is not None:
-            db.execute(
-                update(PendingChange)
-                .where(PendingChange.sync_run_id == resumed)
-                .values(sync_run_id=run_id)
-            )
-        # Conclusions of failed runs that are not resumed are dropped: their run never
-        # finished, so nothing they concluded holds.
+        # Conclusions of runs that did not succeed never hold: their run never finished.
         db.execute(
             delete(PendingChange).where(
                 PendingChange.sync_run_id.in_(
-                    select(SyncRun.id).where(SyncRun.dataset == dataset, SyncRun.status == "failed")
+                    select(SyncRun.id).where(
+                        SyncRun.dataset == dataset, SyncRun.status != "succeeded"
+                    )
                 )
             )
         )
@@ -483,6 +481,8 @@ def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: 
         fresh.last_status = status
         fresh.last_error_code = code
         fresh.last_finished_at = now
+        if status != "succeeded":
+            db.execute(delete(PendingChange).where(PendingChange.sync_run_id == state.run_id))
         if code == ErplyError.QUOTA_EXCEEDED.value:
             _note_quota(db, state.client.account, now)
         if status == "succeeded":
@@ -557,6 +557,13 @@ def _targets() -> dict[str, Any]:
 def _apply_pending(db: Session, state: RunState, now: datetime) -> None:
     """Apply the run's conclusions about absence, in the transaction of its success."""
     targets = _targets()
+    latest_rows: dict[int, int] = {}
+    for change_id, change_ids in db.execute(
+        select(PendingChange.id, PendingChange.ids)
+        .where(PendingChange.sync_run_id == state.run_id, PendingChange.kind == "document_rows")
+        .order_by(PendingChange.id)
+    ):
+        latest_rows[int(change_ids[0])] = int(change_id)
     for change in db.scalars(
         select(PendingChange)
         .where(PendingChange.sync_run_id == state.run_id)
@@ -572,6 +579,21 @@ def _apply_pending(db: Session, state: RunState, now: datetime) -> None:
                     .values(removed_at=now)
                 )
                 state.count("removed_rows", int(getattr(result, "rowcount", 0) or 0))
+        elif change.kind == "document_rows":
+            # ids = [document id, stable row ids it still has]; only the document's latest
+            # reading in the run counts (a later one may bring a row back).
+            document_id, kept = ids[0], ids[1:]
+            if latest_rows.get(document_id) != change.id:
+                continue
+            query = update(model).where(
+                model.source_system == "erply",
+                model.document_id == document_id,
+                model.removed_at.is_(None),
+            )
+            if kept:
+                query = query.where(model.stable_row_id.not_in(kept))
+            result = db.execute(query.values(removed_at=now))
+            state.count("removed_rows", int(getattr(result, "rowcount", 0) or 0))
         elif change.kind == "catalog_deleted":
             if ids:
                 result = db.execute(

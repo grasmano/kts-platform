@@ -259,7 +259,7 @@ def test_an_unreadable_id_in_a_reread_removes_nothing(
     assert line.removed_at is None
 
 
-def test_a_stated_number_in_response_must_match(
+def test_a_contradicting_answer_by_id_removes_nothing(
     engine: Engine, factory: sessionmaker[Session]
 ) -> None:
     old_open_order(engine)
@@ -275,10 +275,8 @@ def test_a_stated_number_in_response_must_match(
             return super().answer(request, sent)
 
     contradicting = Contradicting()
-    with pytest.raises(AppError) as refused:
-        run(factory, contradicting, "purchases", "full", {"window_days": 35})
+    run(factory, contradicting, "purchases", "full", {"window_days": 35})
     assert any("ids" in c for c in contradicting.calls)
-    assert refused.value.code == ErplyError.INCOMPLETE_ANSWER
     with Session(engine) as db:
         assert db.scalars(select(PurchaseLine)).one().removed_at is None
 

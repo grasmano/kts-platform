@@ -189,11 +189,13 @@ def test_an_interrupted_incremental_run_resumes_after_a_nightly_run(
 # --- documents
 
 
-def test_the_reserve_refresh_resumes_its_own_fixed_list(
-    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+def test_a_resumed_run_reads_the_reserve_refresh_again_as_a_whole(
+    engine: Engine, factory: sessionmaker[Session]
 ) -> None:
-    monkeypatch.setattr(documents, "PAGE", 1)
+    """Owner's decision 01.12.2026 (variant 1): a step is resumed from its start, never from a
+    page or an offset inside it."""
     erply = DocErply()
+    run(factory, erply, "sales", "full", {"months": 1})  # stores the open reservation 100
     with Session(engine) as db:
         db.add(
             SyncRun(
@@ -213,7 +215,8 @@ def test_the_reserve_refresh_resumes_its_own_fixed_list(
         db.commit()
     run(factory, erply, "sales", "incremental")
     asked = [c["ids"] for c in erply.calls if c["request"] == "getSalesDocuments" and "ids" in c]
-    assert asked[0] == "777"
+    # The whole current list from its start (100), not the stored offset into an old list.
+    assert asked and asked[-1] == "100"
 
 
 def test_an_open_order_that_left_the_open_selection_is_read_again(

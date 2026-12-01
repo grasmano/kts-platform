@@ -214,12 +214,12 @@ def test_an_old_open_reservation_outside_every_window_is_stored(
     assert (line.amount, line.reserve_goods, line.removed_at) == (Decimal(7), True, None)
 
 
-def test_an_incomplete_answer_by_id_removes_nothing(
-    engine: Engine, factory: sessionmaker[Session]
-) -> None:
+def test_an_answer_by_id_removes_nothing(engine: Engine, factory: sessionmaker[Session]) -> None:
+    """A re-read by id only refreshes documents: deletions come only from Erply's deletion log
+    (owner's decision 01.12.2026, variant 1)."""
     old_open_order(engine)
 
-    class Incomplete(DocErply):
+    class Missing(DocErply):
         def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
             if request == "getPurchaseDocuments" and "ids" in sent:
                 return ok([], total=1)
@@ -227,11 +227,9 @@ def test_an_incomplete_answer_by_id_removes_nothing(
                 return ok([])
             return super().answer(request, sent)
 
-    incomplete = Incomplete()
-    with pytest.raises(AppError) as refused:
-        run(factory, incomplete, "purchases", "full", {"window_days": 35})
-    assert refused.value.code == ErplyError.INCOMPLETE_ANSWER
-    assert any("ids" in c for c in incomplete.calls)  # the re-read by id did happen
+    missing = Missing()
+    run(factory, missing, "purchases", "full", {"window_days": 35})
+    assert any("ids" in c for c in missing.calls)  # the re-read by id did happen
     with Session(engine) as db:
         line = db.scalars(select(PurchaseLine)).one()
     assert line.removed_at is None and line.delivery_date is not None

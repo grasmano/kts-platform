@@ -17,15 +17,15 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.db import session_scope
 from app.core.types import utc_now
 from app.integrations.erply import allowlist as a
-from app.integrations.erply.models import PurchaseLine, SalesLine
-from app.integrations.erply.sync.engine import RunState, complete_records, handle
+from app.integrations.erply.models import PendingChange, PurchaseLine, SalesLine
+from app.integrations.erply.sync.engine import RunState, handle, page_dicts
 
 PAGE: Final = 100
 DEFAULT_MONTHS: Final = 24
@@ -95,17 +95,31 @@ def _store_document(
         )
         seen.append(stable)
         state.count("rows")
-    # Rows edited away from the document.
-    db.execute(
-        update(model)
+    # Rows edited away from the document: concluded only when the run succeeds, from the
+    # document's latest reading in the run (review WP4). Only if there are such rows at all.
+    left = db.scalar(
+        select(model.id)
         .where(
             model.source_system == "erply",
             model.document_id == document_id,
             model.stable_row_id.not_in(seen),
             model.removed_at.is_(None),
         )
-        .values(removed_at=utc_now())
+        .limit(1)
     )
+    # A document read again in the same run: its latest reading must replace an earlier one
+    # (a row may come back), so it is recorded whenever an earlier one is pending.
+    earlier = db.scalar(
+        select(PendingChange.id)
+        .where(
+            PendingChange.sync_run_id == state.run_id,
+            PendingChange.kind == "document_rows",
+            PendingChange.ids[0].as_integer() == document_id,
+        )
+        .limit(1)
+    )
+    if left is not None or earlier is not None:
+        state.defer(db, "document_rows", _target(model), [document_id, *seen])
     state.keep_raw(db, dataset, str(document_id), document)
     state.count("documents")
 
@@ -199,6 +213,10 @@ def _store_page(
         state.save(db)
 
 
+def _target(model: Any) -> str:
+    return "sales" if model is SalesLine else "purchases"
+
+
 def _safe_id(record: Mapping[str, Any]) -> int | None:
     """The document id, or None when it cannot be read (that record is journalled by
     ``handle``; the rest of the page goes on, ERP-09)."""
@@ -255,18 +273,24 @@ def _log_item(record: Mapping[str, Any]) -> int | None:
 
 def _removed_for_run(state: RunState, target: str, table: str) -> None:
     """Deletions of the run's period from Erply's log: since the last mark for an incremental
-    run, from the window's start for a reconciliation. A full first load needs none."""
-    if state.cursor.get(f"removed:{target}:done"):
-        return
-    since: int | None = None
-    if state.mode == "incremental" and state.since is not None:
-        since = state.since
-    days = state.options.get("window_days")
-    if isinstance(days, int) and days > 0:
-        since = int((utc_now() - timedelta(days=days)).timestamp())
-    if since is not None:
-        _removed(state, target, table, since)
-    state.cursor[f"removed:{target}:done"] = True
+    run, from the window's start for a reconciliation. A full first load needs none. The lower
+    bound is fixed when the run first computes it, so a resumed run reads the same period; the
+    step is always read in the run that succeeds, as its conclusions are not carried over."""
+    key = f"removed:{target}:from"
+    since = state.cursor.get(key)
+    if not isinstance(since, int):
+        since = None
+        if state.mode == "incremental" and state.since is not None:
+            since = state.since
+        days = state.options.get("window_days")
+        if isinstance(days, int) and days > 0:
+            since = int((utc_now() - timedelta(days=days)).timestamp())
+        if since is None:
+            return
+        with session_scope(state.factory) as db:
+            state.cursor[key] = since
+            state.save(db)
+    _removed(state, target, table, since)
 
 
 def _open_reserving_documents(db: Session) -> list[int]:
@@ -289,7 +313,6 @@ def _open_reserving_documents(db: Session) -> list[int]:
 def _reread(
     state: RunState,
     request: str,
-    target: str,
     model: Any,
     dataset: str,
     values: Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]],
@@ -297,41 +320,23 @@ def _reread(
     wanted: Callable[[Session], list[int]],
     extra: Mapping[str, Any],
 ) -> None:
-    """Read known documents again by id, in batches. The list is fixed in the cursor when the
-    step starts, so a resumed run continues the same list (review WP4). A document Erply no
-    longer returns was deleted there: its rows are removed."""
+    """Read known documents again by id, in batches, to bring them up to date. Nothing is
+    concluded from a document Erply does not return: deletions come only from Erply's deletion
+    log (review WP4). The step is read again as a whole if the run is resumed."""
     if state.cursor.get(f"{key}:done"):
         return
-    ids = state.cursor.get(f"{key}:ids")
-    if not isinstance(ids, list):
-        with state.factory() as db:
-            ids = wanted(db)
-        with session_scope(state.factory) as db:
-            state.cursor[f"{key}:ids"] = ids
-            state.save(db)
-    for offset in range(int(state.cursor.get(f"{key}:offset", 0)), len(ids), PAGE):
+    with state.factory() as db:
+        ids = wanted(db)
+    for offset in range(0, len(ids), PAGE):
         batch = [int(i) for i in ids[offset : offset + PAGE]]
         answer = state.client.read(
             request, ids=",".join(str(i) for i in batch), recordsOnPage=PAGE, **dict(extra)
         )
         state.note_request_time(answer)
-        # A document is taken as deleted only when a complete answer leaves it out.
-        records = complete_records(answer)
-        _store_page(state, model, dataset, records, values)
-        returned = {i for r in records if (i := _safe_id(r)) is not None}
-        # A record whose id cannot be read may be any of the asked documents: then nothing is
-        # concluded about absence in this batch (review WP4).
-        unreadable = any(_safe_id(r) is None for r in records)
-        gone = [] if unreadable else [i for i in batch if i not in returned]
-        with session_scope(state.factory) as db:
-            if gone:
-                # Applied only when the run succeeds (review WP4).
-                state.defer(db, "remove_documents", target, gone)
-            state.cursor[f"{key}:offset"] = offset + PAGE
-            state.save(db)
-    state.cursor.pop(f"{key}:offset", None)
-    state.cursor.pop(f"{key}:ids", None)
-    state.cursor[f"{key}:done"] = True
+        _store_page(state, model, dataset, page_dicts(answer), values)
+    with session_scope(state.factory) as db:
+        state.cursor[f"{key}:done"] = True
+        state.save(db)
 
 
 def _refresh_open_reserves(state: RunState) -> None:
@@ -341,7 +346,6 @@ def _refresh_open_reserves(state: RunState) -> None:
     _reread(
         state,
         "getSalesDocuments",
-        "sales",
         SalesLine,
         "sales_documents",
         _sales_values,
@@ -383,7 +387,7 @@ def sync_sales(state: RunState) -> None:
     )
     _removed_for_run(state, "sales", "salesDocuments")
     with session_scope(state.factory) as db:
-        for key in ("reserves:done", "unfulfilled:done", "removed:sales:done"):
+        for key in ("reserves:done", "unfulfilled:done", "removed:sales:from"):
             state.cursor.pop(key, None)
         state.save(db)
 
@@ -450,7 +454,6 @@ def sync_purchases(state: RunState) -> None:
         _reread(
             state,
             "getPurchaseDocuments",
-            "purchases",
             PurchaseLine,
             "purchase_documents",
             _purchase_values,
@@ -465,7 +468,7 @@ def sync_purchases(state: RunState) -> None:
             "purchases:open_done",
             "open:seen",
             "dropped:done",
-            "removed:purchases:done",
+            "removed:purchases:from",
         ):
             state.cursor.pop(key, None)
         state.save(db)
