@@ -60,14 +60,18 @@ def test_a_module_administrator_reaches_the_module_section_only(
     assert [d.details["permission"] for d in denials(engine)] == ["core.settings"]
 
 
-def test_the_planner_section_is_shown_as_planned(
+def test_the_planner_section_links_its_reference_screens(
     engine: Engine, app: FastAPI, client: TestClient
 ) -> None:
+    """WP5: the section links the warehouse and document type screen (D-63, D-69); the note
+    "arrives with the module" is gone with the first link."""
     person = make_person(engine, app, "sp_admin", ("supply_planner.admin",))
     sign_in(client, person)
     page = client.get("/admin/settings").text
     assert 'id="section-supply_planner"' in page
-    assert "Настройки модуля появятся вместе с модулем." in page
+    assert 'href="/catalog/reference"' in page
+    assert "Настройки модуля появятся вместе с модулем." not in page
+    assert 'href="/catalog/legal-entity"' not in page  # core.settings only
     assert 'id="section-logistics_audit"' not in page
 
 

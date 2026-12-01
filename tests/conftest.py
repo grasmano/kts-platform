@@ -112,11 +112,19 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
                 "core.audit_log, core.setting_version, core.integration_credential, "
                 "catalog.warehouse, catalog.brand, catalog.product_group, "
                 "catalog.product_category, "
-                "catalog.supplier, catalog.product, erply.raw_record, erply.sync_run, "
+                "catalog.supplier, catalog.product, catalog.warehouse_role, "
+                "catalog.document_type_class, erply.raw_record, erply.sync_run, "
                 "erply.sync_error, erply.dataset_freshness, erply.stock_state, "
                 "erply.stock_history, "
                 "erply.sales_line, erply.purchase_line, erply.account_state, erply.pending_change "
                 "RESTART IDENTITY CASCADE"
+            )
+        )
+        # The one legal entity is created by the migration and kept, without a name (CAT-01).
+        connection.execute(
+            text(
+                "UPDATE catalog.legal_entity SET name = NULL, updated_at = NULL, "
+                "updated_by_login = NULL"
             )
         )
     yield migrated_engine

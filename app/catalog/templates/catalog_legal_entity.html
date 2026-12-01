@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% set active = "/admin/settings" %}
+{% block content %}
+<h1 class="content__title">{{ t("catalog.ui.legal_entity") }}</h1>
+{{ messages(notice=notice) }}
+<p class="muted">{{ t("catalog.ui.legal_entity.intro") }}</p>
+<form method="post" action="/catalog/legal-entity" class="row g-2">
+  {{ csrf() }}
+  <div class="col-md-6"><input class="form-control" name="name" minlength="2" maxlength="256" required value="{{ legal_entity.name or '' }}" aria-label="{{ t('catalog.ui.legal_entity.name') }}" placeholder="{{ t('catalog.ui.legal_entity.name') }}"></div>
+  <div class="col-md-2"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+</form>
+{% if legal_entity.updated_at %}<p class="muted mt-2">{{ t("catalog.ui.changed") }}: {{ legal_entity.updated_at | dt }}, {{ legal_entity.updated_by_login }}</p>{% endif %}
+{% endblock %}

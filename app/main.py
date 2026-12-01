@@ -14,6 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 from starlette.concurrency import run_in_threadpool
 
+from app import catalog
+from app.catalog import web as catalog_web
 from app.core.audit import journal
 from app.core.auth.deps import CsrfFailed, Forbidden, NotAuthenticated, anonymous_actor
 from app.core.config import Settings, get_settings
@@ -41,6 +43,8 @@ from app.modules.logistics_audit.web import page as logistics_audit_page
 logistics_audit.register()
 supply_planner.register()
 erply.register()
+# After the modules: the catalog links its screens into their settings sections.
+catalog.register()
 
 # Navigation entries. ``available`` turns true when the module's gate is delivered.
 MODULES: tuple[ModuleEntry, ...] = (
@@ -153,6 +157,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(account_router)
     app.include_router(admin_router)
     app.include_router(integration_router)
+    app.include_router(catalog_web.router)
     app.mount(
         logistics_audit_page.STATIC_PATH,
         logistics_audit_page.static_files(),
