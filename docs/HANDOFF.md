@@ -23,7 +23,9 @@
     3 [P1] (ряд сходится: 7 → 3), исправлены (D-66 «Цикл 10»,
     `tests/integration/test_erply_review_fixes_9.py`); цикл 10 — по
     `docs/reviews/2026-12-01-wp4-verify-10-request.md`, результат —
-    `docs/reviews/2026-12-01-wp4-verify-10.md`.** Были:
+    `docs/reviews/2026-12-01-wp4-verify-10.md`. Цикл 10 — 1 [P1] (7 → 3 → 1), исправлен
+    (D-66 «Цикл 11»); цикл 11 — по `docs/reviews/2026-12-01-wp4-verify-11-request.md`, результат —
+    `docs/reviews/2026-12-01-wp4-verify-11.md`.** Были:
     1. Один разбор ID при подсчёте и записи: `" 3 "` — `engine._dedup_key` считает нечитаемым,
        `allowlist.integer` записывает как 3; должны совпадать.
     2. Выводы завершённых шагов, отброшенные при сбое: повтор пропускает шаг по `done:<шаг>`

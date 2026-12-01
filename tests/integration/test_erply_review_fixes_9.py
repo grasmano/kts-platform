@@ -161,3 +161,54 @@ def test_a_purchase_type_started_after_a_resume_gets_the_runs_window(
     }
     assert by_type and set(by_type.values()) == {(WINDOW["dateFrom"], WINDOW["dateTo"])}
     assert "PRCINVOICE" in by_type  # a type first read after the resume
+
+
+def test_the_reference_day_is_kept_even_when_the_first_window_was_empty(
+    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cycle 10: PRCORDER answers an empty page, PRCWAYBILL fails; resumed later, PRCINVOICE
+    still gets the run's window (16 October - 20 November)."""
+    monkeypatch.setattr(documents, "utc_now", lambda: FIRST_DAY)
+    sync_engine.run(
+        factory,
+        erply_client(DocErply()),
+        "purchases",
+        "full",
+        documents.sync_purchases,
+        {"months": 0},
+    )
+
+    class EmptyThenFails(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getPurchaseDocuments" and sent.get("type") == "PRCWAYBILL":
+                return {"status": {"responseStatus": "error", "errorCode": 9999}}
+            if request == "getPurchaseDocuments":
+                return ok([])
+            return super().answer(request, sent)
+
+    with pytest.raises(AppError):
+        sync_engine.run(
+            factory,
+            erply_client(EmptyThenFails()),
+            "purchases",
+            "full",
+            documents.sync_purchases,
+            {"window_days": 35},
+        )
+    monkeypatch.setattr(documents, "utc_now", lambda: LATER_DAY)
+    resumed = DocErply()
+    sync_engine.run(
+        factory,
+        erply_client(resumed),
+        "purchases",
+        "full",
+        documents.sync_purchases,
+        {"window_days": 35},
+    )
+    by_type = {
+        c["type"]: (c["dateFrom"], c["dateTo"])
+        for c in resumed.calls
+        if c["request"] == "getPurchaseDocuments" and "dateFrom" in c
+    }
+    assert by_type["PRCINVOICE"] == (WINDOW["dateFrom"], WINDOW["dateTo"])
+    assert set(by_type.values()) == {(WINDOW["dateFrom"], WINDOW["dateTo"])}

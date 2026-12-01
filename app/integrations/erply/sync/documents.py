@@ -200,6 +200,10 @@ def _windows(state: RunState, key: str) -> list[dict[str, Any]]:
                 for start, end in months(today, count if isinstance(count, int) else DEFAULT_MONTHS)
             ]
     state.cursor[f"{key}:windows"] = windows
+    # Kept in the database before the first request of a window: a resumed run reads the same
+    # windows from the same reference day even if nothing was stored yet (review WP4).
+    with session_scope(state.factory) as db:
+        state.save(db)
     return windows
 
 
@@ -258,6 +262,8 @@ def _sync(
         for records in state.pages(request, {**base, **window}, PAGE, "id"):
             _store_page(state, model, dataset, records, values)
         state.cursor[f"{key}:window"] = index + 1
+        with session_scope(state.factory) as db:
+            state.save(db)
     # The windows and their progress stay in the cursor until the run succeeds (a successful
     # run clears its cursor): a resumed run reads exactly these windows again where needed.
 
