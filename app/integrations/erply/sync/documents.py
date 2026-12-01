@@ -198,6 +198,8 @@ def _store_page(
 
             handle(state, db, str(document.get("id")), apply)
         if seen_key is not None:
+            if any(_safe_id(d) is None for d in records):
+                state.cursor[f"{seen_key}:unknown"] = True
             seen = set(state.cursor.get(seen_key, []))
             seen.update(i for d in records if (i := _safe_id(d)) is not None)
             state.cursor[seen_key] = sorted(seen)
@@ -256,12 +258,14 @@ def _sync(
         for records in state.pages(request, {**base, **window}, PAGE, "id"):
             _store_page(state, model, dataset, records, values, seen_key)
         if dated and seen_key is not None:
-            if state.paging_complete:
-                _close_window(state, model, window, seen_key, doc_type)
-            else:
-                # The window was not read to its end: no absence is concluded (review WP4).
+            if state.cursor.get(f"{seen_key}:unknown"):
+                # A document of the window had an unreadable id: it may be any of the stored
+                # ones, so none is taken as deleted (review WP4).
                 state.cursor.pop(seen_key, None)
+                state.cursor.pop(f"{seen_key}:unknown", None)
                 state.count("windows_not_closed")
+            else:
+                _close_window(state, model, window, seen_key, doc_type)
         state.cursor[f"{key}:window"] = index + 1
     state.cursor.pop(f"{key}:window", None)
     state.cursor.pop(f"{key}:windows", None)

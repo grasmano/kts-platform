@@ -299,7 +299,10 @@ def test_a_repeated_full_page_with_a_damaged_id_ends_the_paging(
             return super().answer(request, sent)
 
     erply = IgnoresPaging()
-    run(factory, erply, "catalog")
+    with pytest.raises(AppError) as cut:
+        run(factory, erply, "catalog")
+    # The repeat ends the reading at once, as a failed run (cycle 5: no partial "success").
+    assert cut.value.code == ErplyError.INCOMPLETE_ANSWER
     assert len([c for c in erply.calls if c["request"] == "getBrands"]) == 2
 
 

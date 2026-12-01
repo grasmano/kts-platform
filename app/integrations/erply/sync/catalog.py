@@ -50,6 +50,15 @@ def _upsert(db: Session, model: Any, values: Mapping[str, Any]) -> None:
     )
 
 
+def _missing(state: RunState, db: Session, dataset: str, model: Any, seen: Iterable[int]) -> int:
+    """Mark what Erply no longer returns, unless a record of the reading had an unreadable id:
+    it may be any of the stored ones (review WP4)."""
+    if state.cursor.pop(f"{dataset}:unknown", False) or state.ids_unknown:
+        state.count("missing_not_concluded")
+        return 0
+    return _mark_missing(db, model, seen, utc_now())
+
+
 def _mark_missing(db: Session, model: Any, seen: Iterable[int], now: datetime) -> int:
     result = db.execute(
         update(model)
@@ -84,6 +93,9 @@ def _simple(
                 present = None
             if present is not None:
                 seen.append(present)
+            else:
+                # Its product may be any stored one: no "missing" is concluded (review WP4).
+                state.cursor[f"{dataset}:unknown"] = True
 
             def apply(record: dict[str, Any] = record) -> None:
                 external = a.integer(record, key, required=True)
@@ -120,7 +132,7 @@ def sync_warehouses(state: RunState) -> None:
         lambda r: {"name": a.text(r, "name", 256) or "?", "code": a.text(r, "code", 64)},
     )
     with session_scope(state.factory) as db:
-        state.count("missing", _mark_missing(db, Warehouse, seen, utc_now()))
+        state.count("missing", _missing(state, db, "warehouses", Warehouse, seen))
         state.save(db)
 
 
@@ -142,7 +154,7 @@ def _paged_reference(
         seen.extend(_simple(state, dataset, model, chosen, key, values))
         state.cursor[f"{dataset}:seen"] = seen
     with session_scope(state.factory) as db:
-        state.count("missing", _mark_missing(db, model, seen, utc_now()))
+        state.count("missing", _missing(state, db, dataset, model, seen))
         state.cursor.pop(f"{dataset}:seen", None)
         state.save(db)
 
@@ -190,7 +202,7 @@ def sync_product_groups(state: RunState) -> None:
         },
     )
     with session_scope(state.factory) as db:
-        state.count("missing", _mark_missing(db, ProductGroup, seen, utc_now()))
+        state.count("missing", _missing(state, db, "product_groups", ProductGroup, seen))
         state.save(db)
 
 
@@ -270,7 +282,7 @@ def sync_products(state: RunState) -> None:
         state.cursor[f"products:{label}:done"] = True
     with session_scope(state.factory) as db:
         if state.mode == "full":
-            state.count("missing", _mark_missing(db, Product, seen, utc_now()))
+            state.count("missing", _missing(state, db, "products", Product, seen))
         for key in ("products:seen", "products:current:done", "products:archived:done"):
             state.cursor.pop(key, None)
         state.save(db)

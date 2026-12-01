@@ -31,6 +31,8 @@ ACTOR = Actor(user_id=None, login="test")
 BOX = SecretBox.parse(TEST_SECRET_KEYS)
 KEYS = frozenset(BOX.keys)
 NOW = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+# Inside a 35-day window and the current month's window whatever today is.
+RECENT = datetime.now(UTC).date().isoformat()
 
 
 @pytest.fixture(autouse=True)
@@ -126,7 +128,7 @@ def test_a_window_cut_by_a_repeated_page_concludes_no_deletion(
     engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     erply = DocErply()
-    erply.sales.append(sale(101, [(1, 3, 1)], reserveGoods=0))
+    erply.sales.append(sale(101, [(1, 3, 1)], reserveGoods=0, date=RECENT))
     run(factory, erply, "sales", "full", {"months": 0})
     monkeypatch.setattr(documents, "PAGE", 2)
     page = [sale(100, [(1, 1, 2)]), dict(sale(102, [(1, 2, 1)], reserveGoods=0), id=None)]
@@ -137,7 +139,9 @@ def test_a_window_cut_by_a_repeated_page_concludes_no_deletion(
                 return ok(page)  # the same full page whatever pageNo, no total
             return super().answer(request, sent)
 
-    run(factory, Repeats(), "sales", "full", {"window_days": 35})
+    with pytest.raises(AppError) as cut:
+        run(factory, Repeats(), "sales", "full", {"window_days": 35})
+    assert cut.value.code == ErplyError.INCOMPLETE_ANSWER
     with Session(engine) as db:
         line = db.scalars(select(SalesLine).where(SalesLine.document_id == 101)).one()
     assert line.removed_at is None
@@ -198,3 +202,127 @@ def test_a_product_committed_while_freshness_is_read_makes_the_warehouse_incompl
     assert added["done"] and fresh[1] is None and fresh[2] is None
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM catalog.product WHERE external_id = 777"))
+
+
+# --- cycle 5: complete readings only
+
+
+def stored_recent_sale(factory: sessionmaker[Session]) -> None:
+    erply = DocErply()
+    erply.sales = [
+        sale(100, [(1, 1, 2)], date=RECENT),
+        sale(101, [(1, 3, 1)], reserveGoods=0, date=RECENT),
+    ]
+    run(factory, erply, "sales", "full", {"months": 0})
+
+
+def sale_101_removed(engine: Engine) -> bool:
+    with Session(engine) as db:
+        line = db.scalars(select(SalesLine).where(SalesLine.document_id == 101)).one()
+        return line.removed_at is not None
+
+
+def test_ids_repeated_in_another_order_fail_the_reading(
+    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored_recent_sale(factory)
+    monkeypatch.setattr(documents, "PAGE", 2)
+    first = [sale(100, [(1, 1, 2)], date=RECENT), sale(102, [(1, 2, 1)], date=RECENT)]
+
+    class Reordered(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getSalesDocuments" and "dateFrom" in sent:
+                page = first if sent["pageNo"] == "1" else list(reversed(first))
+                return ok(page)
+            return super().answer(request, sent)
+
+    with pytest.raises(AppError) as cut:
+        run(factory, Reordered(), "sales", "full", {"window_days": 35})
+    assert cut.value.code == ErplyError.INCOMPLETE_ANSWER and not sale_101_removed(engine)
+
+
+def test_a_short_page_below_the_stated_total_fails_the_reading(
+    engine: Engine, factory: sessionmaker[Session]
+) -> None:
+    stored_recent_sale(factory)
+
+    class Short(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getSalesDocuments" and "dateFrom" in sent:
+                return ok([sale(100, [(1, 1, 2)], date=RECENT)], total=2)  # 1 of 2
+            return super().answer(request, sent)
+
+    with pytest.raises(AppError) as cut:
+        run(factory, Short(), "sales", "full", {"window_days": 35})
+    assert cut.value.code == ErplyError.INCOMPLETE_ANSWER and not sale_101_removed(engine)
+
+
+def test_an_unreadable_id_in_a_window_concludes_no_deletion(
+    engine: Engine, factory: sessionmaker[Session]
+) -> None:
+    stored_recent_sale(factory)
+
+    class Damaged(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getSalesDocuments" and "dateFrom" in sent:
+                damaged = dict(sale(101, [(1, 3, 1)], reserveGoods=0, date=RECENT), id=None)
+                return ok([sale(100, [(1, 1, 2)], date=RECENT), damaged], total=2)
+            return super().answer(request, sent)
+
+    run(factory, Damaged(), "sales", "full", {"window_days": 35})
+    assert not sale_101_removed(engine)
+
+
+def test_an_incomplete_first_load_moves_no_marks(
+    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(documents, "PAGE", 1)
+
+    class Repeats(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getSalesDocuments" and "dateFrom" in sent:
+                return ok([sale(100, [(1, 1, 2)], date=RECENT)])  # page 2 repeats page 1
+            return super().answer(request, sent)
+
+    with pytest.raises(AppError):
+        run(factory, Repeats(), "sales", "full", {"months": 0})
+    with Session(engine) as db:
+        fresh = db.get(DatasetFreshness, "sales")
+    assert fresh is not None and fresh.last_full_at is None and fresh.erply_since is None
+    assert fresh.last_success_at is None and fresh.last_status == "failed"
+
+
+def test_a_failed_run_keeps_the_corrected_options_for_its_resume(
+    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reconciliation queued for the old account runs in full; if it fails after a committed
+    page, its cursor holds the corrected options, so the next full run resumes it."""
+    with Session(engine) as db:
+        db.add(
+            DatasetFreshness(
+                dataset="sales",
+                account="999999",
+                last_full_at=NOW,
+                last_success_at=NOW,
+                erply_since=1_700_000_000,
+            )
+        )
+        db.commit()
+    monkeypatch.setattr(documents, "PAGE", 1)
+
+    class FailsLater(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getSalesDocuments" and "dateFrom" in sent and sent["pageNo"] == "2":
+                return {"status": {"responseStatus": "error", "errorCode": 1002}}
+            if request == "getSalesDocuments" and "dateFrom" in sent:
+                return ok([sale(100, [(1, 1, 2)], date=RECENT)])
+            return super().answer(request, sent)
+
+    with pytest.raises(AppError):
+        run(factory, FailsLater(), "sales", "full", {"window_days": 35})
+    with Session(engine) as db:
+        failed = db.scalars(
+            select(SyncRun).where(SyncRun.dataset == "sales").order_by(SyncRun.id.desc())
+        ).first()
+    assert failed is not None and failed.status == "failed"
+    assert "window_days" not in failed.cursor.get("options", {})

@@ -69,6 +69,28 @@ def _dedup_key(value: Any) -> Any:
     return None
 
 
+def _stated(value: Any) -> int:
+    """A count Erply states, or E3013 when it is not a number."""
+    try:
+        return int(str(value))
+    except ValueError:
+        raise AppError(ErplyError.INCOMPLETE_ANSWER) from None
+
+
+def page_records(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The records of one page: a list of records matching ``recordsInResponse`` when stated,
+    or E3013. The total is checked by the paging itself."""
+    records = answer.get("records")
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    if any("reportLink" in record for record in records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    if "recordsInResponse" in answer["status"]:
+        if _stated(answer["status"]["recordsInResponse"]) != len(records):
+            raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    return records
+
+
 def complete_records(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The records of a complete answer, or E3013. A conclusion about what Erply does not have
     (a zero, a deleted document) is drawn only from such an answer: a list of records, every
@@ -115,8 +137,9 @@ class RunState:
     advance_since: bool = True
     # Counters of the record being handled: kept only if its savepoint survives (review WP4).
     _pending: dict[str, int] | None = None
-    # Whether the last paging reached its natural end (not a page Erply repeated whole).
-    paging_complete: bool = True
+    # A record of this run had an id that could not be read: its absence-based conclusions
+    # (deleted documents, missing products) are not drawn (review WP4).
+    ids_unknown: bool = False
 
     def count(self, name: str, by: int = 1) -> None:
         target = self._pending if self._pending is not None else self.counts
@@ -173,45 +196,50 @@ class RunState:
         self, request: str, parameters: Mapping[str, Any], page_size: int, key: str
     ) -> Iterator[list[dict[str, Any]]]:
         """Pages of a paged request from the page the cursor holds; the cursor moves on after
-        each page the caller has handled (it calls ``page_done``). Stops at the last page, when
-        a page brings nothing new (a request that ignores paging), or at ``recordsTotal``."""
+        each page the caller has handled.
+
+        The reading is complete or it fails (review WP4): it ends normally only at a short or
+        empty page, every page holding as many records as Erply says it does
+        (``recordsInResponse``), and, when Erply states a total, with exactly that many records
+        read. A page that brings no new id (a request that ignores paging, ids repeated in any
+        order) or a total that does not add up is E3013: the run fails, nothing is concluded
+        from it and the next run reads the same request again. A record whose id cannot be
+        read sets ``ids_unknown``: absence may then not be concluded from this reading."""
         page = int(self.cursor.get(f"{request}:page", 1))
+        counted = int(self.cursor.get(f"{request}:count", 0))
         seen: set[Any] = set()
-        previous: str | None = None
-        self.paging_complete = True
         while True:
             answer = self.client.read(
                 request, recordsOnPage=page_size, pageNo=page, **dict(parameters)
             )
             self.note_request_time(answer)
-            records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
-            # A request that ignores paging repeats the same page: it ends here, also when
-            # its ids cannot be compared (review WP4).
-            fingerprint = hashlib.sha256(
-                json.dumps(records, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()
-            if records and fingerprint == previous:
-                self.cursor.pop(f"{request}:page", None)
-                # Erply ignored paging: what lies beyond this page is unknown (review WP4).
-                self.paging_complete = False
-                return
-            previous = fingerprint
+            records = page_records(answer)
             fresh = [r for r in records if _dedup_key(r.get(key)) not in seen]
+            if any(_dedup_key(r.get(key)) is None for r in records):
+                self.ids_unknown = True
+            if records and not [r for r in fresh if _dedup_key(r.get(key)) is not None]:
+                if not any(_dedup_key(r.get(key)) is None for r in records) or page > 1:
+                    raise AppError(ErplyError.INCOMPLETE_ANSWER)
             seen.update(k for r in records if (k := _dedup_key(r.get(key))) is not None)
+            counted += len(records)
             if fresh:
                 yield fresh
             total = answer["status"].get("recordsTotal")
-            done_so_far = (page - 1) * page_size + len(records)
-            last = (
-                len(records) < page_size
-                or not fresh
-                or (isinstance(total, int) and done_so_far >= total)
-            )
-            if last:
+            if len(records) < page_size:
+                if total is not None and _stated(total) != counted:
+                    raise AppError(ErplyError.INCOMPLETE_ANSWER)
                 self.cursor.pop(f"{request}:page", None)
+                self.cursor.pop(f"{request}:count", None)
+                return
+            if total is not None and counted >= _stated(total):
+                if counted != _stated(total):
+                    raise AppError(ErplyError.INCOMPLETE_ANSWER)
+                self.cursor.pop(f"{request}:page", None)
+                self.cursor.pop(f"{request}:count", None)
                 return
             page += 1
             self.cursor[f"{request}:page"] = page
+            self.cursor[f"{request}:count"] = counted
 
     def note_request_time(self, answer: Mapping[str, Any]) -> None:
         """The earliest Erply time of this run's requests: the next run starts there."""
