@@ -228,7 +228,10 @@ def test_an_answer_by_id_removes_nothing(engine: Engine, factory: sessionmaker[S
             return super().answer(request, sent)
 
     missing = Missing()
-    run(factory, missing, "purchases", "full", {"window_days": 35})
+    # A contradicting answer fails the run (E3013) but concludes nothing (review WP4, cycle 8).
+    with pytest.raises(AppError) as refused:
+        run(factory, missing, "purchases", "full", {"window_days": 35})
+    assert refused.value.code == ErplyError.INCOMPLETE_ANSWER
     assert any("ids" in c for c in missing.calls)  # the re-read by id did happen
     with Session(engine) as db:
         line = db.scalars(select(PurchaseLine)).one()

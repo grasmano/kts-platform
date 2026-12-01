@@ -13,11 +13,11 @@
 """
 
 from collections.abc import Callable, Mapping
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import or_, select
+from sqlalchemy import BigInteger, cast, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -25,7 +25,7 @@ from app.core.db import session_scope
 from app.core.types import utc_now
 from app.integrations.erply import allowlist as a
 from app.integrations.erply.models import PendingChange, PurchaseLine, SalesLine
-from app.integrations.erply.sync.engine import RunState, handle, page_dicts
+from app.integrations.erply.sync.engine import RunState, complete_records, handle, page_dicts
 
 PAGE: Final = 100
 DEFAULT_MONTHS: Final = 24
@@ -114,7 +114,7 @@ def _store_document(
         .where(
             PendingChange.sync_run_id == state.run_id,
             PendingChange.kind == "document_rows",
-            PendingChange.ids[0].as_integer() == document_id,
+            cast(PendingChange.ids[0].astext, BigInteger) == document_id,
         )
         .limit(1)
     )
@@ -185,6 +185,9 @@ def _windows(state: RunState, key: str) -> list[dict[str, Any]]:
                     "dateTo": today.isoformat(),
                 }
             ]
+            # The deletion log of the reconciliation starts where its window starts, also for a
+            # run resumed on a later day (review WP4).
+            state.cursor.setdefault("reconcile:from", windows[0]["dateFrom"])
         else:
             count = state.options.get("months", DEFAULT_MONTHS)
             windows = [
@@ -234,6 +237,7 @@ def _sync(
     base: Mapping[str, Any],
     values: Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]],
     doc_type: str | None = None,
+    units: tuple[str, ...] = (),
 ) -> None:
     """Read the windows of the run and store what they return. A window never concludes that a
     document it did not return was deleted: deletions come from Erply's deletion log
@@ -244,6 +248,8 @@ def _sync(
     for index in range(start, len(windows)):
         window = windows[index]
         state.set_step(f"{request}:{doc_type or 'all'}:{index}")
+        # A conclusion drawn here (rows that left a document) names the window and the item.
+        state.units = (*units, f"window:{key}:{index}")
         for records in state.pages(request, {**base, **window}, PAGE, "id"):
             _store_page(state, model, dataset, records, values)
         state.cursor[f"{key}:window"] = index + 1
@@ -277,6 +283,8 @@ def _removed_for_run(state: RunState, target: str, table: str) -> None:
     bound is fixed when the run first computes it, so a resumed run reads the same period; the
     step is always read in the run that succeeds, as its conclusions are not carried over."""
     key = f"removed:{target}:from"
+    # The log is read in every run (never skipped on resume): it names no resumable progress.
+    state.units = ()
     since = state.cursor.get(key)
     if not isinstance(since, int):
         since = None
@@ -284,7 +292,12 @@ def _removed_for_run(state: RunState, target: str, table: str) -> None:
             since = state.since
         days = state.options.get("window_days")
         if isinstance(days, int) and days > 0:
-            since = int((utc_now() - timedelta(days=days)).timestamp())
+            start = state.cursor.get("reconcile:from")
+            since = (
+                int(datetime.fromisoformat(str(start)).replace(tzinfo=UTC).timestamp())
+                if start
+                else int((utc_now() - timedelta(days=days)).timestamp())
+            )
         if since is None:
             return
         with session_scope(state.factory) as db:
@@ -325,6 +338,7 @@ def _reread(
     log (review WP4). The step is read again as a whole if the run is resumed."""
     if state.cursor.get(f"{key}:done"):
         return
+    state.units = (f"flag:{key}:done",)
     with state.factory() as db:
         ids = wanted(db)
     for offset in range(0, len(ids), PAGE):
@@ -334,6 +348,9 @@ def _reread(
         )
         state.note_request_time(answer)
         _store_page(state, model, dataset, page_dicts(answer), values)
+        # Stored first (bad records journalled), then judged: a contradicting answer fails the
+        # run with E3013, so the step is not taken as done (review WP4).
+        complete_records(answer)
     with session_scope(state.factory) as db:
         state.cursor[f"{key}:done"] = True
         state.save(db)
@@ -362,6 +379,7 @@ def _unfulfilled(state: RunState) -> None:
     if state.mode != "full" or state.cursor.get("unfulfilled:done"):
         return
     state.set_step("getSalesDocuments:unfulfilled")
+    state.units = ("flag:unfulfilled:done",)
     for records in state.pages(
         "getSalesDocuments",
         {"getUnfulfilledDocuments": 1, "getRowsForAllInvoices": 1},
@@ -423,12 +441,16 @@ def sync_purchases(state: RunState) -> None:
             {"type": kind, "getRowsForAllInvoices": 1},
             _purchase_values,
             doc_type=kind,
+            units=(f"list:purchases:types:{kind}",),
         )
         done.append(kind)
         state.cursor["purchases:types"] = done
     if state.mode == "full" and not state.cursor.get("purchases:open_done"):
         # The nightly run checks every open order, whatever its date (ARCHITECTURE §6).
         state.set_step("getPurchaseDocuments:open_orders")
+        state.units = ("flag:purchases:open_done", "flag:dropped:done")
+        # The step reads from page 1: only the ids of this reading count (review WP4).
+        state.cursor["open:seen"] = []
         for records in state.pages(
             "getPurchaseDocuments",
             {"type": "PRCORDER", "status": OPEN_ORDER_STATUSES, "getRowsForAllInvoices": 1},

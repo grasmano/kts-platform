@@ -127,18 +127,17 @@ class Erply:
                 [{"productCategoryID": 7, "productCategoryName": "Water", "parentCategoryID": 0}]
             )
         if request == "getSuppliers":
-            return ok(
-                [
-                    {"supplierID": 501, "supplierType": "COMPANY", "companyName": "Factory One"},
-                    {
-                        "supplierID": 502,
-                        "supplierType": "PERSON",
-                        "fullName": "Private Person",
-                        "firstName": "Private",
-                        "lastName": "Person",
-                    },
-                ]
-            )
+            suppliers = [
+                {"supplierID": 501, "supplierType": "COMPANY", "companyName": "Factory One"},
+                {
+                    "supplierID": 502,
+                    "supplierType": "PERSON",
+                    "fullName": "Private Person",
+                    "firstName": "Private",
+                    "lastName": "Person",
+                },
+            ]
+            return ok(suppliers[(page - 1) * size : page * size], total=len(suppliers))
         if request == "getProducts":
             source = self.archived if sent.get("active") == "0" else self.products
             return ok(source[(page - 1) * size : page * size], total=len(source))
@@ -261,7 +260,9 @@ def test_a_failed_run_is_journalled_and_the_next_one_resumes_where_it_stopped(
     before = len(erply.calls)
     sync(factory, erply)
     resumed = [c["request"] for c in erply.calls[before:]]
-    assert "getWarehouses" not in resumed and "getSuppliers" not in resumed
+    # Steps whose conclusions ("missing" marks) were dropped with the failed run are read again
+    # (verification review WP4, cycle 8); the products step resumes from its start.
+    assert "getWarehouses" in resumed and "getSuppliers" in resumed
     assert "getProducts" in resumed
 
 

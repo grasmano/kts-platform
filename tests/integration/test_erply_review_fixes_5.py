@@ -332,8 +332,11 @@ def test_a_failed_run_keeps_the_corrected_options_for_its_resume(
                 return ok([])
             return super().answer(request, sent)
 
+    failing = FailsInTheSecondWindow()
+    # The same document everywhere: no conclusion is drawn, so nothing has to be read again.
+    failing.sales = [sale(100, [(1, 1, 2)], date=RECENT)]
     with pytest.raises(AppError):
-        run(factory, FailsInTheSecondWindow(), "sales", "full", {"window_days": 35})
+        run(factory, failing, "sales", "full", {"window_days": 35})
     with Session(engine) as db:
         failed = db.scalars(
             select(SyncRun).where(SyncRun.dataset == "sales").order_by(SyncRun.id.desc())
@@ -343,6 +346,7 @@ def test_a_failed_run_keeps_the_corrected_options_for_its_resume(
     windows = failed.cursor["getSalesDocuments:all:windows"]
     assert len(windows) == 25 and failed.cursor["getSalesDocuments:all:window"] == 1
     resumed = DocErply()
+    resumed.sales = [sale(100, [(1, 1, 2)], date=RECENT)]
     run(factory, resumed, "sales", "full", {})
     first = [c for c in resumed.calls if c["request"] == "getSalesDocuments" and "dateFrom" in c]
     # Resumed: it starts at the second window, where the failed run stopped, not at the first.

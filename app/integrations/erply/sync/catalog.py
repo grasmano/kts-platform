@@ -149,15 +149,16 @@ def _paged_reference(
     keep: Any = None,
 ) -> None:
     state.set_step(request)
-    seen: list[int] = list(state.cursor.get(f"{dataset}:seen", []))
+    # The ids present are collected anew by every reading of the step (it reads from page 1);
+    # nothing of a failed reading counts (review WP4).
+    seen: list[int] = []
+    state.cursor.pop(f"{dataset}:unknown", None)
     for records in state.pages(request, parameters or {}, DOCUMENT_PAGE, key):
         chosen = [r for r in records if keep is None or keep(r)]
         state.count("skipped", len(records) - len(chosen))
         seen.extend(_simple(state, dataset, model, chosen, key, values))
-        state.cursor[f"{dataset}:seen"] = seen
     with session_scope(state.factory) as db:
         state.count("missing", _missing(state, db, dataset, model, seen))
-        state.cursor.pop(f"{dataset}:seen", None)
         state.save(db)
 
 
@@ -267,26 +268,22 @@ def _product_values(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def sync_products(state: RunState) -> None:
-    seen: list[int] = list(state.cursor.get("products:seen", []))
+    # Both passes are read in full by every reading of the step: the ids present come from this
+    # reading only (review WP4).
+    seen: list[int] = []
+    state.cursor.pop("products:unknown", None)
     since = state.since if state.mode == "incremental" else None
     # Two passes: the default set, then archived products (only with active=0).
     for label, extra in (("current", {}), ("archived", {"active": 0})):
-        if state.cursor.get(f"products:{label}:done"):
-            continue
         state.set_step(f"getProducts:{label}")
         parameters: dict[str, Any] = {"getPackageInfo": 1, **extra}
         if since is not None:
             parameters["changedSince"] = since
         for records in state.pages("getProducts", parameters, PRODUCT_PAGE, "productID"):
             seen.extend(_simple(state, "products", Product, records, "productID", _product_values))
-            if state.mode == "full":
-                state.cursor["products:seen"] = seen
-        state.cursor[f"products:{label}:done"] = True
     with session_scope(state.factory) as db:
         if state.mode == "full":
             state.count("missing", _missing(state, db, "products", Product, seen))
-        for key in ("products:seen", "products:current:done", "products:archived:done"):
-            state.cursor.pop(key, None)
         state.save(db)
     if since is not None:
         mark_deleted(state, "products", Product, since)
@@ -325,6 +322,9 @@ def sync_catalog(state: RunState) -> None:
     ):
         if state.cursor.get(f"done:{name}"):
             continue
+        # A conclusion of the step names it: if it is dropped with a failed run, the resumed
+        # run reads the step again (review WP4).
+        state.units = (f"flag:done:{name}",)
         step(state)
         state.cursor[f"done:{name}"] = True
         with session_scope(state.factory) as db:

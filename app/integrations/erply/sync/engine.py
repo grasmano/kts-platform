@@ -66,12 +66,13 @@ def _dedup_key(value: Any) -> int | None:
     """A record id as the record handlers read it - a positive whole number - or None for
     anything else (unreadable; the record's handler journals it, ERP-09). "3" and 3 are one id;
     no other value is ever kept (review WP4)."""
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, int | str) or len(str(value)) > 24:
         return None
-    text = str(value) if isinstance(value, int | str) else ""
-    if re.fullmatch(r"[0-9]{1,18}", text) and int(text) > 0:
-        return int(text)
-    return None
+    try:
+        number = int(str(value))  # the same reading as allowlist.integer (" 3 " is 3)
+    except ValueError:
+        return None
+    return number if 0 < number < 10**18 else None
 
 
 def _stated(value: Any) -> int:
@@ -150,6 +151,10 @@ class RunState:
     advance_since: bool = True
     # Counters of the record being handled: kept only if its savepoint survives (review WP4).
     _pending: dict[str, int] | None = None
+    # The resumable progress the current work belongs to (a step flag, a window, an item of a
+    # list): a conclusion drawn there names it, so a resumed run does that work again when the
+    # conclusion was dropped with its failed run (review WP4).
+    units: tuple[str, ...] = ()
     # A record of this run had an id that could not be read: its absence-based conclusions
     # (missing products) are not drawn (review WP4).
     ids_unknown: bool = False
@@ -257,8 +262,14 @@ class RunState:
             page += 1
 
     def defer(self, db: Session, kind: str, target: str, ids: list[int]) -> None:
-        """A conclusion about absence, applied only when the run succeeds (review WP4)."""
+        """A conclusion about absence, applied only when the run succeeds (review WP4). The
+        progress it belongs to is noted in the cursor of the same transaction."""
         db.add(PendingChange(sync_run_id=self.run_id, kind=kind, target=target, ids=ids))
+        concluded = list(self.cursor.get("concluded", []))
+        for unit in self.units:
+            if unit not in concluded:
+                concluded.append(unit)
+        self.cursor["concluded"] = concluded
 
     def note_request_time(self, answer: Mapping[str, Any]) -> None:
         """The earliest Erply time of this run's requests: the next run starts there."""
@@ -430,8 +441,9 @@ def _start(
             and previous.cursor.get("options", {}) == wanted
         ):
             # The cursor in the database holds only committed progress: the steps and windows
-            # already done. Conclusions about absence are not carried over (review WP4).
-            cursor = dict(previous.cursor)
+            # already done. Conclusions about absence are not carried over (review WP4): the
+            # progress that drew them is undone, so this run draws them again.
+            cursor = _rewind(dict(previous.cursor))
         since = fresh.erply_since if mode == "incremental" else None
         if "since" in cursor:
             since = cursor["since"]
@@ -620,3 +632,20 @@ def _apply_pending(db: Session, state: RunState, now: datetime) -> None:
     record = db.get(SyncRun, state.run_id)
     assert record is not None
     record.counts = dict(state.counts)
+
+
+def _rewind(cursor: dict[str, Any]) -> dict[str, Any]:
+    """Undo the resumable progress whose conclusions were dropped with its failed run:
+    ``flag:<key>`` removes a step flag, ``window:<key>:<i>`` reads windows again from ``i``,
+    ``list:<key>:<value>`` takes an item off a list of done items."""
+    for unit in cursor.pop("concluded", []):
+        kind, _, rest = str(unit).partition(":")
+        if kind == "flag":
+            cursor.pop(rest, None)
+        elif kind == "window":
+            key, _, index = rest.rpartition(":")
+            cursor[f"{key}:window"] = min(int(cursor.get(f"{key}:window", 0)), int(index))
+        elif kind == "list":
+            key, _, value = rest.rpartition(":")
+            cursor[key] = [item for item in cursor.get(key, []) if item != value]
+    return cursor
