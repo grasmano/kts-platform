@@ -31,21 +31,40 @@ def window(total: int, page: int) -> tuple[int, int, int]:
     return first, min(first + PAGE_SIZE, total), pages
 
 
+def paged[T](items: list[T], page: int) -> tuple[list[T], tuple[int, int, int, int]]:
+    """One page of a list and its state: (page, last page, first row number, last row number)."""
+    first, end, pages = window(len(items), page)
+    return items[first:end], (min(page, pages), pages, first + 1, end)
+
+
 @router.get(DATA_QUALITY_PATH)
 def data_quality_page(
-    request: Request, db: DB, auth: PlannerViewer, page: PageNumber = 1, rpage: PageNumber = 1
+    request: Request,
+    db: DB,
+    auth: PlannerViewer,
+    page: PageNumber = 1,
+    rpage: PageNumber = 1,
+    wpage: PageNumber = 1,
+    tpage: PageNumber = 1,
 ) -> Response:
+    """Every list of the screen is paged: products, warehouses, document types, reserve."""
     report = data_quality.report(db)
-    first, end, pages = window(len(report.products), page)
-    rfirst, rend, rpages = window(len(report.reserve_mismatches), rpage)
+    products, products_page = paged(report.products, page)
+    reserve, reserve_page = paged(report.reserve_mismatches, rpage)
+    warehouses, warehouses_page = paged(report.warehouses_without_role, wpage)
+    types, types_page = paged(report.unclassified_types, tpage)
     return render(
         request,
         "data_quality.html",
         report=report,
-        products=report.products[first:end],
-        products_page=(min(page, pages), pages, first + 1, end),
-        reserve=report.reserve_mismatches[rfirst:rend],
-        reserve_page=(min(rpage, rpages), rpages, rfirst + 1, rend),
+        products=products,
+        products_page=products_page,
+        reserve=reserve,
+        reserve_page=reserve_page,
+        warehouses=warehouses,
+        warehouses_page=warehouses_page,
+        types=types,
+        types_page=types_page,
         critical=data_quality.CRITICAL,
         assumption=data_quality.ASSUMPTION,
         can_fix=auth.has(SUPPLY_PLANNER_ADMIN),

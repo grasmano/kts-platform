@@ -62,6 +62,16 @@ def seeded(engine: Engine) -> None:
                 product(4, 19, reorder_multiple=None, purchase_price=None, packages=None),
                 product(5, 18, supplier=7),  # brand of one manufacturer, supplier of the other
                 product(6, 99),  # a brand of no manufacturer: not checked
+                # Weight only, no dimensions, no package data: nothing stands in for the package.
+                product(
+                    7,
+                    18,
+                    length=None,
+                    width=None,
+                    height=None,
+                    volume=None,
+                    packages=None,
+                ),
                 Warehouse(source_system="erply", external_id=1, name="Main"),
                 Warehouse(source_system="erply", external_id=2, name="Poland"),
                 SalesLine(
@@ -131,7 +141,7 @@ def seeded(engine: Engine) -> None:
 def test_the_report_names_each_missing_parameter(engine: Engine, seeded: None) -> None:
     with Session(engine) as db:
         found = data_quality.report(db)
-    assert found.products_checked == 5  # product 6 belongs to no manufacturer of the module
+    assert found.products_checked == 6  # product 6 belongs to no manufacturer of the module
     by_product = {item.product.external_id: item.issues for item in found.products}
     assert by_product == {
         2: ("no_weight",),
@@ -140,6 +150,7 @@ def test_the_report_names_each_missing_parameter(engine: Engine, seeded: None) -
         # assumption, apart from the missing price (information only).
         4: ("no_reorder_multiple", "package_from_product", "no_price"),
         5: ("two_manufacturers",),
+        7: ("no_dimensions",),  # no "package = product dimensions": there are none
     }
     assert [w.name for w in found.warehouses_without_role] == ["Main", "Poland"]
     assert found.unclassified_types == [("INVWAYBILL", 1), ("ORDER", 1)]
@@ -189,6 +200,24 @@ def test_long_lists_are_paged_and_counts_stay_whole(
     assert "P2" in first and "P3" in first and "P4" not in first
     assert "P4" in second and "P5" in second and "P2" not in second
     for text in (first, second):
-        assert "С замечаниями: 4." in text  # the count is over every product
+        assert "С замечаниями: 5." in text  # the count is over every product
     assert "Исправить" in first  # the module administrator gets the links
     assert client.get(f"{PAGE}?page=0").status_code == 422
+
+
+def test_every_list_of_the_screen_is_paged(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    seeded: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Warehouses without a role and document types without a class are paged like products."""
+    monkeypatch.setattr(data_quality_web, "PAGE_SIZE", 1)
+    sign_in(client, make_person(engine, app, "viewer", ("supply_planner.viewer",)))
+    first = client.get(PAGE).text
+    second = client.get(f"{PAGE}?wpage=2&tpage=2").text
+    assert "Main" in first and "Poland" not in first
+    assert "Poland" in second
+    assert "<code>INVWAYBILL</code>" in first and "<code>ORDER</code>" not in first
+    assert "<code>ORDER</code>" in second

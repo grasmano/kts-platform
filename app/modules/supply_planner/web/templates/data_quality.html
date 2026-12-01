@@ -53,7 +53,8 @@
 <section class="mb-4" aria-labelledby="dq-warehouses">
   <h2 class="h5" id="dq-warehouses">{{ t("supply_planner.ui.dq.warehouses") }}</h2>
   {% if report.warehouses_without_role %}
-  <ul>{% for w in report.warehouses_without_role %}<li>{{ w.name }}{% if w.source_system == "erply" %} (#{{ w.external_id }}){% endif %}</li>{% endfor %}</ul>
+  {{ pager(warehouses_page, "wpage", report.warehouses_without_role | length) }}
+  <ul>{% for w in warehouses %}<li>{{ w.name }}{% if w.source_system == "erply" %} (#{{ w.external_id }}){% endif %}</li>{% endfor %}</ul>
   {% if can_fix %}<p><a href="/catalog/reference">{{ t("supply_planner.ui.dq.fix_link") }}</a></p>{% endif %}
   {% else %}<p class="muted">{{ t("supply_planner.ui.dq.none") }}</p>{% endif %}
 </section>
@@ -62,7 +63,8 @@
   <h2 class="h5" id="dq-types">{{ t("supply_planner.ui.dq.document_types") }}</h2>
   {% if report.untyped_lines %}<p class="text-danger">{{ t("supply_planner.ui.dq.no_type", lines=report.untyped_lines) }}</p>{% endif %}
   {% if report.unclassified_types %}
-  <ul>{% for doc_type, lines in report.unclassified_types %}<li><code>{{ doc_type }}</code> — {{ lines }} {{ t("supply_planner.ui.dq.lines") }}</li>{% endfor %}</ul>
+  {{ pager(types_page, "tpage", report.unclassified_types | length) }}
+  <ul>{% for doc_type, lines in types %}<li><code>{{ doc_type }}</code> — {{ lines }} {{ t("supply_planner.ui.dq.lines") }}</li>{% endfor %}</ul>
   {% if can_fix %}<p><a href="/catalog/reference">{{ t("supply_planner.ui.dq.fix_link") }}</a></p>{% endif %}
   {% elif not report.untyped_lines %}<p class="muted">{{ t("supply_planner.ui.dq.none") }}</p>{% endif %}
 </section>

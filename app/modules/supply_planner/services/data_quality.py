@@ -78,8 +78,9 @@ def product_issues(product: catalog_read.ProductFacts, owners: Iterable[str]) ->
         issues.append("no_reorder_multiple")
     if len(tuple(owners)) > 1:
         issues.append("two_manufacturers")
-    if not product.has_packages and (weight or dimensions):
-        # The product's own values would stand in for the package (Q-27).
+    if not product.has_packages and dimensions:
+        # The product's own dimensions would stand in for the package (Q-27); with no dimensions
+        # there is nothing to stand in, and "no dimensions" already says so.
         issues.append("package_from_product")
     if not product.has_purchase_price:
         issues.append("no_price")
