@@ -212,3 +212,20 @@ class PurchaseLine(_DocumentLine, Base):
     delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Financial: only with *.financials (SECURITY_BASELINE §5).
     unit_cost: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+
+
+class PendingChange(Base):
+    """A conclusion about absence waiting for its run's success (review WP4): ``kind`` is
+    ``remove_documents`` (ids), ``catalog_deleted`` (ids) or ``catalog_missing`` (the ids seen;
+    the rest is missing); ``target`` names the table."""
+
+    __tablename__ = "pending_change"
+    __table_args__ = (Index("ix_pending_change_sync_run_id", "sync_run_id"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    sync_run_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.sync_run.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String(32))
+    target: Mapped[str] = mapped_column(String(32))
+    ids: Mapped[list[int]] = mapped_column(JSONB)

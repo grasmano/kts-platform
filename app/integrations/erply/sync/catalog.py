@@ -51,12 +51,14 @@ def _upsert(db: Session, model: Any, values: Mapping[str, Any]) -> None:
 
 
 def _missing(state: RunState, db: Session, dataset: str, model: Any, seen: Iterable[int]) -> int:
-    """Mark what Erply no longer returns, unless a record of the reading had an unreadable id:
-    it may be any of the stored ones (review WP4)."""
+    """Conclude that what Erply no longer returns is missing - when the run succeeds, and only
+    if no record of the reading had an unreadable id: it may be any of the stored ones
+    (review WP4). Returns 0: the count comes when the conclusion is applied."""
     if state.cursor.pop(f"{dataset}:unknown", False) or state.ids_unknown:
         state.count("missing_not_concluded")
         return 0
-    return _mark_missing(db, model, seen, utc_now())
+    state.defer(db, "catalog_missing", dataset, sorted(set(seen)))
+    return 0
 
 
 def _mark_missing(db: Session, model: Any, seen: Iterable[int], now: datetime) -> int:
@@ -296,19 +298,18 @@ def mark_deleted(state: RunState, table: str, model: Any, since: int) -> None:
     for records in state.pages(
         "getUserOperationsLog", {"tableName": table, "addedFrom": since}, LOG_PAGE, "logID"
     ):
-        ids = [i for r in records if (i := a.integer(r, "itemID")) is not None]
+        ids: list[int] = []
+        for r in records:
+            try:
+                item = a.integer(r, "itemID")
+            except a.BadValue:
+                continue
+            if item is not None:
+                ids.append(item)
         with session_scope(state.factory) as db:
             if ids:
-                result = db.execute(
-                    update(model)
-                    .where(
-                        model.source_system == ERPLY,
-                        model.external_id.in_(ids),
-                        model.missing_since.is_(None),
-                    )
-                    .values(missing_since=utc_now())
-                )
-                state.count("deleted", int(getattr(result, "rowcount", 0) or 0))
+                # Applied only when the run succeeds (review WP4).
+                state.defer(db, "catalog_deleted", table, ids)
             state.save(db)
 
 

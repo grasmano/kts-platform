@@ -32,7 +32,15 @@ BOX = SecretBox.parse(TEST_SECRET_KEYS)
 KEYS = frozenset(BOX.keys)
 NOW = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 # Inside a 35-day window and the current month's window whatever today is.
-RECENT = datetime.now(UTC).date().isoformat()
+# One date for the fixtures and for the windows of the runs (the clock of the sales sync is
+# fixed below): the tests do not depend on today or on midnight between collection and run.
+TODAY = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+RECENT = TODAY.date().isoformat()
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(documents, "utc_now", lambda: TODAY)
 
 
 @pytest.fixture(autouse=True)
@@ -309,20 +317,33 @@ def test_a_failed_run_keeps_the_corrected_options_for_its_resume(
         )
         db.commit()
     monkeypatch.setattr(documents, "PAGE", 1)
+    asked: list[str] = []
 
-    class FailsLater(DocErply):
+    class FailsInTheSecondWindow(DocErply):
         def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
-            if request == "getSalesDocuments" and "dateFrom" in sent and sent["pageNo"] == "2":
-                return {"status": {"responseStatus": "error", "errorCode": 1002}}
             if request == "getSalesDocuments" and "dateFrom" in sent:
-                return ok([sale(100, [(1, 1, 2)], date=RECENT)])
+                if sent["dateFrom"] not in asked:
+                    asked.append(sent["dateFrom"])
+                second = asked.index(sent["dateFrom"]) == 1
+                if second and sent["pageNo"] == "2":
+                    return {"status": {"responseStatus": "error", "errorCode": 9999}}
+                if sent["pageNo"] == "1":
+                    return ok([sale(100, [(1, 1, 2)], date=RECENT)])
+                return ok([])
             return super().answer(request, sent)
 
     with pytest.raises(AppError):
-        run(factory, FailsLater(), "sales", "full", {"window_days": 35})
+        run(factory, FailsInTheSecondWindow(), "sales", "full", {"window_days": 35})
     with Session(engine) as db:
         failed = db.scalars(
             select(SyncRun).where(SyncRun.dataset == "sales").order_by(SyncRun.id.desc())
         ).first()
     assert failed is not None and failed.status == "failed"
-    assert "window_days" not in failed.cursor.get("options", {})
+    assert failed.cursor["options"] == {}  # the corrected options, not the queued window
+    windows = failed.cursor["getSalesDocuments:all:windows"]
+    assert len(windows) == 25 and failed.cursor["getSalesDocuments:all:window"] == 1
+    resumed = DocErply()
+    run(factory, resumed, "sales", "full", {})
+    first = [c for c in resumed.calls if c["request"] == "getSalesDocuments" and "dateFrom" in c]
+    # Resumed: it starts at the second window, where the failed run stopped, not at the first.
+    assert first and first[0]["dateFrom"] == windows[1]["dateFrom"]

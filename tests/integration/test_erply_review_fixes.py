@@ -257,6 +257,8 @@ def test_a_reconciliation_does_not_move_the_incremental_mark(
 def test_a_reconciliation_window_removes_documents_erply_no_longer_returns(
     engine: Engine, factory: sessionmaker[Session]
 ) -> None:
+    """Deletions come from Erply's deletion log, also in a reconciliation (for the window's
+    period); a window never concludes them from absence (verification review WP4, cycle 6)."""
     erply = DocErply()
     erply.sales.append(sale(101, [(1, 3, 1)], date="2026-11-03", reserveGoods=0))
     sync_engine.run(
@@ -266,6 +268,17 @@ def test_a_reconciliation_window_removes_documents_erply_no_longer_returns(
     sync_engine.run(
         factory, erply_client(erply), "sales", "full", documents.sync_sales, {"months": 1}
     )
+    with Session(engine) as db:
+        assert (
+            db.scalars(select(SalesLine).where(SalesLine.document_id == 101)).one().removed_at
+            is None
+        )
+    erply.deleted = [101]
+    sync_engine.run(
+        factory, erply_client(erply), "sales", "full", documents.sync_sales, {"window_days": 35}
+    )
+    log = [c for c in erply.calls if c["request"] == "getUserOperationsLog"]
+    assert log and log[-1]["tableName"] == "salesDocuments"
     with Session(engine) as db:
         gone = db.scalars(select(SalesLine).where(SalesLine.document_id == 101)).one()
         kept = db.scalars(select(SalesLine).where(SalesLine.document_id == 100)).all()

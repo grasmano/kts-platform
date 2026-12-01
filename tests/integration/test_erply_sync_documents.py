@@ -66,6 +66,13 @@ def sale(doc: int, rows: list[tuple[int, int, Any]], **extra: Any) -> dict[str, 
     }
 
 
+def paged(records: list[dict[str, Any]], sent: dict[str, str]) -> dict[str, Any]:
+    """One page of the records, as Erply pages them (pageNo, recordsOnPage), with the total."""
+    size = int(sent.get("recordsOnPage", 20))
+    page = int(sent.get("pageNo", 1))
+    return ok(records[(page - 1) * size : page * size], total=len(records))
+
+
 class DocErply(StockErply):
     def __init__(self) -> None:
         super().__init__()
@@ -116,14 +123,14 @@ class DocErply(StockErply):
                 for s in self.sales
                 if "dateFrom" not in sent or sent["dateFrom"] <= s["date"] <= sent["dateTo"]
             ]
-            return ok(in_window, total=len(in_window))
+            return paged(in_window, sent)
         if request == "getPurchaseDocuments":
             found = [
                 p
                 for p in self.purchases.get(sent["type"], [])
                 if "dateFrom" not in sent or sent["dateFrom"] <= p["date"] <= sent["dateTo"]
             ]
-            return ok(found, total=len(found))
+            return paged(found, sent)
         return super().answer(request, sent)
 
 

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Integer, cast, func, or_, select
+from sqlalchemy import Integer, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
@@ -36,6 +36,7 @@ from app.integrations.erply.errors import ErplyError
 from app.integrations.erply.models import (
     AccountState,
     DatasetFreshness,
+    PendingChange,
     RawRecord,
     SyncError,
     SyncRun,
@@ -45,6 +46,8 @@ logger = logging.getLogger(__name__)
 
 MODES = ("full", "incremental")
 INTEGRATION = "erply"
+# Upper bound of pages of one request: 24 months of documents fit in far fewer (review WP4).
+MAX_PAGES = 10_000
 # Counters that mean data was written: a run whose counters show only attempts (a missing count
 # of zero, an empty warehouse list) binds no account (review WP4).
 WRITTEN_COUNTS = ("records", "rows", "documents", "changed", "checked")
@@ -138,7 +141,7 @@ class RunState:
     # Counters of the record being handled: kept only if its savepoint survives (review WP4).
     _pending: dict[str, int] | None = None
     # A record of this run had an id that could not be read: its absence-based conclusions
-    # (deleted documents, missing products) are not drawn (review WP4).
+    # (missing products) are not drawn (review WP4).
     ids_unknown: bool = False
 
     def count(self, name: str, by: int = 1) -> None:
@@ -195,51 +198,62 @@ class RunState:
     def pages(
         self, request: str, parameters: Mapping[str, Any], page_size: int, key: str
     ) -> Iterator[list[dict[str, Any]]]:
-        """Pages of a paged request from the page the cursor holds; the cursor moves on after
-        each page the caller has handled.
+        """Pages of a paged request; the reading is complete or the run fails (E3013).
 
-        The reading is complete or it fails (review WP4): it ends normally only at a short or
-        empty page, every page holding as many records as Erply says it does
-        (``recordsInResponse``), and, when Erply states a total, with exactly that many records
-        read. A page that brings no new id (a request that ignores paging, ids repeated in any
-        order) or a total that does not add up is E3013: the run fails, nothing is concluded
-        from it and the next run reads the same request again. A record whose id cannot be
-        read sets ``ids_unknown``: absence may then not be concluded from this reading."""
-        page = int(self.cursor.get(f"{request}:page", 1))
-        counted = int(self.cursor.get(f"{request}:count", 0))
-        seen: set[Any] = set()
+        Its state lives in the cursor, so a resumed run continues it exactly: the page reached,
+        the ids already read, the records with an unreadable id, the largest total Erply stated.
+        Each page goes to the caller first (records stored, bad ones journalled; conclusions
+        about absence wait for the run's success), then it is checked: ``recordsInResponse``
+        when given, a page with records but no new id is E3013 (ids repeated in any order).
+        The reading ends only at a short or empty page; then every stated total must equal the
+        unique ids read plus the unreadable records (review WP4)."""
+        prefix = f"{request}:paging"
+        state = self.cursor.get(prefix) or {}
+        page = int(state.get("page", 1))
+        seen: set[Any] = set(state.get("ids", []))
+        unreadable = int(state.get("unreadable", 0))
+        stated: int | None = state.get("total")
         while True:
             answer = self.client.read(
                 request, recordsOnPage=page_size, pageNo=page, **dict(parameters)
             )
             self.note_request_time(answer)
             records = page_records(answer)
-            fresh = [r for r in records if _dedup_key(r.get(key)) not in seen]
-            if any(_dedup_key(r.get(key)) is None for r in records):
+            keys = [_dedup_key(r.get(key)) for r in records]
+            new = {k for k in keys if k is not None and k not in seen}
+            bad = sum(1 for k in keys if k is None)
+            if bad:
                 self.ids_unknown = True
-            if records and not [r for r in fresh if _dedup_key(r.get(key)) is not None]:
-                if not any(_dedup_key(r.get(key)) is None for r in records) or page > 1:
-                    raise AppError(ErplyError.INCOMPLETE_ANSWER)
-            seen.update(k for r in records if (k := _dedup_key(r.get(key))) is not None)
-            counted += len(records)
-            if fresh:
-                yield fresh
-            total = answer["status"].get("recordsTotal")
+            if records:
+                yield records
+            if "recordsTotal" in answer["status"]:
+                total = _stated(answer["status"]["recordsTotal"])
+                stated = total if stated is None else max(stated, total)
+            if records and not new and (not bad or len(records) == page_size):
+                # A page with nothing new - any full one, or a short one of readable ids only:
+                # Erply repeats itself and the rest is unknown.
+                raise AppError(ErplyError.INCOMPLETE_ANSWER)
+            if page >= MAX_PAGES:
+                # A safety net: no request of this integration has that many pages.
+                raise AppError(ErplyError.INCOMPLETE_ANSWER)
+            seen.update(new)
+            unreadable += bad
             if len(records) < page_size:
-                if total is not None and _stated(total) != counted:
+                if stated is not None and stated != len(seen) + unreadable:
                     raise AppError(ErplyError.INCOMPLETE_ANSWER)
-                self.cursor.pop(f"{request}:page", None)
-                self.cursor.pop(f"{request}:count", None)
-                return
-            if total is not None and counted >= _stated(total):
-                if counted != _stated(total):
-                    raise AppError(ErplyError.INCOMPLETE_ANSWER)
-                self.cursor.pop(f"{request}:page", None)
-                self.cursor.pop(f"{request}:count", None)
+                self.cursor.pop(prefix, None)
                 return
             page += 1
-            self.cursor[f"{request}:page"] = page
-            self.cursor[f"{request}:count"] = counted
+            self.cursor[prefix] = {
+                "page": page,
+                "ids": sorted(seen, key=str),
+                "unreadable": unreadable,
+                "total": stated,
+            }
+
+    def defer(self, db: Session, kind: str, target: str, ids: list[int]) -> None:
+        """A conclusion about absence, applied only when the run succeeds (review WP4)."""
+        db.add(PendingChange(sync_run_id=self.run_id, kind=kind, target=target, ids=ids))
 
     def note_request_time(self, answer: Mapping[str, Any]) -> None:
         """The earliest Erply time of this run's requests: the next run starts there."""
@@ -404,14 +418,17 @@ def _start(
             .limit(1)
         ).first()
         cursor: dict[str, Any] = {}
+        resumed: int | None = None
         if (
             previous is not None
             and previous.status == "failed"
             and previous.cursor
             and previous.cursor.get("options", {}) == wanted
         ):
-            # The cursor in the database holds only committed progress.
+            # The cursor in the database holds only committed progress; its conclusions
+            # about absence come along (applied when this run succeeds).
             cursor = dict(previous.cursor)
+            resumed = previous.id
         since = fresh.erply_since if mode == "incremental" else None
         if "since" in cursor:
             since = cursor["since"]
@@ -429,6 +446,21 @@ def _start(
         db.add(record)
         db.flush()
         run_id = record.id
+        if resumed is not None:
+            db.execute(
+                update(PendingChange)
+                .where(PendingChange.sync_run_id == resumed)
+                .values(sync_run_id=run_id)
+            )
+        # Conclusions of failed runs that are not resumed are dropped: their run never
+        # finished, so nothing they concluded holds.
+        db.execute(
+            delete(PendingChange).where(
+                PendingChange.sync_run_id.in_(
+                    select(SyncRun.id).where(SyncRun.dataset == dataset, SyncRun.status == "failed")
+                )
+            )
+        )
     return run_id, since, cursor
 
 
@@ -454,6 +486,7 @@ def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: 
         if code == ErplyError.QUOTA_EXCEEDED.value:
             _note_quota(db, state.client.account, now)
         if status == "succeeded":
+            _apply_pending(db, state, now)
             fresh.last_success_at = now
             request_time = state.cursor.get("request_time")
             if isinstance(request_time, int) and state.advance_since:
@@ -496,3 +529,72 @@ def bound_account(db: Session) -> str | None:
         .limit(1)
     )
     return str(found) if found is not None else None
+
+
+def _targets() -> dict[str, Any]:
+    from app.catalog.models import (
+        Brand,
+        Product,
+        ProductCategory,
+        ProductGroup,
+        Supplier,
+        Warehouse,
+    )
+    from app.integrations.erply.models import PurchaseLine, SalesLine
+
+    return {
+        "sales": SalesLine,
+        "purchases": PurchaseLine,
+        "warehouses": Warehouse,
+        "brands": Brand,
+        "product_groups": ProductGroup,
+        "product_categories": ProductCategory,
+        "suppliers": Supplier,
+        "products": Product,
+    }
+
+
+def _apply_pending(db: Session, state: RunState, now: datetime) -> None:
+    """Apply the run's conclusions about absence, in the transaction of its success."""
+    targets = _targets()
+    for change in db.scalars(
+        select(PendingChange)
+        .where(PendingChange.sync_run_id == state.run_id)
+        .order_by(PendingChange.id)
+    ):
+        model = targets[change.target]
+        ids = [int(i) for i in change.ids]
+        if change.kind == "remove_documents":
+            if ids:
+                result = db.execute(
+                    update(model)
+                    .where(model.document_id.in_(ids), model.removed_at.is_(None))
+                    .values(removed_at=now)
+                )
+                state.count("removed_rows", int(getattr(result, "rowcount", 0) or 0))
+        elif change.kind == "catalog_deleted":
+            if ids:
+                result = db.execute(
+                    update(model)
+                    .where(
+                        model.source_system == "erply",
+                        model.external_id.in_(ids),
+                        model.missing_since.is_(None),
+                    )
+                    .values(missing_since=now)
+                )
+                state.count("deleted", int(getattr(result, "rowcount", 0) or 0))
+        elif change.kind == "catalog_missing":
+            query = update(model).where(
+                model.source_system == "erply", model.missing_since.is_(None)
+            )
+            if ids:
+                query = query.where(model.external_id.not_in(ids))
+            result = db.execute(query.values(missing_since=now))
+            state.count("missing", int(getattr(result, "rowcount", 0) or 0))
+        else:
+            raise ValueError(change.kind)
+    db.execute(delete(PendingChange).where(PendingChange.sync_run_id == state.run_id))
+    record = db.get(SyncRun, state.run_id)
+    assert record is not None
+    record.counts = dict(state.counts)
