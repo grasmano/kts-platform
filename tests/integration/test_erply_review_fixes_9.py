@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.core.security.secret_box import SecretBox
 from app.integrations.erply import allowlist
 from app.integrations.erply.errors import ErplyError
-from app.integrations.erply.models import SalesLine
+from app.integrations.erply.models import SalesLine, SyncRun
 from app.integrations.erply.sync import catalog, documents
 from app.integrations.erply.sync import engine as sync_engine
 from tests.conftest import TEST_SECRET_KEYS
@@ -212,3 +212,32 @@ def test_the_reference_day_is_kept_even_when_the_first_window_was_empty(
     }
     assert by_type["PRCINVOICE"] == (WINDOW["dateFrom"], WINDOW["dateTo"])
     assert set(by_type.values()) == {(WINDOW["dateFrom"], WINDOW["dateTo"])}
+
+
+def test_the_cursor_is_committed_before_each_window_is_asked_for(
+    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cycle 11: seen from another database session at the moment of each request - the
+    reference day and the windows before the first window is asked for, the index of a
+    finished (empty) window before the next window of the same request is asked for."""
+    monkeypatch.setattr(documents, "utc_now", lambda: FIRST_DAY)
+    seen: list[dict[str, Any]] = []
+
+    class Watching(DocErply):
+        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+            if request == "getSalesDocuments" and "dateFrom" in sent:
+                with Session(engine) as other:  # what is committed right now
+                    run = other.scalars(select(SyncRun).where(SyncRun.status == "running")).one()
+                    seen.append({"dateFrom": sent["dateFrom"], **dict(run.cursor)})
+                return ok([])  # every window empty: nothing else would commit the cursor
+            return super().answer(request, sent)
+
+    erply = Watching()
+    erply.sales = []
+    sync_engine.run(
+        factory, erply_client(erply), "sales", "full", documents.sync_sales, {"months": 1}
+    )
+    first, second = seen[0], seen[1]
+    assert first["run:today"] == FIRST_DAY.date().isoformat()
+    assert first["getSalesDocuments:all:windows"][0]["dateFrom"] == first["dateFrom"]
+    assert second["getSalesDocuments:all:window"] == 1  # the first, empty window is done
