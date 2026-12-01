@@ -257,5 +257,8 @@
   "ui.integrations.problem.product": "Товар (ID Erply)",
   "ui.integrations.problem.warehouse": "Склад (ID Erply)",
   "ui.integrations.problem.rows": "Строки резерва",
-  "ui.integrations.problem.stock": "Резерв в остатках"
+  "ui.integrations.problem.stock": "Резерв в остатках",
+  "ui.integrations.blocked": "Синхронизация по расписанию не идёт:",
+  "ui.integrations.queue.queued": "в очереди",
+  "ui.integrations.queue.running": "идёт сейчас"
 }

@@ -23,7 +23,7 @@ from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import CORE_INTEGRATIONS
 from app.core.credentials import service as credentials
 from app.core.credentials.models import RightsMark
-from app.core.errors import ErrorCode, ErrorView, describe, request_language
+from app.core.errors import AppError, ErrorCode, ErrorView, describe, request_language
 from app.core.security.secret_box import SecretBox
 from app.core.web import pages
 from app.core.web.account_routes import second_factor_confirmed
@@ -61,10 +61,13 @@ def page(
         key_ready=secret_box(request) is not None,
         environment=request.app.state.settings.environment,
         marks=[mark.value for mark in RightsMark],
-        datasets=item.status(db, environment_of(request), secret_box(request) is not None)
+        datasets=item.status(db, environment_of(request), key_ids(request))
         if item.status is not None
         else [],
         problems=item.problems(db) if item.problems is not None else [],
+        blocked=item.blocked(db, environment_of(request), key_ids(request))
+        if item.blocked is not None
+        else None,
         problem_header=(
             "ui.integrations.problem.product",
             "ui.integrations.problem.warehouse",
@@ -75,6 +78,11 @@ def page(
         problem=problem,
         notice=notice,
     )
+
+
+def key_ids(request: Request) -> frozenset[str]:
+    box = secret_box(request)
+    return frozenset(box.keys) if box is not None else frozenset()
 
 
 def environment_of(request: Request) -> Any:
@@ -144,7 +152,12 @@ def change_credentials(
     if failed is not None:
         credentials.record_check_failure(db, actor, item.key, failed)
         return page(request, db, item, 422, problem=problem_view(request, failed))
-    credentials.replace(db, box, actor, item.key, candidate)
+    try:
+        credentials.replace(db, box, actor, item.key, candidate, item)
+    except AppError as exc:
+        # A run of the old account began while the connection was checked (review WP4).
+        db.rollback()
+        return page(request, db, item, 409, problem=problem_view(request, exc.code))
     return page(request, db, item, notice="ui.integrations.saved")
 
 
@@ -216,7 +229,7 @@ def run_now(
     if item is None or item.run_now is None:
         return pages.render(request, "error.html", status_code=404, code="E1002")
     known_sets = (
-        {row.dataset for row in item.status(db, environment_of(request), True)}
+        {row.dataset for row in item.status(db, environment_of(request), key_ids(request))}
         if item.status is not None
         else set()
     )

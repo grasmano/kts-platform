@@ -257,5 +257,8 @@
   "ui.integrations.problem.product": "Product (Erply ID)",
   "ui.integrations.problem.warehouse": "Warehouse (Erply ID)",
   "ui.integrations.problem.rows": "Reserving rows",
-  "ui.integrations.problem.stock": "Reserve in stock"
+  "ui.integrations.problem.stock": "Reserve in stock",
+  "ui.integrations.blocked": "Scheduled synchronisation is not running:",
+  "ui.integrations.queue.queued": "queued",
+  "ui.integrations.queue.running": "running now"
 }

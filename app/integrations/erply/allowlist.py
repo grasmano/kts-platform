@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
+from app.core.types import significant_fraction_digits
+
 FIELDS: Final[dict[str, frozenset[str]]] = {
     "warehouses": frozenset({"warehouseID", "name", "code"}),
     "brands": frozenset({"brandID", "name"}),
@@ -191,12 +193,9 @@ def decimal(record: Mapping[str, Any], field: str) -> Decimal | None:
         raise BadValue(field) from None
     if not number.is_finite():
         raise BadValue(field)
-    _sign, digits, exponent = number.as_tuple()
-    assert isinstance(exponent, int)
-    fraction = digits[exponent:] if exponent < 0 else ()
-    while fraction and fraction[-1] == 0:
-        fraction = fraction[:-1]
-    if len(fraction) > SCALE or abs(number) >= Decimal(10) ** INTEGER_DIGITS:
+    # The same count as the column type uses when writing (StrictNumeric): 0.0000001 has
+    # seven fractional digits although its coefficient has one (review WP4).
+    if significant_fraction_digits(number) > SCALE or abs(number) >= Decimal(10) ** INTEGER_DIGITS:
         raise BadValue(field)
     return number
 

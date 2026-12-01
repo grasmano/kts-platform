@@ -42,5 +42,9 @@
   "error.E3013.message": "Erply sent an incomplete answer (not every record, or a file link instead of records).",
   "error.E3013.hint": "The previous data is kept. Try again later; if it repeats, tell the developer.",
   "error.E3014.message": "The Erply account cannot be changed: the platform already holds data of the previous account.",
-  "error.E3014.hint": "The user and password of the same account can be changed. Moving to another account is a separate procedure that clears the data."
+  "error.E3014.hint": "The user and password of the same account can be changed. Moving to another account is a separate procedure that clears the data.",
+  "ui.blocked.off": "it is switched off in the settings.",
+  "ui.blocked.no_credentials": "no credentials are set.",
+  "ui.blocked.no_mark": "the credentials lack the rights mark this environment needs.",
+  "ui.blocked.no_key": "the server lacks the encryption key the credentials were saved with (KTS_SECRET_KEYS)."
 }

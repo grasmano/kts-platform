@@ -16,23 +16,23 @@ from datetime import datetime, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import settings_store
 from app.core.config import Environment
+from app.core.credentials import service as credentials
 from app.core.credentials.service import DatasetStatus
 from app.core.jobs import enqueue
 from app.core.jobs.models import JobRun, JobStatus
 from app.core.settings_store import SettingDefinition
 from app.core.types import utc_now
 from app.integrations.erply.models import DatasetFreshness
-from app.integrations.erply.sync import jobs
+from app.integrations.erply.sync import engine, jobs
 
 BUSINESS_TZ: Final = ZoneInfo("Europe/Tallinn")
 RECONCILE_DAYS: Final = 35
 RETRY_AFTER: Final = timedelta(minutes=15)
-QUOTA_CODE: Final = "E3007"
 PREFIX: Final = "integrations.erply."
 
 
@@ -131,17 +131,10 @@ def _job(db: Session, job_type: str) -> int | None:
 
 
 def _quota_pause_until(db: Session) -> datetime | None:
-    """After Erply's hourly quota (E3007) on any data set, nothing until the next full hour:
-    the quota belongs to the account (ARCHITECTURE §6, review WP4)."""
-    latest: datetime | None = None
-    for plan in PLANS:
-        fresh = db.get(DatasetFreshness, plan.dataset)
-        if fresh and fresh.last_error_code == QUOTA_CODE and fresh.last_attempt_at is not None:
-            if latest is None or fresh.last_attempt_at > latest:
-                latest = fresh.last_attempt_at
-    if latest is None:
-        return None
-    return latest.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    """The pause after Erply's hourly quota for the working account, kept when the error came
+    (``account_state``); every job checks it again before sending (review WP4)."""
+    row = credentials.active(db, jobs.INTEGRATION)
+    return engine.quota_until(db, row.account) if row is not None else None
 
 
 def _plan_next(
@@ -172,25 +165,48 @@ def _plan_next(
             when, params = next_nightly, {"mode": "full"}
             if plan.dataset in {"sales", "purchases"}:
                 params["window_days"] = RECONCILE_DAYS
-    # A failed run is not repeated at once: a pause first (review WP4).
-    if fresh and fresh.last_status == "failed" and last_attempt is not None:
-        when = max(when, last_attempt + RETRY_AFTER)
+    # A failed run is not repeated at once: a pause from the moment it ended (review WP4).
+    if fresh and fresh.last_status == "failed":
+        ended = fresh.last_finished_at or last_attempt
+        if ended is not None:
+            when = max(when, ended + RETRY_AFTER)
     if pause_until is not None:
         when = max(when, pause_until)
     return when, params
 
 
-def _active(db: Session, environment: Environment, key_ready: bool) -> bool:
-    """The schedule runs only switched on, with a key and marked credentials (D-59, D-64)."""
-    return key_ready and _setting(db, "enabled") == "on" and jobs.ready(db, environment)
+def blocked(db: Session, environment: Environment, key_ids: frozenset[str]) -> str | None:
+    """Why the schedule cannot run now, as a message key; None when it can (D-59, D-64)."""
+    if _setting(db, "enabled") != "on":
+        return "erply.ui.blocked.off"
+    row = credentials.active(db, jobs.INTEGRATION)
+    if row is None:
+        return "erply.ui.blocked.no_credentials"
+    if not jobs.rights_allowed(row.rights_mark, environment):
+        return "erply.ui.blocked.no_mark"
+    # The key of the working version itself: a restored database may hold a version encrypted
+    # with a key this server does not have (review WP4).
+    if row.key_id is None or row.key_id not in key_ids:
+        return "erply.ui.blocked.no_key"
+    return None
+
+
+def _queue_lock(db: Session, job_type: str) -> None:
+    """Serialise "is a run of this data set queued?" and queueing one, for the schedule and the
+    "run now" button alike (review WP4)."""
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext("erply.queue:" + job_type))))
 
 
 def due(
-    db: Session, environment: Environment, now: datetime | None = None, *, key_ready: bool = True
+    db: Session,
+    environment: Environment,
+    now: datetime | None = None,
+    *,
+    key_ids: frozenset[str],
 ) -> list[tuple[str, dict[str, Any]]]:
     """Jobs to queue now: (job type, params)."""
     now = now or utc_now()
-    if not _active(db, environment, key_ready):
+    if blocked(db, environment, key_ids) is not None:
         return []
     pause_until = _quota_pause_until(db)
     found: list[tuple[str, dict[str, Any]]] = []
@@ -205,29 +221,38 @@ def due(
 
 
 def tick(
-    db: Session, environment: Environment, now: datetime | None = None, *, key_ready: bool = True
+    db: Session,
+    environment: Environment,
+    now: datetime | None = None,
+    *,
+    key_ids: frozenset[str],
 ) -> list[int]:
-    """Queue what is due; the queued job ids."""
-    return [
-        enqueue(db, job_type, params, requested_by="schedule")
-        for job_type, params in due(db, environment, now, key_ready=key_ready)
-    ]
+    """Queue what is due; the queued job ids. Each data set is checked again under its queue
+    lock just before queueing."""
+    queued: list[int] = []
+    for job_type, params in due(db, environment, now, key_ids=key_ids):
+        _queue_lock(db, job_type)
+        if _job(db, job_type) is None:
+            queued.append(enqueue(db, job_type, params, requested_by="schedule"))
+    return queued
 
 
 def freshness(
-    db: Session, environment: Environment, key_ready: bool, now: datetime | None = None
+    db: Session, environment: Environment, key_ids: frozenset[str], now: datetime | None = None
 ) -> list[DatasetStatus]:
-    """State of each data set for the Integrations page and the planning screens (ERP-08). The
-    next run follows the same rules as ``due``; none while the schedule cannot run."""
+    """State of each data set for the Integrations page and the planning screens (ERP-08). A
+    queued or running data set shows that instead of a time; otherwise the next run follows the
+    same rules as ``due``; none while the schedule cannot run."""
     now = now or utc_now()
-    active = _active(db, environment, key_ready)
+    active = blocked(db, environment, key_ids) is None
     pause_until = _quota_pause_until(db) if active else None
     rows: list[DatasetStatus] = []
     for plan in PLANS:
         fresh = db.get(DatasetFreshness, plan.dataset)
         success = fresh.last_success_at if fresh else None
         threshold = timedelta(minutes=int(_setting(db, plan.stale_setting)))
-        planned = _plan_next(db, plan, now, pause_until) if active else None
+        queue = _queue_state(db, f"erply.{plan.dataset}")
+        planned = _plan_next(db, plan, now, pause_until) if active and queue is None else None
         rows.append(
             DatasetStatus(
                 dataset=plan.dataset,
@@ -238,17 +263,37 @@ def freshness(
                 last_error_code=fresh.last_error_code if fresh else None,
                 next_at=planned[0] if planned is not None else None,
                 stale=success is None or now - success > threshold,
+                queue=queue,
             )
         )
     return rows
 
 
+def _queue_state(db: Session, job_type: str) -> str | None:
+    """'running', 'queued' or None for the job type."""
+    statuses = set(
+        db.scalars(
+            select(JobRun.status).where(
+                JobRun.job_type == job_type,
+                JobRun.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
+            )
+        )
+    )
+    if JobStatus.RUNNING.value in statuses:
+        return "running"
+    if JobStatus.QUEUED.value in statuses:
+        return "queued"
+    return None
+
+
 def run_now(db: Session, dataset: str, requested_by: str) -> int:
     """ "Run now" from the Integrations page. A queued or running run of the data set is reused:
-    a second one would only spend requests (review WP4)."""
+    a second one would only spend requests (review WP4). Checked and queued under the same lock
+    as the schedule's."""
     if dataset not in {plan.dataset for plan in PLANS}:
         raise KeyError(dataset)
     job_type = f"erply.{dataset}"
+    _queue_lock(db, job_type)
     existing = _job(db, job_type)
     if existing is not None:
         return existing

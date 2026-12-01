@@ -65,6 +65,8 @@ class DatasetStatus:
     last_error_code: str | None
     next_at: datetime | None
     stale: bool
+    # 'queued' or 'running' while a run of the data set waits or works; then no next time.
+    queue: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,8 +76,10 @@ class Integration:
     account_label_key: str
     username_label_key: str
     checker: Checker
-    # The integration's data sets and their state: (session, environment, key available).
-    status: Callable[[Session, Environment, bool], Sequence[DatasetStatus]] | None = None
+    # The integration's data sets and their state: (session, environment, key ids available).
+    status: Callable[[Session, Environment, frozenset[str]], Sequence[DatasetStatus]] | None = None
+    # Why the schedule cannot run, as a message key; None when it can.
+    blocked: Callable[[Session, Environment, frozenset[str]], str | None] | None = None
     # The account the stored data came from, or None while there is none: new credentials for
     # another account are refused, the data of two accounts must not mix (review WP4).
     bound_account: Callable[[Session], str | None] | None = None
@@ -131,7 +135,7 @@ def check(item: Integration, candidate: Credentials) -> StrEnum | None:
         return ErrorCode.INTEGRATION_CHECK_FAILED
 
 
-def _lock(db: Session, integration: str) -> None:
+def lock(db: Session, integration: str) -> None:
     """Serialise changes of one integration's credentials (transaction-scoped lock)."""
     db.execute(
         select(
@@ -161,11 +165,24 @@ def record_check_failure(db: Session, actor: Actor, integration: str, code: StrE
 
 
 def replace(
-    db: Session, box: SecretBox, actor: Actor, integration: str, candidate: Credentials
+    db: Session,
+    box: SecretBox,
+    actor: Actor,
+    integration: str,
+    candidate: Credentials,
+    item: Integration | None = None,
 ) -> IntegrationCredential:
     """Store credentials that already passed their check as the new active version; the previous
-    version is superseded and loses its password. The rights mark starts again (D-59)."""
-    _lock(db, integration)
+    version is superseded and loses its password. The rights mark starts again (D-59).
+
+    With ``item``, the account is checked again under the lock that every synchronisation run
+    takes at its start: credentials for another account are refused once data of the first one
+    exists or a run is going, also if that run began while the connection was being checked."""
+    lock(db, integration)
+    if item is not None and item.bound_account is not None:
+        bound = item.bound_account(db)
+        if bound is not None and bound != candidate.account:
+            raise AppError(item.account_change_code)
     previous = active(db, integration)
     latest = db.scalar(
         select(func.max(IntegrationCredential.version)).where(
@@ -212,7 +229,7 @@ def replace(
 
 
 def remove(db: Session, actor: Actor, integration: str) -> bool:
-    _lock(db, integration)
+    lock(db, integration)
     row = active(db, integration)
     if row is None:
         return False
@@ -234,7 +251,7 @@ def set_mark(
 ) -> str:
     """Set the rights mark of the version the administrator saw: "ok", "missing" when no
     version is active, "stale" when another version is active by now."""
-    _lock(db, integration)
+    lock(db, integration)
     row = active(db, integration)
     if row is None:
         return "missing"
@@ -303,7 +320,7 @@ def rotate_all(factory: sessionmaker[Session], box: SecretBox) -> dict[str, int]
         ).all()
     for row_id, integration in targets:
         with session_scope(factory) as db:
-            _lock(db, integration)
+            lock(db, integration)
             row = db.get(IntegrationCredential, row_id)
             if row is None or row.secret_enc is None or row.key_id is None:
                 continue

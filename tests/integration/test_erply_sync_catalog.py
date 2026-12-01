@@ -29,6 +29,27 @@ from tests.conftest import TEST_SECRET_KEYS
 
 pytestmark = pytest.mark.db
 
+
+@pytest.fixture(autouse=True)
+def erply_account(engine: Engine) -> None:
+    """Working credentials of the synthetic account: a run starts only with them (review WP4)."""
+    from app.core.audit.journal import Actor as _Actor
+    from app.core.credentials import service as _credentials
+    from app.core.security.secret_box import SecretBox as _Box
+    from tests.conftest import TEST_SECRET_KEYS as _KEYS
+
+    with Session(engine) as db:
+        if _credentials.active(db, "erply") is None:
+            _credentials.replace(
+                db,
+                _Box.parse(_KEYS),
+                _Actor(user_id=None, login="test"),
+                "erply",
+                _credentials.Credentials("123456", "reader", "pw"),
+            )
+            db.commit()
+
+
 Answer = dict[str, Any]
 
 
@@ -282,7 +303,7 @@ def test_the_job_needs_the_rights_mark_for_its_environment(
         run_job()
     assert unmarked.value.code == ErplyError.RIGHTS_NOT_MARKED and erply.calls == []
     with Session(engine) as db:
-        credentials.set_mark(db, actor, "erply", RightsMark.DEVELOPMENT, 1)
+        credentials.set_mark(db, actor, "erply", RightsMark.DEVELOPMENT, 2)
         db.commit()
     run_job()
     assert erply.calls and erply.calls[0]["request"] == "verifyUser"

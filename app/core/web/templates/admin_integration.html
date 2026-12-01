@@ -48,6 +48,7 @@
 {% if datasets %}
 <section class="mb-4" aria-labelledby="sync-title">
   <h2 class="h5" id="sync-title">{{ t("ui.integrations.sync") }}</h2>
+  {% if blocked %}<div class="alert alert-warning" role="status">{{ t("ui.integrations.blocked") }} {{ t(blocked) }}</div>{% endif %}
   <p class="muted">{{ t("ui.integrations.sync_intro") }} <a href="/admin/settings#section-integrations">{{ t("ui.integrations.sync_settings") }}</a></p>
   <table class="table table-sm">
     <thead><tr><th>{{ t("ui.integrations.dataset") }}</th><th>{{ t("ui.integrations.last_success") }}</th><th>{{ t("ui.integrations.last_attempt") }}</th><th>{{ t("ui.integrations.status") }}</th><th>{{ t("ui.integrations.next_run") }}</th><th></th></tr></thead>
@@ -58,7 +59,7 @@
         <td>{{ row.last_success_at | dt }}</td>
         <td>{{ row.last_attempt_at | dt }}</td>
         <td>{% if row.last_status %}{{ t("ui.integrations.run." ~ row.last_status) }}{% if row.last_error_code %} · {{ row.last_error_code }}{% endif %}{% else %}—{% endif %}</td>
-        <td>{{ row.next_at | dt }}</td>
+        <td>{% if row.queue %}{{ t("ui.integrations.queue." ~ row.queue) }}{% else %}{{ row.next_at | dt }}{% endif %}</td>
         <td><form method="post" action="/admin/integrations/{{ item.key }}/run">{{ csrf() }}<input type="hidden" name="dataset" value="{{ row.dataset }}"><button class="btn btn-sm btn-outline-secondary" type="submit">{{ t("ui.integrations.run_now") }}</button></form></td>
       </tr>
       {% endfor %}

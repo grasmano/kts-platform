@@ -26,7 +26,7 @@ from app.core.errors import AppError
 from app.core.types import utc_now
 from app.integrations.erply import allowlist as a
 from app.integrations.erply.errors import ErplyError
-from app.integrations.erply.models import StockHistory, StockState
+from app.integrations.erply.models import DatasetFreshness, StockHistory, StockState
 from app.integrations.erply.sync.engine import RunState
 
 ZERO = Decimal(0)
@@ -74,7 +74,11 @@ def _read_answer(
             state.record_error(db, key, "unknown_product")
             continue
         try:
-            physical = a.decimal(record, "amountInStock") or ZERO
+            # A named product must carry its quantity: a missing one is a bad row that keeps the
+            # previous state, never a zero (review WP4). An absent reserve is no reserve.
+            physical = a.decimal(record, "amountInStock")
+            if physical is None:
+                raise a.BadValue("amountInStock")
             reserved = a.decimal(record, "amountReserved") or ZERO
         except a.BadValue as exc:
             state.record_error(db, key, f"bad:{exc.field}")
@@ -84,22 +88,36 @@ def _read_answer(
     return found, bad
 
 
-def _complete(answer: dict[str, Any], records: list[dict[str, Any]]) -> None:
-    """Zeros may be restored only from a complete answer: no file link instead of records and,
-    when Erply states a total, every record (review WP4, ERP-03)."""
+def _records(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """The records of a complete answer, or E3013. Zeros may be restored only from a complete
+    answer: a list of records (an empty list is an empty warehouse; a missing or other value is
+    not), every element a record, no file link instead of records and, when Erply states a
+    total, exactly that many (review WP4, ERP-03)."""
+    records = answer.get("records")
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
     if any("reportLink" in record for record in records):
         raise AppError(ErplyError.INCOMPLETE_ANSWER)
     total = answer["status"].get("recordsTotal")
-    if isinstance(total, int) and total != len(records):
-        raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    if total is not None:
+        try:
+            stated = int(str(total))
+        except ValueError:
+            raise AppError(ErplyError.INCOMPLETE_ANSWER) from None
+        if stated != len(records):
+            raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    return records
 
 
 def sync_stock(state: RunState) -> None:
     done: list[int] = list(state.cursor.get("stock:done", []))
     warehouses = _warehouses(state)
     with state.factory() as db:
+        catalog = db.get(DatasetFreshness, "catalog")
         has_products = db.scalar(select(Product.id).where(Product.missing_since.is_(None)).limit(1))
-    if not warehouses or has_products is None:
+    # Stock is read against a catalogue loaded in full at least once: a partly written first
+    # catalogue would make a stock run look complete (review WP4).
+    if catalog is None or catalog.last_success_at is None or not warehouses or has_products is None:
         # Nothing to check against: a run now would look successful without reading anything.
         raise AppError(ErplyError.CATALOG_NOT_READY)
     for warehouse_id, external in warehouses:
@@ -108,8 +126,7 @@ def sync_stock(state: RunState) -> None:
         state.set_step(f"getProductStock:{external}")
         answer = state.client.read("getProductStock", warehouseID=external, getAmountReserved=1)
         state.note_request_time(answer)
-        records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
-        _complete(answer, records)
+        records = _records(answer)
         with session_scope(state.factory) as db:
             known = _products(db)
             found, bad = _read_answer(state, db, records, known)
@@ -192,7 +209,12 @@ def _apply(
         )
     db.flush()
     db.execute(
-        update(StockState).where(StockState.warehouse_id == warehouse_id).values(checked_at=now)
+        update(StockState)
+        .where(
+            StockState.warehouse_id == warehouse_id,
+            StockState.product_id.in_(list(wanted)),
+        )
+        .values(checked_at=now)
     )
     state.count("changed", len(changed))
     state.count("checked", len(wanted))
@@ -213,6 +235,8 @@ def warehouse_freshness(db: Session) -> dict[int, Any]:
         for external, checked in db.execute(
             select(Warehouse.external_id, func.min(StockState.checked_at))
             .join(Warehouse, Warehouse.id == StockState.warehouse_id)
+            .join(Product, Product.id == StockState.product_id)
+            .where(Product.missing_since.is_(None))
             .group_by(Warehouse.external_id)
         )
     }

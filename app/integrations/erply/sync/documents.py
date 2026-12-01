@@ -199,9 +199,18 @@ def _store_page(
             handle(state, db, str(document.get("id")), apply)
         if seen_key is not None:
             seen = set(state.cursor.get(seen_key, []))
-            seen.update(i for d in records if (i := a.integer(d, "id")) is not None)
+            seen.update(i for d in records if (i := _safe_id(d)) is not None)
             state.cursor[seen_key] = sorted(seen)
         state.save(db)
+
+
+def _safe_id(record: Mapping[str, Any]) -> int | None:
+    """The document id, or None when it cannot be read (that record is journalled by
+    ``handle``; the rest of the page goes on, ERP-09)."""
+    try:
+        return a.integer(record, "id", required=True)
+    except a.BadValue:
+        return None
 
 
 def _close_window(
@@ -251,11 +260,6 @@ def _sync(
         state.cursor[f"{key}:window"] = index + 1
     state.cursor.pop(f"{key}:window", None)
     state.cursor.pop(f"{key}:windows", None)
-    days = state.options.get("window_days")
-    if isinstance(days, int) and days > 0:
-        # A reconciliation reads a window only: changes before it are still to be read from the
-        # old mark by the next incremental run.
-        state.advance_since = False
 
 
 def _removed(state: RunState, model: Any, table: str, since: int) -> None:
@@ -292,45 +296,90 @@ def _open_reserving_documents(db: Session) -> list[int]:
     )
 
 
-def _refresh_open_reserves(state: RunState) -> None:
-    """Every run reads the open reserving documents again by id, whatever their date: an
-    unchanged reservation older than the windows is checked too (ARCHITECTURE §6, D-18). A
-    document Erply no longer returns was deleted there."""
-    if state.cursor.get("reserves:done"):
+def _reread(
+    state: RunState,
+    request: str,
+    model: Any,
+    dataset: str,
+    values: Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]],
+    key: str,
+    wanted: Callable[[Session], list[int]],
+    extra: Mapping[str, Any],
+) -> None:
+    """Read known documents again by id, in batches. The list is fixed in the cursor when the
+    step starts, so a resumed run continues the same list (review WP4). A document Erply no
+    longer returns was deleted there: its rows are removed."""
+    if state.cursor.get(f"{key}:done"):
         return
-    state.set_step("getSalesDocuments:open_reserves")
-    with state.factory() as db:
-        wanted = _open_reserving_documents(db)
-    for offset in range(int(state.cursor.get("reserves:offset", 0)), len(wanted), PAGE):
-        batch = wanted[offset : offset + PAGE]
+    ids = state.cursor.get(f"{key}:ids")
+    if not isinstance(ids, list):
+        with state.factory() as db:
+            ids = wanted(db)
+        with session_scope(state.factory) as db:
+            state.cursor[f"{key}:ids"] = ids
+            state.save(db)
+    for offset in range(int(state.cursor.get(f"{key}:offset", 0)), len(ids), PAGE):
+        batch = [int(i) for i in ids[offset : offset + PAGE]]
         answer = state.client.read(
-            "getSalesDocuments",
-            ids=",".join(str(i) for i in batch),
-            getRowsForAllInvoices=1,
-            recordsOnPage=PAGE,
+            request, ids=",".join(str(i) for i in batch), recordsOnPage=PAGE, **dict(extra)
         )
         state.note_request_time(answer)
         records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
-        _store_page(state, SalesLine, "sales_documents", records, _sales_values)
-        returned = {i for r in records if (i := a.integer(r, "id")) is not None}
+        _store_page(state, model, dataset, records, values)
+        returned = {i for r in records if (i := _safe_id(r)) is not None}
         gone = [i for i in batch if i not in returned]
         with session_scope(state.factory) as db:
             if gone:
                 result = db.execute(
-                    update(SalesLine)
-                    .where(SalesLine.document_id.in_(gone), SalesLine.removed_at.is_(None))
+                    update(model)
+                    .where(model.document_id.in_(gone), model.removed_at.is_(None))
                     .values(removed_at=utc_now())
                 )
                 state.count("removed_rows", int(getattr(result, "rowcount", 0) or 0))
-            state.cursor["reserves:offset"] = offset + PAGE
+            state.cursor[f"{key}:offset"] = offset + PAGE
             state.save(db)
-    state.cursor.pop("reserves:offset", None)
-    state.cursor["reserves:done"] = True
+    state.cursor.pop(f"{key}:offset", None)
+    state.cursor.pop(f"{key}:ids", None)
+    state.cursor[f"{key}:done"] = True
+
+
+def _refresh_open_reserves(state: RunState) -> None:
+    """Every run reads the open reserving documents again by id, whatever their date: an
+    unchanged reservation older than the windows is checked too (ARCHITECTURE §6, D-18)."""
+    state.set_step("getSalesDocuments:open_reserves")
+    _reread(
+        state,
+        "getSalesDocuments",
+        SalesLine,
+        "sales_documents",
+        _sales_values,
+        "reserves",
+        _open_reserving_documents,
+        {"getRowsForAllInvoices": 1},
+    )
+
+
+def _unfulfilled(state: RunState) -> None:
+    """A full run also reads every unfulfilled document, whatever its date: an open
+    reservation older than the first load is found too (review WP4). Which documents reserve
+    is Q-04; unfulfilled documents are the documented filter that covers open orders."""
+    if state.mode != "full" or state.cursor.get("unfulfilled:done"):
+        return
+    state.set_step("getSalesDocuments:unfulfilled")
+    for records in state.pages(
+        "getSalesDocuments",
+        {"getUnfulfilledDocuments": 1, "getRowsForAllInvoices": 1},
+        PAGE,
+        "id",
+    ):
+        _store_page(state, SalesLine, "sales_documents", records, _sales_values)
+    state.cursor["unfulfilled:done"] = True
 
 
 def sync_sales(state: RunState) -> None:
     # Open reservations first: a document whose date moved out of the window is updated before
     # the window looks for documents Erply no longer returns in it.
+    _unfulfilled(state)
     _refresh_open_reserves(state)
     _sync(
         state,
@@ -343,11 +392,27 @@ def sync_sales(state: RunState) -> None:
     if state.mode == "incremental" and state.since is not None:
         _removed(state, SalesLine, "salesDocuments", state.since)
     with session_scope(state.factory) as db:
-        state.cursor.pop("reserves:done", None)
+        for key in ("reserves:done", "unfulfilled:done"):
+            state.cursor.pop(key, None)
         state.save(db)
 
 
 OPEN_ORDER_STATUSES: Final = "PENDING,PARTIALLY_RECEIVED,READY"
+
+
+def _open_orders(db: Session) -> list[int]:
+    return sorted(
+        int(i)
+        for i in db.scalars(
+            select(PurchaseLine.document_id)
+            .where(
+                PurchaseLine.doc_type == "PRCORDER",
+                PurchaseLine.status.in_(OPEN_ORDER_STATUSES.split(",")),
+                PurchaseLine.removed_at.is_(None),
+            )
+            .distinct()
+        )
+    )
 
 
 def sync_purchases(state: RunState) -> None:
@@ -375,13 +440,34 @@ def sync_purchases(state: RunState) -> None:
             PAGE,
             "id",
         ):
-            _store_page(state, PurchaseLine, "purchase_documents", records, _purchase_values)
+            _store_page(
+                state, PurchaseLine, "purchase_documents", records, _purchase_values, "open:seen"
+            )
         state.cursor["purchases:open_done"] = True
+    if state.mode == "full":
+        # Orders still open here but not in Erply's open selection changed status there (for
+        # example, received): their current state is read by id (review WP4, E06).
+        seen = {int(i) for i in state.cursor.get("open:seen", [])}
+
+        def dropped(db: Session) -> list[int]:
+            return sorted(i for i in _open_orders(db) if i not in seen)
+
+        state.set_step("getPurchaseDocuments:dropped_orders")
+        _reread(
+            state,
+            "getPurchaseDocuments",
+            PurchaseLine,
+            "purchase_documents",
+            _purchase_values,
+            "dropped",
+            dropped,
+            {"getRowsForAllInvoices": 1},
+        )
     if state.mode == "incremental" and state.since is not None:
         _removed(state, PurchaseLine, "purchaseDocuments", state.since)
     with session_scope(state.factory) as db:
-        state.cursor.pop("purchases:types", None)
-        state.cursor.pop("purchases:open_done", None)
+        for key in ("purchases:types", "purchases:open_done", "open:seen", "dropped:done"):
+            state.cursor.pop(key, None)
         state.save(db)
 
 

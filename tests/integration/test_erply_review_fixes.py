@@ -22,6 +22,7 @@ from app.core.security.secret_box import SecretBox
 from app.integrations.erply import allowlist, schedule
 from app.integrations.erply.errors import ErplyError
 from app.integrations.erply.models import (
+    AccountState,
     DatasetFreshness,
     PurchaseLine,
     SalesLine,
@@ -38,6 +39,29 @@ from tests.integration.test_erply_sync_documents import DocErply, sale
 from tests.integration.test_erply_sync_stock import StockErply, states
 
 pytestmark = pytest.mark.db
+
+
+@pytest.fixture(autouse=True)
+def erply_account(engine: Engine) -> None:
+    """Working credentials of the synthetic account: a run starts only with them (review WP4)."""
+    from app.core.audit.journal import Actor as _Actor
+    from app.core.credentials import service as _credentials
+    from app.core.security.secret_box import SecretBox as _Box
+    from tests.conftest import TEST_SECRET_KEYS as _KEYS
+
+    with Session(engine) as db:
+        if _credentials.active(db, "erply") is None:
+            _credentials.replace(
+                db,
+                _Box.parse(_KEYS),
+                _Actor(user_id=None, login="test"),
+                "erply",
+                _credentials.Credentials("123456", "reader", "pw"),
+            )
+            db.commit()
+
+
+KEYS = frozenset(SecretBox.parse(TEST_SECRET_KEYS).keys)
 
 ACTOR = Actor(user_id=None, login="test")
 BOX = SecretBox.parse(TEST_SECRET_KEYS)
@@ -84,7 +108,7 @@ def test_a_mark_for_a_version_replaced_meanwhile_is_refused(
     assert refused.status_code == 409 and "Реквизиты заменили" in refused.text
     with Session(engine) as db:
         row = credentials.active(db, "erply")
-        assert row is not None and (row.version, row.rights_mark) == (2, "none")
+        assert row is not None and row.version > 1 and row.rights_mark == "none"
 
 
 def test_new_credentials_for_another_account_are_refused_once_data_exists(
@@ -110,7 +134,8 @@ def test_new_credentials_for_another_account_are_refused_once_data_exists(
     )
     assert refused.status_code == 409 and "E3014" in refused.text
     with Session(engine) as db:
-        assert credentials.active(db, "erply") is None
+        working = credentials.active(db, "erply")
+        assert working is not None and working.account == "123456"
         assert sync_engine.bound_account(db) == "123456"
 
 
@@ -352,27 +377,30 @@ def test_no_schedule_without_the_key_and_a_pause_after_failures_and_the_quota(
 ) -> None:
     store_credentials(engine, mark=RightsMark.DEVELOPMENT)
     with Session(engine) as db:
-        assert schedule.due(db, "dev", NOW, key_ready=False) == []
-        assert all(r.next_at is None for r in schedule.freshness(db, "dev", False, NOW))
+        assert schedule.due(db, "dev", NOW, key_ids=frozenset()) == []
+        # A key ring without the version the credentials were saved with: blocked too.
+        assert schedule.due(db, "dev", NOW, key_ids=frozenset({"other"})) == []
+        assert schedule.blocked(db, "dev", frozenset({"other"})) == "erply.ui.blocked.no_key"
+        assert all(r.next_at is None for r in schedule.freshness(db, "dev", frozenset(), NOW))
+        # A run that began at 07:00 and failed at 07:55: the pause counts from its end.
         db.add(
             DatasetFreshness(
                 dataset="sales",
                 last_status="failed",
                 last_error_code="E3008",
-                last_attempt_at=NOW - timedelta(minutes=5),
+                last_attempt_at=NOW - timedelta(hours=1),
+                last_finished_at=NOW - timedelta(minutes=5),
             )
         )
         db.commit()
-        assert "erply.sales" not in dict(schedule.due(db, "dev", NOW))
-        assert "erply.sales" in dict(schedule.due(db, "dev", NOW + timedelta(minutes=11)))
-        fresh = db.get(DatasetFreshness, "sales")
-        assert fresh is not None
-        fresh.last_error_code = "E3007"
-        fresh.last_attempt_at = NOW + timedelta(minutes=15)  # 10:15 local, 08:15 UTC
+        assert "erply.sales" not in dict(schedule.due(db, "dev", NOW, key_ids=KEYS))
+        later = NOW + timedelta(minutes=11)
+        assert "erply.sales" in dict(schedule.due(db, "dev", later, key_ids=KEYS))
+        # The quota belongs to the account: nothing until the pause it left is over.
+        db.add(AccountState(account="123456", quota_until=NOW + timedelta(minutes=60)))
         db.commit()
-        # The quota belongs to the account: nothing until the next full hour.
-        assert schedule.due(db, "dev", NOW + timedelta(minutes=20)) == []
-        assert schedule.due(db, "dev", NOW + timedelta(minutes=61))
+        assert schedule.due(db, "dev", NOW + timedelta(minutes=20), key_ids=KEYS) == []
+        assert schedule.due(db, "dev", NOW + timedelta(minutes=61), key_ids=KEYS)
 
 
 def test_the_next_run_shows_the_nightly_run_when_it_comes_first(engine: Engine) -> None:
@@ -390,7 +418,7 @@ def test_the_next_run_shows_the_nightly_run_when_it_comes_first(engine: Engine) 
             )
         )
         db.commit()
-        row = {r.dataset: r for r in schedule.freshness(db, "dev", True, late)}["catalog"]
+        row = {r.dataset: r for r in schedule.freshness(db, "dev", KEYS, late)}["catalog"]
     assert row.next_at == datetime(2026, 12, 2, 0, 0, tzinfo=UTC)  # 02:00 Tallinn
 
 

@@ -16,24 +16,35 @@ import json
 import logging
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import cast, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.credentials import service as credentials
+from app.core.credentials.service import lock as credential_lock
 from app.core.db import session_scope
 from app.core.errors import AppError, ErrorCode
 from app.core.types import utc_now
 from app.integrations.erply.allowlist import BadValue, pick
 from app.integrations.erply.client import ErplyClient
-from app.integrations.erply.models import DatasetFreshness, RawRecord, SyncError, SyncRun
+from app.integrations.erply.errors import ErplyError
+from app.integrations.erply.models import (
+    AccountState,
+    DatasetFreshness,
+    RawRecord,
+    SyncError,
+    SyncRun,
+)
 
 logger = logging.getLogger(__name__)
 
 MODES = ("full", "incremental")
+INTEGRATION = "erply"
 
 
 @dataclass
@@ -163,6 +174,21 @@ def handle(state: RunState, db: Session, key: str, action: Callable[[], None]) -
         state.record_error(db, key, "bad_value")
 
 
+def quota_until(db: Session, account: str) -> datetime | None:
+    state = db.get(AccountState, account)
+    return state.quota_until if state is not None else None
+
+
+def _note_quota(db: Session, account: str, now: datetime) -> None:
+    """Erply's hourly quota was hit now: nothing for the account until the next full hour."""
+    until = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    state = db.get(AccountState, account, with_for_update=True)
+    if state is None:
+        db.add(AccountState(account=account, quota_until=until))
+    elif state.quota_until is None or state.quota_until < until:
+        state.quota_until = until
+
+
 def run(
     factory: sessionmaker[Session],
     client: ErplyClient,
@@ -175,36 +201,92 @@ def run(
     if mode not in MODES:
         raise ValueError(mode)
     now = utc_now()
+    wanted = {k: v for k, v in sorted((options or {}).items())}
+    try:
+        run_id, since, cursor = _start(factory, client, dataset, mode, wanted, now)
+    except AppError as exc:
+        # Refused before anything was sent: shown like a failed run (review WP4).
+        record_failure(factory, dataset, exc.code.value)
+        raise
+    days = wanted.get("window_days")
+    state = RunState(
+        factory,
+        client,
+        run_id,
+        dataset,
+        mode,
+        since,
+        cursor=cursor,
+        options=dict(wanted),
+        # A run over a window of dates reads no changes before it and no deletion log: the next
+        # incremental run starts from the old mark, decided by the run's own options.
+        advance_since=not (isinstance(days, int) and days > 0),
+    )
+    try:
+        work(state)
+    except Exception as exc:
+        code = exc.code.value if isinstance(exc, AppError) else ErrorCode.INTERNAL.value
+        if not isinstance(exc, AppError):
+            logger.error("erply.sync_failed", extra={"error_type": type(exc).__name__})
+        _finish(factory, state, "failed", code)
+        raise
+    _finish(factory, state, "succeeded", None)
+    return run_id
+
+
+def _start(
+    factory: sessionmaker[Session],
+    client: ErplyClient,
+    dataset: str,
+    mode: str,
+    wanted: dict[str, Any],
+    now: datetime,
+) -> tuple[int, int | None, dict[str, Any]]:
+    """Open a run: checks under the credentials lock, close abandoned runs, pick the cursor."""
     with session_scope(factory) as db:
+        # The same lock as a change of credentials: a run starts only with the account of the
+        # working credentials, and a change of account sees every run that started (review WP4).
+        credential_lock(db, INTEGRATION)
+        working = credentials.active(db, INTEGRATION)
+        if working is None or working.account != client.account:
+            raise AppError(ErplyError.ACCOUNT_CHANGE_REFUSED)
+        paused = quota_until(db, client.account)
+        if paused is not None and paused > now:
+            # The quota belongs to the account: a queued job sends nothing until it is over.
+            raise AppError(ErplyError.QUOTA_EXCEEDED)
         fresh = db.get(DatasetFreshness, dataset, with_for_update=True)
         if fresh is None:
             fresh = DatasetFreshness(dataset=dataset)
             db.add(fresh)
         fresh.last_attempt_at = now
-        previous = db.scalars(
+        running = db.scalars(
             select(SyncRun)
-            .where(SyncRun.dataset == dataset)
-            .order_by(SyncRun.id.desc())
-            .limit(1)
+            .where(SyncRun.dataset == dataset, SyncRun.status == "running")
             .with_for_update()
-        ).first()
-        if previous is not None and previous.status == "running":
+        ).all()
+        for left in running:
             # One job of a type runs at a time (the worker's lock), so a run still "running"
             # here was left by a stopped worker: close it; its committed pages are resumed.
-            previous.status = "failed"
-            previous.error_code = ErrorCode.JOB_ABANDONED.value
-            previous.finished_at = now
-        wanted = {k: v for k, v in sorted((options or {}).items())}
+            left.status = "failed"
+            left.error_code = ErrorCode.JOB_ABANDONED.value
+            left.finished_at = now
+        db.flush()
+        # Resume the latest unfinished run of the same mode and options, even when a run of
+        # another mode came in between (a nightly run after a stopped incremental one).
+        previous = db.scalars(
+            select(SyncRun)
+            .where(SyncRun.dataset == dataset, SyncRun.mode == mode)
+            .order_by(SyncRun.id.desc())
+            .limit(1)
+        ).first()
         cursor: dict[str, Any] = {}
         if (
             previous is not None
             and previous.status == "failed"
-            and previous.mode == mode
             and previous.cursor
             and previous.cursor.get("options", {}) == wanted
         ):
-            # Resume: the pages already committed are not fetched again. The cursor in the
-            # database holds only committed progress.
+            # The cursor in the database holds only committed progress.
             cursor = dict(previous.cursor)
         since = fresh.erply_since if mode == "incremental" else None
         if "since" in cursor:
@@ -223,19 +305,7 @@ def run(
         db.add(record)
         db.flush()
         run_id = record.id
-    state = RunState(
-        factory, client, run_id, dataset, mode, since, cursor=cursor, options=dict(options or {})
-    )
-    try:
-        work(state)
-    except Exception as exc:
-        code = exc.code.value if isinstance(exc, AppError) else ErrorCode.INTERNAL.value
-        if not isinstance(exc, AppError):
-            logger.error("erply.sync_failed", extra={"error_type": type(exc).__name__})
-        _finish(factory, state, "failed", code)
-        raise
-    _finish(factory, state, "succeeded", None)
-    return run_id
+    return run_id, since, cursor
 
 
 def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: str | None) -> None:
@@ -256,6 +326,9 @@ def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: 
         assert fresh is not None
         fresh.last_status = status
         fresh.last_error_code = code
+        fresh.last_finished_at = now
+        if code == ErplyError.QUOTA_EXCEEDED.value:
+            _note_quota(db, state.client.account, now)
         if status == "succeeded":
             fresh.last_success_at = now
             request_time = state.cursor.get("request_time")
@@ -268,8 +341,8 @@ def _finish(factory: sessionmaker[Session], state: RunState, status: str, code: 
 def record_failure(
     factory: sessionmaker[Session], dataset: str, code: str, now: datetime | None = None
 ) -> None:
-    """A run that could not start (no key, no rights mark): the attempt and its code are shown
-    like any failed run, so the page and the schedule see it (review WP4)."""
+    """A run that could not start (no key, no rights mark, quota pause): the attempt and its
+    code are shown like any failed run, so the page and the schedule see it (review WP4)."""
     now = now or utc_now()
     with session_scope(factory) as db:
         fresh = db.get(DatasetFreshness, dataset, with_for_update=True)
@@ -277,15 +350,21 @@ def record_failure(
             fresh = DatasetFreshness(dataset=dataset)
             db.add(fresh)
         fresh.last_attempt_at = now
+        fresh.last_finished_at = now
         fresh.last_status = "failed"
         fresh.last_error_code = code
 
 
 def bound_account(db: Session) -> str | None:
-    """The Erply account the stored data came from: the account of the latest run."""
+    """The Erply account the stored data came from: the account of the latest run that is
+    running or committed at least one page (a first attempt that failed before writing
+    anything binds nothing). Called under the credentials lock by a change of credentials."""
     return db.scalar(
         select(SyncRun.account)
-        .where(SyncRun.account.is_not(None))
+        .where(
+            SyncRun.account.is_not(None),
+            or_(SyncRun.status == "running", SyncRun.counts != cast({}, JSONB)),
+        )
         .order_by(SyncRun.id.desc())
         .limit(1)
     )

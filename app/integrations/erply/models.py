@@ -96,6 +96,18 @@ class DatasetFreshness(Base):
     # Erply's requestUnixTime of the last successful incremental or full run.
     erply_since: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     last_full_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # When the last run ended; the pause after a failure counts from here.
+    last_finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class AccountState(Base):
+    """Per Erply account: the end of the pause after the hourly quota (1002) was hit."""
+
+    __tablename__ = "account_state"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    account: Mapped[str] = mapped_column(String(16), primary_key=True)
+    quota_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class StockState(Base):

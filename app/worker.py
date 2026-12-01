@@ -111,11 +111,13 @@ def main() -> None:
     logger.info("worker.started")
     try:
         factory = create_session_factory(engine)
-        key_ready = bool(settings.secret_keys and settings.secret_keys.get_secret_value().strip())
+        spec = settings.secret_keys.get_secret_value().strip() if settings.secret_keys else ""
+        # The key versions this worker can decrypt; the schedule checks the working version's.
+        key_ids = frozenset(SecretBox.parse(spec).keys) if spec else frozenset()
 
         def schedule_tick() -> None:
             with session_scope(factory) as db:
-                erply_schedule.tick(db, settings.environment, key_ready=key_ready)
+                erply_schedule.tick(db, settings.environment, key_ids=key_ids)
 
         run_loop(
             Worker(engine, build_registry(settings)),

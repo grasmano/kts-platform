@@ -30,6 +30,7 @@ def register() -> None:
             username_label_key="erply.ui.username",
             checker=client.check_connection,
             status=schedule.freshness,
+            blocked=schedule.blocked,
             run_now=schedule.run_now,
             bound_account=engine.bound_account,
             problems=documents.reserve_problems,

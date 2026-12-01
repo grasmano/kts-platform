@@ -24,6 +24,8 @@ from tests.integration.conftest import make_person, post_form, sign_in
 
 pytestmark = pytest.mark.db
 
+KEYS = frozenset(SecretBox.parse(TEST_SECRET_KEYS).keys)
+
 ACTOR = Actor(user_id=None, login="test")
 # 10:00 in Tallinn (UTC+2 in winter); the nightly run is at 02:00 local.
 NOW = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
@@ -47,7 +49,7 @@ def due(
     engine: Engine, environment: str = "dev", now: datetime = NOW
 ) -> dict[str, dict[str, object]]:
     with Session(engine) as db:
-        return dict(schedule.due(db, environment, now))  # type: ignore[arg-type]
+        return dict(schedule.due(db, environment, now, key_ids=KEYS))  # type: ignore[arg-type]
 
 
 def freshness_row(engine: Engine, dataset: str, **values: object) -> None:
@@ -106,8 +108,8 @@ def test_first_runs_are_full_then_incremental_by_period_and_nightly_full(engine:
 def test_a_queued_or_running_job_is_not_queued_again(engine: Engine) -> None:
     credentials_with(engine, RightsMark.DEVELOPMENT)
     with Session(engine) as db:
-        ids = schedule.tick(db, "dev", NOW)
-        again = schedule.tick(db, "dev", NOW)
+        ids = schedule.tick(db, "dev", NOW, key_ids=KEYS)
+        again = schedule.tick(db, "dev", NOW, key_ids=KEYS)
         db.commit()
         jobs = db.scalars(select(JobRun)).all()
     assert len(ids) == 3 and again == [] and len(jobs) == 3
@@ -130,7 +132,7 @@ def test_periods_and_thresholds_come_from_settings(engine: Engine) -> None:
         settings_store.change(db, ACTOR, "integrations.erply.stock_minutes", "15", None)
         settings_store.change(db, ACTOR, "integrations.erply.stale_stock_minutes", "20", None)
         db.commit()
-        state = {row.dataset: row for row in schedule.freshness(db, "dev", True, NOW)}
+        state = {row.dataset: row for row in schedule.freshness(db, "dev", KEYS, NOW)}
     assert set(due(engine)) == {"erply.stock"}
     assert state["stock"].stale and not state["sales"].stale
     assert state["stock"].next_at == NOW  # overdue: due now

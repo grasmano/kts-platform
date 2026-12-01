@@ -18,6 +18,26 @@ from tests.integration.test_erply_sync_catalog import Erply, client, ok
 pytestmark = pytest.mark.db
 
 
+@pytest.fixture(autouse=True)
+def erply_account(engine: Engine) -> None:
+    """Working credentials of the synthetic account: a run starts only with them (review WP4)."""
+    from app.core.audit.journal import Actor as _Actor
+    from app.core.credentials import service as _credentials
+    from app.core.security.secret_box import SecretBox as _Box
+    from tests.conftest import TEST_SECRET_KEYS as _KEYS
+
+    with Session(engine) as db:
+        if _credentials.active(db, "erply") is None:
+            _credentials.replace(
+                db,
+                _Box.parse(_KEYS),
+                _Actor(user_id=None, login="test"),
+                "erply",
+                _credentials.Credentials("123456", "reader", "pw"),
+            )
+            db.commit()
+
+
 @pytest.fixture
 def factory(app_engine: Engine) -> sessionmaker[Session]:
     return create_session_factory(app_engine)

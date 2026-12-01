@@ -115,7 +115,7 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
                 "catalog.supplier, catalog.product, erply.raw_record, erply.sync_run, "
                 "erply.sync_error, erply.dataset_freshness, erply.stock_state, "
                 "erply.stock_history, "
-                "erply.sales_line, erply.purchase_line "
+                "erply.sales_line, erply.purchase_line, erply.account_state "
                 "RESTART IDENTITY CASCADE"
             )
         )
