@@ -19,8 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import cast, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
@@ -45,6 +44,40 @@ logger = logging.getLogger(__name__)
 
 MODES = ("full", "incremental")
 INTEGRATION = "erply"
+# Counters that mean data was written: a run whose counters show only attempts (a missing count
+# of zero, an empty warehouse list) binds no account (review WP4).
+WRITTEN_COUNTS = ("records", "rows", "documents", "changed", "checked")
+
+
+def _dedup_key(value: Any) -> Any:
+    """A record id usable to recognise a repeated page, or None. Anything else (a list, an
+    object) is not a key: the record goes to its own handler, which journals it (ERP-09)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | str):
+        return value
+    return None
+
+
+def complete_records(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The records of a complete answer, or E3013. A conclusion about what Erply does not have
+    (a zero, a deleted document) is drawn only from such an answer: a list of records, every
+    element a record, no file link instead of records and, when Erply states a total, exactly
+    that many (review WP4)."""
+    records = answer.get("records")
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    if any("reportLink" in record for record in records):
+        raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    total = answer["status"].get("recordsTotal")
+    if total is not None:
+        try:
+            stated = int(str(total))
+        except ValueError:
+            raise AppError(ErplyError.INCOMPLETE_ANSWER) from None
+        if stated != len(records):
+            raise AppError(ErplyError.INCOMPLETE_ANSWER)
+    return records
 
 
 @dataclass
@@ -128,8 +161,8 @@ class RunState:
             )
             self.note_request_time(answer)
             records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
-            fresh = [r for r in records if r.get(key) not in seen]
-            seen.update(r.get(key) for r in records)
+            fresh = [r for r in records if _dedup_key(r.get(key)) not in seen]
+            seen.update(k for r in records if (k := _dedup_key(r.get(key))) is not None)
             if fresh:
                 yield fresh
             total = answer["status"].get("recordsTotal")
@@ -275,7 +308,12 @@ def _start(
         # another mode came in between (a nightly run after a stopped incremental one).
         previous = db.scalars(
             select(SyncRun)
-            .where(SyncRun.dataset == dataset, SyncRun.mode == mode)
+            .where(
+                SyncRun.dataset == dataset,
+                SyncRun.mode == mode,
+                # The progress of another account's run is not this account's (review WP4).
+                SyncRun.account == client.account,
+            )
             .order_by(SyncRun.id.desc())
             .limit(1)
         ).first()
@@ -359,12 +397,13 @@ def bound_account(db: Session) -> str | None:
     """The Erply account the stored data came from: the account of the latest run that is
     running or committed at least one page (a first attempt that failed before writing
     anything binds nothing). Called under the credentials lock by a change of credentials."""
-    return db.scalar(
-        select(SyncRun.account)
-        .where(
-            SyncRun.account.is_not(None),
-            or_(SyncRun.status == "running", SyncRun.counts != cast({}, JSONB)),
-        )
+    for account, status, counts in db.execute(
+        select(SyncRun.account, SyncRun.status, SyncRun.counts)
+        .where(SyncRun.account.is_not(None))
         .order_by(SyncRun.id.desc())
-        .limit(1)
-    )
+        .limit(500)
+    ):
+        written = any(int((counts or {}).get(name, 0) or 0) > 0 for name in WRITTEN_COUNTS)
+        if status == "running" or written:
+            return str(account)
+    return None

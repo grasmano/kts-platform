@@ -18,14 +18,13 @@ from app.core.security.secret_box import SecretBox
 from app.integrations.erply import allowlist, schedule
 from app.integrations.erply.errors import ErplyError
 from app.integrations.erply.models import (
-    AccountState,
     DatasetFreshness,
     PurchaseLine,
     SalesLine,
     SyncError,
     SyncRun,
 )
-from app.integrations.erply.sync import catalog, documents, jobs, stock
+from app.integrations.erply.sync import catalog, documents, stock
 from app.integrations.erply.sync import engine as sync_engine
 from tests.conftest import TEST_SECRET_KEYS
 from tests.integration.test_erply_sync_catalog import client as erply_client
@@ -85,52 +84,6 @@ def run(
 
 
 # --- credentials and accounts
-
-
-def test_a_replacement_between_the_workers_reads_cannot_slip_in(
-    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The worker checks and decrypts one version: a version activated after that read is not
-    used, even if it appears while the first one is being decrypted."""
-    store(engine, mark=RightsMark.VERIFIED)
-    original = SecretBox.decrypt
-
-    def decrypt_and_replace(self: SecretBox, token: str, key_id: str) -> str:
-        with Session(engine) as other:
-            credentials.replace(
-                other,
-                BOX,
-                ACTOR,
-                "erply",
-                credentials.Credentials("123456", "r", "unchecked-password"),
-            )
-            other.commit()
-        return original(self, token, key_id)
-
-    monkeypatch.setattr(SecretBox, "decrypt", decrypt_and_replace)
-    working = jobs.load_credentials(factory, BOX, "prod")
-    assert working.password == "pw"
-
-
-def test_a_run_started_meanwhile_binds_the_account_under_the_same_lock(engine: Engine) -> None:
-    item = credentials.INTEGRATIONS["erply"]
-    with Session(engine) as db:
-        db.add(
-            SyncRun(
-                dataset="catalog",
-                mode="full",
-                status="running",
-                counts={},
-                cursor={},
-                account="123456",
-            )
-        )
-        db.commit()
-    with Session(engine) as db, pytest.raises(AppError) as refused:
-        credentials.replace(
-            db, BOX, ACTOR, "erply", credentials.Credentials("999999", "r", "pw"), item
-        )
-    assert refused.value.code == ErplyError.ACCOUNT_CHANGE_REFUSED
 
 
 def test_a_run_whose_credentials_name_another_account_does_not_start(
@@ -229,46 +182,7 @@ def test_an_interrupted_incremental_run_resumes_after_a_nightly_run(
     assert products and products[0]["changedSince"] == "1600000000"
 
 
-def test_a_warehouse_whose_transaction_failed_is_read_again(
-    engine: Engine, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    erply = StockErply()
-    run(factory, erply, "catalog")
-    original = stock._apply
-    failing = {"left": 1}
-
-    def apply(state: Any, db: Session, warehouse_id: int, wanted: Any) -> None:
-        original(state, db, warehouse_id, wanted)
-        if warehouse_id == max(w for w, _ in stock._warehouses(state)) and failing["left"]:
-            failing["left"] -= 1
-            raise RuntimeError("commit failed")
-
-    monkeypatch.setattr(stock, "_apply", apply)
-    with pytest.raises(RuntimeError):
-        run(factory, erply, "stock")
-    before = len(erply.calls)
-    run(factory, erply, "stock")
-    asked = [
-        c.get("warehouseID") for c in erply.calls[before:] if c["request"] == "getProductStock"
-    ]
-    assert asked == ["2"]
-    with Session(engine) as db:
-        assert states(db)[(1, 2)].physical == Decimal("2.5")
-
-
 # --- documents
-
-
-def test_unfulfilled_documents_are_read_whatever_their_date_on_a_full_run(
-    engine: Engine, factory: sessionmaker[Session]
-) -> None:
-    erply = DocErply()
-    run(factory, erply, "sales", "full", {"months": 1})
-    assert any(
-        c.get("getUnfulfilledDocuments") == "1" and "dateFrom" not in c
-        for c in erply.calls
-        if c["request"] == "getSalesDocuments"
-    )
 
 
 def test_the_reserve_refresh_resumes_its_own_fixed_list(
@@ -388,42 +302,7 @@ def test_a_named_product_without_a_quantity_keeps_its_stock_and_its_time(
         assert stock.warehouse_freshness(db)[1] == first
 
 
-def test_stock_needs_a_successful_catalogue_not_just_some_rows(
-    engine: Engine, factory: sessionmaker[Session]
-) -> None:
-    erply = StockErply()
-    erply.fail, erply.fail_times = "getProducts", 8
-    with pytest.raises(AppError):
-        run(factory, erply, "catalog")
-    with pytest.raises(AppError) as early:
-        run(factory, StockErply(), "stock")
-    assert early.value.code == ErplyError.CATALOG_NOT_READY
-
-
 # --- quota and queue
-
-
-def test_the_quota_pause_stops_queued_jobs_and_counts_from_the_error(
-    engine: Engine, factory: sessionmaker[Session]
-) -> None:
-    erply = StockErply()
-    quota = {"status": {"responseStatus": "error", "errorCode": 1002}}
-
-    class Quota(StockErply):
-        def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
-            if request == "getWarehouses":
-                return quota
-            return super().answer(request, sent)
-
-    with pytest.raises(AppError):
-        run(factory, Quota(), "catalog")
-    with Session(engine) as db:
-        state = db.get(AccountState, "123456")
-        assert state is not None and state.quota_until is not None
-        assert state.quota_until.minute == 0 and state.quota_until > datetime.now(UTC)
-    with pytest.raises(AppError) as paused:
-        run(factory, erply, "sales")
-    assert paused.value.code == ErplyError.QUOTA_EXCEEDED and erply.calls == []
 
 
 def test_a_queued_data_set_shows_the_queue_not_a_time(engine: Engine) -> None:

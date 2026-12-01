@@ -25,7 +25,7 @@ from app.core.db import session_scope
 from app.core.types import utc_now
 from app.integrations.erply import allowlist as a
 from app.integrations.erply.models import PurchaseLine, SalesLine
-from app.integrations.erply.sync.engine import RunState, handle
+from app.integrations.erply.sync.engine import RunState, complete_records, handle
 
 PAGE: Final = 100
 DEFAULT_MONTHS: Final = 24
@@ -324,7 +324,8 @@ def _reread(
             request, ids=",".join(str(i) for i in batch), recordsOnPage=PAGE, **dict(extra)
         )
         state.note_request_time(answer)
-        records = [r for r in answer.get("records") or [] if isinstance(r, dict)]
+        # A document is taken as deleted only when a complete answer leaves it out.
+        records = complete_records(answer)
         _store_page(state, model, dataset, records, values)
         returned = {i for r in records if (i := _safe_id(r)) is not None}
         gone = [i for i in batch if i not in returned]

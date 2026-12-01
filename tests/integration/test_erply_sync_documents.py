@@ -93,8 +93,19 @@ class DocErply(StockErply):
             ],
         }
         self.windows: list[dict[str, str]] = []
+        # Documents that exist in Erply but fall in no date window of the fake.
+        self.extra_sales: list[dict[str, Any]] = []
 
     def answer(self, request: str, sent: dict[str, str]) -> dict[str, Any]:
+        if request == "getSalesDocuments" and "ids" in sent:
+            # By id, as Erply does: only the documents asked for that exist.
+            wanted = {int(i) for i in sent["ids"].split(",")}
+            found = [
+                s
+                for s in self.sales + self.extra_sales
+                if isinstance(s["id"], int) and s["id"] in wanted
+            ]
+            return ok(found, total=len(found))
         if request == "getSalesDocuments":
             assert sent["getRowsForAllInvoices"] == "1"
             self.windows.append(
