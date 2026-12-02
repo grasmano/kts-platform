@@ -573,3 +573,31 @@ class AllocationVersion(_Version, Base):
     )
     parts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     active: Mapped[bool] = mapped_column(Boolean)
+
+
+class ManualInbound(_Entity, Base):
+    __tablename__ = "manual_inbound"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class ManualInboundVersion(_Version, Base):
+    """Goods expected at a warehouse without Erply (SUP-09, CAT-03): product, day, quantity."""
+
+    __tablename__ = "manual_inbound_version"
+    __table_args__ = (
+        _current_index("manual_inbound_version", "manual_inbound_id"),
+        {"schema": SCHEMA},
+    )
+
+    manual_inbound_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.manual_inbound.id"), index=True
+    )
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    day: Mapped[date] = mapped_column(Date)
+    quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    active: Mapped[bool] = mapped_column(Boolean)

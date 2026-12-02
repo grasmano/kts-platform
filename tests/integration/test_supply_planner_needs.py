@@ -14,6 +14,7 @@ from app.catalog.models import Brand, Product, Warehouse
 from app.core.audit.journal import Actor
 from app.core.origin import Origin
 from app.integrations.erply.models import SalesLine
+from app.modules.supply_planner.domain.needs import Result
 from app.modules.supply_planner.services import needs, sku
 
 pytestmark = pytest.mark.db
@@ -85,7 +86,7 @@ def world(engine: Engine) -> dict[str, int]:
     return ids
 
 
-def result(db: Session, world: dict[str, int], basis: str) -> needs.domain.Result:
+def result(db: Session, world: dict[str, int], basis: str) -> Result:
     product = next(p for p in sku.module_products(db) if p.id == world["product"])
     warehouse = next(w for w in sku.planning_warehouses(db) if w.id == world["main"])
     return needs.state(db, product, warehouse, basis)

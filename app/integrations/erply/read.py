@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.integrations.erply.models import SalesLine, StockHistory, StockState
+from app.integrations.erply.models import PurchaseLine, SalesLine, StockHistory, StockState
 
 
 def sales_document_types(db: Session) -> list[tuple[str, int, date | None]]:
@@ -177,4 +177,73 @@ def shipping_rows(
         SalesLine.product_external_id == product_external_id,
         SalesLine.reserve_goods.is_(False),
         or_(*(SalesLine.base_documents.contains([doc]) for doc in wanted)),
+    )
+
+
+@dataclass(frozen=True)
+class PurchaseRow:
+    """A purchase line as planning reads it: no price (financial)."""
+
+    document_id: int
+    stable_row_id: int
+    doc_type: str
+    status: str | None
+    product_external_id: int | None
+    warehouse_external_id: int | None
+    amount: Decimal
+    delivery_date: date | None
+    base_documents: tuple[int, ...]
+
+
+OPEN_ORDER_STATUSES = ("PENDING", "PARTIALLY_RECEIVED", "READY")
+# Documents that bring goods in (an assumption until Q-05); an invoice-only moves no goods.
+RECEIVING_TYPES = ("PRCWAYBILL", "PRCINVOICE")
+
+
+def _purchase_rows(db: Session, *conditions: Any) -> list[PurchaseRow]:
+    rows = db.execute(
+        select(
+            PurchaseLine.document_id,
+            PurchaseLine.stable_row_id,
+            PurchaseLine.doc_type,
+            PurchaseLine.status,
+            PurchaseLine.product_external_id,
+            PurchaseLine.warehouse_external_id,
+            PurchaseLine.amount,
+            PurchaseLine.delivery_date,
+            PurchaseLine.base_documents,
+        )
+        .where(PurchaseLine.removed_at.is_(None), *conditions)
+        .order_by(PurchaseLine.document_id, PurchaseLine.stable_row_id)
+    ).all()
+    return [
+        PurchaseRow(d, r, t, st, p, w, amount, eta, tuple(int(x) for x in bases or ()))
+        for d, r, t, st, p, w, amount, eta, bases in rows
+    ]
+
+
+def open_order_rows(
+    db: Session, product_external_id: int, warehouse_external_id: int
+) -> list[PurchaseRow]:
+    """Lines of purchase orders in an open status for a product and warehouse (ERP-05)."""
+    return _purchase_rows(
+        db,
+        PurchaseLine.doc_type == "PRCORDER",
+        PurchaseLine.status.in_(OPEN_ORDER_STATUSES),
+        PurchaseLine.product_external_id == product_external_id,
+        PurchaseLine.warehouse_external_id == warehouse_external_id,
+    )
+
+
+def receiving_rows(
+    db: Session, product_external_id: int, base_documents: Iterable[int]
+) -> list[PurchaseRow]:
+    wanted = sorted(set(base_documents))
+    if not wanted:
+        return []
+    return _purchase_rows(
+        db,
+        PurchaseLine.doc_type.in_(RECEIVING_TYPES),
+        PurchaseLine.product_external_id == product_external_id,
+        or_(*(PurchaseLine.base_documents.contains([doc]) for doc in wanted)),
     )

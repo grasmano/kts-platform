@@ -37,6 +37,7 @@ def register() -> None:
         plan,
         rates,
         sku,
+        supply,
     )
     from app.modules.supply_planner.services.reference import DETAIL_KEYS, MODULE
 
@@ -49,6 +50,7 @@ def register() -> None:
     journal.register_detail_keys(MODULE, plan.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, forecast.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, needs.DETAIL_KEYS)
+    journal.register_detail_keys(MODULE, supply.DETAIL_KEYS)
     register_section(
         SettingsSection(
             key="supply_planner",
