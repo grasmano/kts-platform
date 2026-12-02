@@ -1,7 +1,7 @@
 """Data quality screen of WP5 (CAT-06, D-69). Expected issues are read off the synthetic products
 by hand: zero counts as no data, the price is checked for presence only."""
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -12,11 +12,14 @@ from sqlalchemy.orm import Session
 
 from app.catalog.models import Brand, Product, Supplier, Warehouse
 from app.core.audit.journal import Actor
+from app.core.credentials import service as credentials
 from app.core.origin import Origin
+from app.core.security.secret_box import SecretBox
 from app.core.types import utc_now
-from app.integrations.erply.models import SalesLine, StockState
+from app.integrations.erply.models import DatasetFreshness, SalesLine, StockState
 from app.modules.supply_planner.services import data_quality, reference
 from app.modules.supply_planner.web import data_quality as data_quality_web
+from tests.conftest import TEST_SECRET_KEYS
 from tests.integration.conftest import make_person, sign_in
 
 pytestmark = pytest.mark.db
@@ -221,3 +224,48 @@ def test_every_list_of_the_screen_is_paged(
     assert "Poland" in second
     assert "<code>INVWAYBILL</code>" in first and "<code>ORDER</code>" not in first
     assert "<code>ORDER</code>" in second
+
+
+def erply_freshness(engine: Engine, **last_success: datetime | None) -> None:
+    """Working Erply credentials and the given last success per data set."""
+    box = SecretBox.parse(TEST_SECRET_KEYS)
+    with Session(engine) as db:
+        credentials.replace(
+            db, box, ACTOR, "erply", credentials.Credentials("123456", "reader", "pw")
+        )
+        for dataset, success in last_success.items():
+            db.add(DatasetFreshness(account="123456", dataset=dataset, last_success_at=success))
+        db.commit()
+
+
+def test_the_screen_shows_when_each_data_set_was_last_read_and_what_is_stale(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    """E03: the module's screen shows the last successful synchronisation of each data set and
+    marks the stale ones, as the Integrations page does."""
+    now = utc_now()
+    erply_freshness(engine, catalog=now, stock=now - timedelta(days=30), sales=now, purchases=now)
+    sign_in(client, make_person(engine, app, "viewer", ("supply_planner.viewer",)))
+    page = client.get(PAGE)
+    assert page.status_code == 200
+    assert "Свежесть данных" in page.text and "Остатки и резервы" in page.text
+    assert page.text.count(">устарели</span>") == 1  # stock only
+    assert "Часть данных устарела" in page.text
+
+
+def test_fresh_data_carries_no_stale_mark(engine: Engine, app: FastAPI, client: TestClient) -> None:
+    now = utc_now()
+    erply_freshness(engine, catalog=now, stock=now, sales=now, purchases=now)
+    sign_in(client, make_person(engine, app, "viewer", ("supply_planner.viewer",)))
+    page = client.get(PAGE)
+    assert "Последняя успешная" in page.text
+    assert ">устарели</span>" not in page.text and "Часть данных устарела" not in page.text
+
+
+def test_without_synchronisation_every_data_set_is_stale(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    sign_in(client, make_person(engine, app, "viewer", ("supply_planner.viewer",)))
+    page = client.get(PAGE)
+    assert page.text.count(">устарели</span>") == 4
+    assert "Часть данных устарела" in page.text

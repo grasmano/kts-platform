@@ -13,6 +13,8 @@
 - ``verify-secrets`` — decrypt every stored integration password; prints only counts (D-64).
 - ``rotate-secret-key`` — after a new key is put first in ``KTS_SECRET_KEYS``: re-encrypt every
   stored integration password with it (D-64, SECURITY §6).
+- ``erply-sample-check`` — compare stock, reserve and open order rows with Erply, read only;
+  prints counts only (E06).
 
 A failing command exits with code 1 and logs through ``SafeFormatter``: exception text, which
 may carry a host or a URL, is never printed.
@@ -39,6 +41,10 @@ from app.core.logging import configure_logging
 from app.core.security.secret_box import SecretBox
 from app.core.security.totp import KeyRing
 from app.core.types import utc_now
+from app.integrations import erply
+from app.integrations.erply import sample_check
+from app.integrations.erply.client import ErplyClient
+from app.integrations.erply.sync import jobs as erply_jobs
 from app.modules import logistics_audit
 from app.modules.logistics_audit import rates_cli, tariff_cli
 
@@ -305,13 +311,44 @@ def reset_mfa_all(settings: Settings) -> None:
     with_factory(settings, work)
 
 
-# The module's error codes and texts (D-06: the core imports no module).
+def erply_sample_check(rest: list[str]) -> int:
+    """E06: the working Erply credentials (with their rights mark) read through the shared
+    throttle; only counts are printed."""
+    configure_logging()
+    settings = get_settings()
+
+    def run() -> sample_check.Report:
+        engine = create_db_engine(settings, "worker")
+        try:
+            factory = create_session_factory(engine)
+            working = erply_jobs.load_credentials(
+                factory, secret_box(settings), settings.environment
+            )
+            client = ErplyClient(
+                working, before_request=erply_jobs.throttle(factory, working.account)
+            )
+            return sample_check.check(factory, client)
+        finally:
+            engine.dispose()
+
+    try:
+        return sample_check.main(rest, run)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        logger.error("cli.command_failed", exc_info=exc)
+        return 1
+
+
+# The error codes and texts of modules and integrations (D-06: the core imports no module).
 logistics_audit.register()
+erply.register()
 
 # Module commands: the rest of the command line goes to the module's own tool (WP3, audit §10.7).
 MODULE_COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "la-tariffs": lambda rest: tariff_cli.main(rest),
     "la-rates": lambda rest: rates_cli.main(rest),
+    "erply-sample-check": erply_sample_check,
 }
 
 
@@ -336,6 +373,9 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument("--all", action="store_true", required=True)
     commands.add_parser("la-tariffs", help="DPD audit price lists: load, activate, list")
     commands.add_parser("la-rates", help="DPD audit NBP exchange rates: fetch, load, list")
+    commands.add_parser(
+        "erply-sample-check", help="compare stock and open orders with Erply, print counts (E06)"
+    )
     args = parser.parse_args(arguments)
 
     configure_logging()

@@ -13,6 +13,7 @@ from app.core.auth.deps import DB, AuthContext, require
 from app.core.auth.permissions import SUPPLY_PLANNER_ADMIN, SUPPLY_PLANNER_VIEW
 from app.modules.supply_planner import DATA_QUALITY_PATH
 from app.modules.supply_planner.services import data_quality
+from app.modules.supply_planner.web.freshness import data_freshness
 from app.modules.supply_planner.web.reference import render
 
 PAGE_SIZE: Final = 200
@@ -68,4 +69,5 @@ def data_quality_page(
         critical=data_quality.CRITICAL,
         assumption=data_quality.ASSUMPTION,
         can_fix=auth.has(SUPPLY_PLANNER_ADMIN),
+        freshness=data_freshness(request, db),
     )

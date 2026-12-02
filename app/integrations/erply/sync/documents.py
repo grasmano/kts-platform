@@ -152,7 +152,7 @@ def _sales_values(document: Mapping[str, Any], row: Mapping[str, Any]) -> dict[s
     }
 
 
-def _purchase_values(document: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
+def purchase_values(document: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
     values = _common(document, row)
     values["base_documents"] = sorted(
         set(_ids(document.get("baseDocuments")) + _ids(document.get("baseToDocuments")))
@@ -450,7 +450,7 @@ def sync_purchases(state: RunState) -> None:
             "purchase_documents",
             PurchaseLine,
             {"type": kind, "getRowsForAllInvoices": 1},
-            _purchase_values,
+            purchase_values,
             doc_type=kind,
             units=(f"list:purchases:types:{kind}",),
         )
@@ -468,7 +468,7 @@ def sync_purchases(state: RunState) -> None:
             PAGE,
             "id",
         ):
-            _store_page(state, PurchaseLine, "purchase_documents", records, _purchase_values)
+            _store_page(state, PurchaseLine, "purchase_documents", records, purchase_values)
             with session_scope(state.factory) as db:
                 seen = set(state.cursor.get("open:seen", []))
                 seen.update(i for r in records if (i := _safe_id(r)) is not None)
@@ -489,7 +489,7 @@ def sync_purchases(state: RunState) -> None:
             "getPurchaseDocuments",
             PurchaseLine,
             "purchase_documents",
-            _purchase_values,
+            purchase_values,
             "dropped",
             dropped,
             {"getRowsForAllInvoices": 1},

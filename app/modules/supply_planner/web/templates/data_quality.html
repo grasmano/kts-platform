@@ -14,6 +14,26 @@
 <h1 class="content__title">{{ t("supply_planner.ui.dq.title") }}</h1>
 <p class="muted">{{ t("supply_planner.ui.dq.intro") }}</p>
 
+<section class="mb-4" aria-labelledby="dq-freshness">
+  <h2 class="h5" id="dq-freshness">{{ t("supply_planner.ui.freshness.title") }}</h2>
+  {% if freshness %}
+  {% if freshness | selectattr("stale") | list %}<div class="alert alert-warning" role="status">{{ t("supply_planner.ui.freshness.stale_alert") }}</div>{% endif %}
+  <table class="table table-sm">
+    <thead><tr><th>{{ t("ui.integrations.dataset") }}</th><th>{{ t("ui.integrations.last_success") }}</th></tr></thead>
+    <tbody>
+      {% for row in freshness %}
+      <tr>
+        <td>{{ t(row.title_key) }}{% if row.stale %} <span class="badge text-bg-warning">{{ t("ui.integrations.stale") }}</span>{% endif %}</td>
+        <td>{{ row.last_success_at | dt }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ t("supply_planner.ui.freshness.none") }}</p>
+  {% endif %}
+</section>
+
 <section class="mb-4" aria-labelledby="dq-manufacturers">
   <h2 class="h5" id="dq-manufacturers">{{ t("supply_planner.ui.dq.manufacturers") }}</h2>
   {% if report.module_manufacturers %}
