@@ -374,3 +374,53 @@ class ExchangeRateVersion(_Version, Base):
         BigInteger, ForeignKey(f"{SCHEMA}.exchange_rate.id"), index=True
     )
     eur_per_unit: Mapped[Decimal] = mapped_column(StrictNumeric(18, 8))
+
+
+class SalesLineMark(_Entity, Base):
+    """A sales line of Erply marked by hand (SUP-05): keyed by document and ``stableRowID``."""
+
+    __tablename__ = "sales_line_mark"
+    __table_args__ = (UniqueConstraint("document_id", "stable_row_id"), {"schema": SCHEMA})
+
+    document_id: Mapped[int] = mapped_column(BigInteger)
+    stable_row_id: Mapped[int] = mapped_column(BigInteger)
+
+
+class SalesLineMarkVersion(_Version, Base):
+    """Whether the line is a one-off sale: it spends stock in history, not in ``H`` (B05)."""
+
+    __tablename__ = "sales_line_mark_version"
+    __table_args__ = (
+        _current_index("sales_line_mark_version", "sales_line_mark_id"),
+        {"schema": SCHEMA},
+    )
+
+    sales_line_mark_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.sales_line_mark.id"), index=True
+    )
+    one_off: Mapped[bool] = mapped_column(Boolean)
+
+
+class Outage(_Entity, Base):
+    """A past period when a product was not in a warehouse, marked by hand (SUP-05, D-50)."""
+
+    __tablename__ = "outage"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class OutageVersion(_Version, Base):
+    __tablename__ = "outage_version"
+    __table_args__ = (_current_index("outage_version", "outage_id"), {"schema": SCHEMA})
+
+    outage_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.outage.id"), index=True
+    )
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    active: Mapped[bool] = mapped_column(Boolean)

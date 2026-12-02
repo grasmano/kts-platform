@@ -3,13 +3,14 @@
 The raw layer stays private to the integration. Each function returns plain values, not models.
 """
 
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.integrations.erply.models import SalesLine
+from app.integrations.erply.models import SalesLine, StockHistory, StockState
 
 
 def sales_document_types(db: Session) -> list[tuple[str, int, date | None]]:
@@ -30,3 +31,81 @@ def reserve_mismatches(db: Session) -> list[tuple[int, int, Decimal, Decimal]]:
     from app.integrations.erply.sync.documents import reserve_mismatches as found
 
     return [(p, w, Decimal(rows), Decimal(stock)) for p, w, rows, stock in sorted(found(db))]
+
+
+@dataclass(frozen=True)
+class SalesRow:
+    """A sales line as planning reads it (D-18, D-43): no customer data."""
+
+    document_id: int
+    stable_row_id: int
+    doc_type: str
+    doc_date: date | None
+    amount: Decimal
+
+
+def sales_rows(
+    db: Session, product_external_id: int, warehouse_external_id: int, since: date
+) -> list[SalesRow]:
+    """Lines of a product in a warehouse dated ``since`` or later, still in their documents."""
+    rows = db.execute(
+        select(
+            SalesLine.document_id,
+            SalesLine.stable_row_id,
+            SalesLine.doc_type,
+            SalesLine.doc_date,
+            SalesLine.amount,
+        )
+        .where(
+            SalesLine.product_external_id == product_external_id,
+            SalesLine.warehouse_external_id == warehouse_external_id,
+            SalesLine.removed_at.is_(None),
+            SalesLine.doc_date >= since,
+        )
+        .order_by(SalesLine.doc_date, SalesLine.document_id, SalesLine.stable_row_id)
+    ).all()
+    return [SalesRow(*row) for row in rows]
+
+
+def sales_row_exists(db: Session, document_id: int, stable_row_id: int) -> bool:
+    found = db.scalar(
+        select(SalesLine.id).where(
+            SalesLine.document_id == document_id,
+            SalesLine.stable_row_id == stable_row_id,
+            SalesLine.removed_at.is_(None),
+        )
+    )
+    return found is not None
+
+
+@dataclass(frozen=True)
+class StockRow:
+    """One period of the stock history (D-53): ``valid_to`` None — still current."""
+
+    valid_from: datetime
+    valid_to: datetime | None
+    physical: Decimal
+    reserved: Decimal
+
+
+def stock_history(db: Session, product_id: int, warehouse_id: int) -> list[StockRow]:
+    """Internal catalogue ids; oldest first."""
+    rows = db.execute(
+        select(
+            StockHistory.valid_from,
+            StockHistory.valid_to,
+            StockHistory.physical,
+            StockHistory.reserved,
+        )
+        .where(StockHistory.product_id == product_id, StockHistory.warehouse_id == warehouse_id)
+        .order_by(StockHistory.valid_from, StockHistory.id)
+    ).all()
+    return [StockRow(*row) for row in rows]
+
+
+def stock_now(db: Session, product_id: int, warehouse_id: int) -> StockRow | None:
+    """The current stock of a product in a warehouse; None — never read."""
+    row = db.get(StockState, (product_id, warehouse_id))
+    if row is None:
+        return None
+    return StockRow(row.changed_at, None, row.physical, row.reserved)
