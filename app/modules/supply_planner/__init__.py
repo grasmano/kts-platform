@@ -36,6 +36,7 @@ def register() -> None:
         needs,
         plan,
         rates,
+        rules,
         sku,
         supply,
     )
@@ -51,6 +52,7 @@ def register() -> None:
     journal.register_detail_keys(MODULE, forecast.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, needs.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, supply.DETAIL_KEYS)
+    journal.register_detail_keys(MODULE, rules.DETAIL_KEYS)
     register_section(
         SettingsSection(
             key="supply_planner",

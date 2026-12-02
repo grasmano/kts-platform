@@ -131,3 +131,12 @@ def test_seasonality_from_history_needs_104_available_weeks() -> None:
     assert history_seasonality(weeks[:103], START, None) is None
     result = forecast(inputs(history=weeks, manual_seasonality=None, plan=None, history_weeks=104))
     assert result.seasonality_source == "history"
+
+
+def test_weeks_before_the_first_sale_are_no_history() -> None:
+    """Ten silent weeks of unknown availability, then 12 a week for 4 weeks: H = 12 over the four
+    weeks since the first sale, not (0 x 10 + 12 x 4) / 14 (D-70)."""
+    silent = [DemandWeek(week(-14 + i), D(0), D(0), UNKNOWN) for i in range(10)]
+    selling = [DemandWeek(week(-4 + i), D(12), D(0), UNKNOWN) for i in range(4)]
+    result = forecast(inputs(history=silent + selling, history_weeks=14, plan=None))
+    assert (result.h, result.available_weeks) == (D(12), 4)

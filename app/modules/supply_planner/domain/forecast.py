@@ -3,8 +3,9 @@
     F_t = (1 - w)·P_t + w·H·S_m(t)·G_t, then the overrides of their periods.
 
 - ``H`` — mean regular demand of the available weeks among the last ``N`` weeks before the first
-  week of the horizon, not before the sales start (one-off lines and weeks without the product
-  are left out; unknown availability counts as available, D-50). No such week — no ``H``.
+  week of the horizon, not before the history starts — the sales start, or else the first week
+  with any demand (one-off lines and weeks without the product are left out; unknown availability
+  counts as available, D-50). No such week — no ``H``.
 - ``S_m`` — the manual coefficient of the month; otherwise from history when at least
   ``HISTORY_WEEKS_FOR_SEASONALITY`` available weeks exist (24 months): the mean of the month's
   weeks over the mean of all weeks; otherwise 1. A week's month is its Thursday's (ISO).
@@ -144,14 +145,25 @@ def _apply(value: Decimal, override: Override) -> Decimal:
     return value * (ONE + override.amount / 100)
 
 
+def history_start(history: Sequence[DemandWeek], sales_start: date | None) -> date | None:
+    """Where the pair's history begins: the sales start, or else the first week with any demand.
+    Weeks before a product ever sold are no history at all — counted as zero demand they would
+    pull ``H`` and the seasonality down (D-70). None — no demand ever and no sales start."""
+    if sales_start is not None:
+        return sales_start
+    sold = [w.week for w in history if w.regular > 0 or w.one_off > 0]
+    return min(sold) if sold else None
+
+
 def forecast(inputs: Inputs) -> Forecast:
-    h, available = base_h(
-        inputs.history, inputs.first_week, inputs.history_weeks, inputs.sales_start
-    )
+    start = history_start(inputs.history, inputs.sales_start)
+    if start is None:
+        start = inputs.first_week  # nothing ever sold: no week of history counts
+    h, available = base_h(inputs.history, inputs.first_week, inputs.history_weeks, start)
     if inputs.manual_seasonality is not None:
         seasonality, s_source = tuple(inputs.manual_seasonality), "manual"
     else:
-        found = history_seasonality(inputs.history, inputs.first_week, inputs.sales_start)
+        found = history_seasonality(inputs.history, inputs.first_week, start)
         seasonality, s_source = (found, "history") if found is not None else ((ONE,) * 12, "none")
     if h is None:
         w, w_source = ZERO, "no_history"

@@ -28,6 +28,7 @@ from app.integrations import erply
 from app.integrations.erply import schedule as erply_schedule
 from app.integrations.erply.sync import jobs as erply_jobs
 from app.modules import logistics_audit, supply_planner
+from app.modules.supply_planner.services import run as planning_run
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ def purge_audit_log(context: JobContext) -> None:
 def build_registry(settings: Settings | None = None) -> JobRegistry:
     registry = JobRegistry()
     registry.register("core.audit_retention", purge_audit_log)
+    # Supply Planner runs after synchronisation, changes and each business day (D-47, D-62).
+    registry.register(planning_run.JOB, planning_run.make_handler())
     if settings is not None:
         # Erply synchronisation (WP4): the credentials' key from the server environment (D-64).
         spec = settings.secret_keys.get_secret_value().strip() if settings.secret_keys else ""
@@ -118,6 +121,8 @@ def main() -> None:
         def schedule_tick() -> None:
             with session_scope(factory) as db:
                 erply_schedule.tick(db, settings.environment, key_ids=key_ids)
+            with session_scope(factory) as db:
+                planning_run.tick(db)
 
         run_loop(
             Worker(engine, build_registry(settings)),

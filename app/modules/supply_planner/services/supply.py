@@ -161,11 +161,12 @@ class Arrival:
     missing: tuple[str, ...]  # what keeps a_min from being known
 
 
-def earliest_arrival(db: Session, product_id: int, warehouse_id: int, today: date) -> Arrival:
-    """``a_min`` as a day: ordering today on the pair's default route (D-52, D-68)."""
+def route_inputs(db: Session, product_id: int, warehouse_id: int) -> "RouteInputs":
+    """The default route of the product's factory to the warehouse, its stages and the factory's
+    calendar; what is missing is named (D-52, D-68)."""
     row = sku.current(db, product_id)
     if row is None or row.factory_id is None:
-        return Arrival(None, None, ("no_factory",))
+        return RouteInputs(None, None, None, ("no_factory",))
     route = next(
         (
             r
@@ -178,16 +179,32 @@ def earliest_arrival(db: Session, product_id: int, warehouse_id: int, today: dat
         None,
     )
     if route is None:
-        return Arrival(None, None, ("no_route",))
+        return RouteInputs(None, None, None, ("no_route",))
     lead = logistics.lead_time_of(route)
     missing = tuple(f"no_days:{stage}" for stage in lead.missing())
     calendar = logistics.calendar_of(logistics.current_calendars(db).get(row.factory_id))
     if calendar is None:
         missing += ("no_calendar",)
-    if missing:
-        return Arrival(None, route.route_id, missing)
-    assert calendar is not None
+    return RouteInputs(route.route_id, lead, calendar, missing)
+
+
+@dataclass(frozen=True)
+class RouteInputs:
+    route_id: int | None
+    lead: calendar_domain.LeadTime | None
+    calendar: calendar_domain.FactoryCalendar | None
+    missing: tuple[str, ...]
+
+
+def earliest_arrival(db: Session, product_id: int, warehouse_id: int, today: date) -> Arrival:
+    """``a_min`` as a day: ordering today on the pair's default route (D-52, D-68)."""
+    found = route_inputs(db, product_id, warehouse_id)
+    if found.missing:
+        return Arrival(None, found.route_id, found.missing)
+    assert found.lead is not None and found.calendar is not None
     try:
-        return Arrival(calendar_domain.arrival(today, lead, calendar), route.route_id, ())
+        return Arrival(
+            calendar_domain.arrival(today, found.lead, found.calendar), found.route_id, ()
+        )
     except calendar_domain.CalendarError:
-        return Arrival(None, route.route_id, ("no_working_day",))
+        return Arrival(None, found.route_id, ("no_working_day",))

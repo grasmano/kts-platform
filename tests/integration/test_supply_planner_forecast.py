@@ -69,10 +69,10 @@ def pair(db: Session, world: dict[str, int]) -> tuple[object, object]:
 
 
 def test_the_forecast_of_a_pair(engine: Engine, world: dict[str, int]) -> None:
-    """N = 4: the weeks of 1, 8, 15 and 22 February, the first without sales (availability unknown,
-    counted): H = (0 + 10 + 14 + 12) / 4 = 9; w = 4 / 8 = 0.5; plan 20, manual March 1.5, no
-    growth: 0.5·20 + 0.5·9·1.5 = 16.75. An override of -25 in week 1 cuts it to zero; taken back,
-    16.75 again."""
+    """N = 4: the weeks of 1, 8, 15 and 22 February; the first is before the first sale, so it is no
+    history (D-70): H = (10 + 14 + 12) / 3 = 12; w = 3 / 8 = 0.375; plan 20, manual March 1.5, no
+    growth: 0.625·20 + 0.375·12·1.5 = 12.5 + 6.75 = 19.25. An override of -25 in week 1 cuts it to
+    zero; taken back, 19.25 again."""
     with Session(engine) as db:
         sku.save_in_warehouse(
             db,
@@ -95,8 +95,8 @@ def test_the_forecast_of_a_pair(engine: Engine, world: dict[str, int]) -> None:
         )
         product, warehouse = pair(db, world)
         result = forecast.forecast_of(db, product, warehouse, START, 4)  # type: ignore[arg-type]
-        assert (result.h, result.w, result.seasonality_source) == (D(9), D("0.5"), "manual")
-        assert [w.forecast for w in result.weeks] == [D("16.75")] * 4
+        assert (result.h, result.w, result.seasonality_source) == (D(12), D("0.375"), "manual")
+        assert [w.forecast for w in result.weeks] == [D("19.25")] * 4
         forecast.save_override(
             db,
             ACTOR,
@@ -113,7 +113,7 @@ def test_the_forecast_of_a_pair(engine: Engine, world: dict[str, int]) -> None:
         )
         db.commit()
         corrected = forecast.forecast_of(db, product, warehouse, START, 4)  # type: ignore[arg-type]
-        assert [w.forecast for w in corrected.weeks] == [D("16.75"), D(0), D("16.75"), D("16.75")]
+        assert [w.forecast for w in corrected.weeks] == [D("19.25"), D(0), D("19.25"), D("19.25")]
         (only,) = forecast.current_overrides(db, world["product"], world["main"])
         forecast.save_override(
             db,
@@ -131,7 +131,7 @@ def test_the_forecast_of_a_pair(engine: Engine, world: dict[str, int]) -> None:
         )
         db.commit()
         back = forecast.forecast_of(db, product, warehouse, START, 4)  # type: ignore[arg-type]
-        assert [w.forecast for w in back.weeks] == [D("16.75")] * 4
+        assert [w.forecast for w in back.weeks] == [D("19.25")] * 4
         assert len(recalc.pending(db)) == 1  # one pending scope: the whole module (no factory)
 
 

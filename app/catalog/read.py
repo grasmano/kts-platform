@@ -119,3 +119,10 @@ def warehouses(db: Session) -> list[WarehouseFacts]:
 def document_classes(db: Session) -> dict[str, str]:
     """Current class of each sales document type (CAT-05); a type not here has no data."""
     return {doc_type: row.doc_class for doc_type, row in service.current_classes(db).items()}
+
+
+def purchase_price(db: Session, product_id: int) -> Decimal | None:
+    """Erply's ``purchasePrice`` of a product: financial (SECURITY_BASELINE §5) — only for a
+    calculation whose result is shown with ``*.financials``; zero or less is no price (D-51)."""
+    value = db.scalar(select(Product.purchase_price).where(Product.id == product_id))
+    return value if value is not None and value > 0 else None

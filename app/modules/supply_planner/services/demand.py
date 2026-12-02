@@ -11,7 +11,9 @@ outages. A stock period is turned into dates generously: a period that ends duri
 that day, so a week counts as without the product only when no part of it had stock.
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -218,10 +220,12 @@ def history(
     warehouse: catalog_read.WarehouseFacts,
     first_week: date,
     last_week: date,
+    linked: Mapping[tuple[int, int], Decimal] | None = None,
 ) -> list[domain.DemandWeek]:
-    """The weekly demand history of a product in a warehouse (SUP-05)."""
+    """The weekly demand history of a product in a warehouse (SUP-05). ``linked``: quantities of
+    lines that went to confirmed needs (D-18) — one-off, never in ``H``."""
     return domain.weekly_history(
-        sales_lines(db, product, warehouse, first_week),
+        sales_lines(db, product, warehouse, first_week, linked),
         first_week,
         last_week,
         stock_periods(erply_read.stock_history(db, product.id, warehouse.id)),
@@ -238,20 +242,27 @@ def sales_lines(
     product: catalog_read.ProductFacts,
     warehouse: catalog_read.WarehouseFacts,
     since: date,
+    linked: Mapping[tuple[int, int], Decimal] | None = None,
 ) -> list[domain.SalesLine]:
-    """Lines from Erply with their document type's class and the one-off marks. A warehouse
+    """Lines from Erply with their document type's class and the one-off marks; a line partly
+    linked to a confirmed need is split into its regular and its one-off part (D-18). A warehouse
     without Erply has no Erply lines."""
     if warehouse.source_system != "erply":
         return []
     classes = catalog_read.document_classes(db)
     marks = one_off_marks(db)
-    return [
-        domain.SalesLine(
-            row.doc_date,
-            row.amount,
-            classes.get(row.doc_type),
-            marks.get((row.document_id, row.stable_row_id), False),
-        )
-        for row in erply_read.sales_rows(db, product.external_id, warehouse.external_id, since)
-        if row.doc_date is not None
-    ]
+    found: list[domain.SalesLine] = []
+    for row in erply_read.sales_rows(db, product.external_id, warehouse.external_id, since):
+        if row.doc_date is None:
+            continue
+        ref = (row.document_id, row.stable_row_id)
+        doc_class = classes.get(row.doc_type)
+        if marks.get(ref, False):
+            found.append(domain.SalesLine(row.doc_date, row.amount, doc_class, True))
+            continue
+        part = min(row.amount, (linked or {}).get(ref, Decimal(0)))
+        if part > 0:
+            found.append(domain.SalesLine(row.doc_date, part, doc_class, True))
+        if row.amount - part:
+            found.append(domain.SalesLine(row.doc_date, row.amount - part, doc_class, False))
+    return found

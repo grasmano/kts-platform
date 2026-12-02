@@ -601,3 +601,85 @@ class ManualInboundVersion(_Version, Base):
     day: Mapped[date] = mapped_column(Date)
     quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
     active: Mapped[bool] = mapped_column(Boolean)
+
+
+class BusinessRule(_Entity, Base):
+    """A business rule of the registry (D-49, SUP-15), by its code."""
+
+    __tablename__ = "business_rule"
+    __table_args__ = (UniqueConstraint("code"), {"schema": SCHEMA})
+
+    code: Mapped[str] = mapped_column(String(32))
+
+
+class BusinessRuleVersion(_Version, Base):
+    """The rule's value and status at one time: "assumption" until the administrator confirms it
+    with who in KTS confirmed it and when (D-49, D-61)."""
+
+    __tablename__ = "business_rule_version"
+    __table_args__ = (
+        _current_index("business_rule_version", "business_rule_id"),
+        {"schema": SCHEMA},
+    )
+
+    business_rule_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.business_rule.id"), index=True
+    )
+    value: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+
+
+class PlanningRun(Base):
+    """A run of the calculation (D-47, SUP-13): when, on what data, with which settings and rules,
+    and the hash of all inputs and of all results (SP06)."""
+
+    __tablename__ = "planning_run"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(32))
+    as_of: Mapped[date] = mapped_column(Date)
+    first_week: Mapped[date] = mapped_column(Date)
+    algorithm: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    data_time: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    stale: Mapped[bool] = mapped_column(Boolean)
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    rules: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    pairs: Mapped[int] = mapped_column(Integer)
+    inputs_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    results_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class PlanningResult(Base):
+    """One product in one warehouse in a run: the snapshot of its inputs and its result, each with
+    its hash, and the comparison with the previous run (D-39)."""
+
+    __tablename__ = "planning_result"
+    __table_args__ = (
+        UniqueConstraint("run_id", "product_id", "warehouse_id"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    run_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.planning_run.id", ondelete="CASCADE")
+    )
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    inputs: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    inputs_hash: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    result_hash: Mapped[str] = mapped_column(String(64))
+    risk_week: Mapped[date | None] = mapped_column(Date, nullable=True)
+    deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
+    quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    flags: Mapped[list[str]] = mapped_column(JSONB)
+    changes: Mapped[list[str]] = mapped_column(JSONB)

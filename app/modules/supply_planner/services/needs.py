@@ -13,6 +13,7 @@ Rules kept here, before the pure ``domain.needs`` calculates:
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -333,6 +334,15 @@ def allocate(
     return outcome
 
 
+@dataclass(frozen=True)
+class Inputs:
+    needs: list[domain.Need]
+    links: list[domain.Link]
+    reserves: list[domain.ReserveLine]
+    shipments: list[domain.Shipment]
+    manual: dict[str, list[tuple[domain.LineRef, Decimal]]]  # "document:row" -> parts
+
+
 def state(
     db: Session,
     product: catalog_read.ProductFacts,
@@ -340,6 +350,21 @@ def state(
     basis: str,
 ) -> domain.Result:
     """Every active need of the pair with its links, from the Erply lines of the product."""
+    found = inputs(db, product, warehouse)
+    return domain.needs_state(
+        found.needs,
+        found.links,
+        found.reserves,
+        found.shipments,
+        basis,
+        {tuple(int(x) for x in k.split(":")): v for k, v in found.manual.items()},  # type: ignore[misc]
+    )
+
+
+def inputs(
+    db: Session, product: catalog_read.ProductFacts, warehouse: catalog_read.WarehouseFacts
+) -> Inputs:
+    """The confirmed needs of the pair and the Erply lines they reach."""
     needs = [n for n in current_needs(db, product.id, warehouse.id) if n.active]
     links = [
         link for link in current_links(db, [n.confirmed_need_id for n in needs]) if link.active
@@ -358,7 +383,7 @@ def state(
                     rows[(found.document_id, found.stable_row_id)] = found
     shipments = erply_read.shipping_rows(db, product.external_id, {ref[0] for ref in rows})
     shipments = [s for s in shipments if (s.document_id, s.stable_row_id) not in rows]
-    return domain.needs_state(
+    return Inputs(
         [
             domain.Need(n.confirmed_need_id, product.id, warehouse.id, n.week, n.quantity)
             for n in needs
@@ -392,6 +417,5 @@ def state(
             )
             for s in shipments
         ],
-        basis,
-        manual_allocations(db),
+        {f"{d}:{r}": parts for (d, r), parts in manual_allocations(db).items()},
     )

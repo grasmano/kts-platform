@@ -12,7 +12,13 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.integrations.erply.models import PurchaseLine, SalesLine, StockHistory, StockState
+from app.integrations.erply.models import (
+    DatasetFreshness,
+    PurchaseLine,
+    SalesLine,
+    StockHistory,
+    StockState,
+)
 
 
 def sales_document_types(db: Session) -> list[tuple[str, int, date | None]]:
@@ -247,3 +253,8 @@ def receiving_rows(
         PurchaseLine.product_external_id == product_external_id,
         or_(*(PurchaseLine.base_documents.contains([doc]) for doc in wanted)),
     )
+
+
+def data_times(db: Session) -> dict[str, datetime | None]:
+    """The last successful run of each data set (D-47): what the planning data is as of."""
+    return {row.dataset: row.last_success_at for row in db.scalars(select(DatasetFreshness))}

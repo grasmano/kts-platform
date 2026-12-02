@@ -11,6 +11,7 @@ the parameters of the product in the warehouse, the module's settings ``N`` and 
 overrides in the order they were made.
 """
 
+from collections.abc import Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final
@@ -148,35 +149,50 @@ def forecast_of(
     weeks: int = HORIZON,
 ) -> domain.Forecast:
     """The forecast of the pair from ``first_week`` (a Monday) for ``weeks`` weeks."""
+    return domain.forecast(inputs_of(db, product, warehouse, first_week, weeks))
+
+
+def inputs_of(
+    db: Session,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    first_week: date,
+    weeks: int = HORIZON,
+    linked: Mapping[tuple[int, int], Decimal] | None = None,
+) -> domain.Inputs:
+    """Everything the forecast of the pair reads; ``linked`` as in ``demand.history``."""
     n = int(settings_store.current(db, "supply_planner.history_weeks"))
     k = int(settings_store.current(db, "supply_planner.blend_weeks"))
     params = sku.current_in_warehouses(db, product.id).get(warehouse.id)
     # Enough history for seasonality (104 available weeks) whatever N is.
     span = max(n, domain.HISTORY_WEEKS_FOR_SEASONALITY + 52)
     history = demand.history(
-        db, product, warehouse, first_week - timedelta(weeks=span), first_week - timedelta(weeks=1)
+        db,
+        product,
+        warehouse,
+        first_week - timedelta(weeks=span),
+        first_week - timedelta(weeks=1),
+        linked,
     )
     stored_plan = plan.current(db, product.id, warehouse.id)
-    return domain.forecast(
-        domain.Inputs(
-            history=history,
-            plan=None if stored_plan is None else plan.decode(stored_plan.weeks),
-            first_week=first_week,
-            weeks=weeks,
-            history_weeks=n,
-            blend_weeks=k,
-            sales_start=params.sales_start if params else None,
-            manual_seasonality=(
-                tuple(Decimal(c) for c in params.seasonality)
-                if params is not None and params.seasonality is not None
-                else None
-            ),
-            growth_pct=params.growth_pct if params else None,
-            manual_w=params.blend_weight if params else None,
-            overrides=[
-                domain.Override(o.first_week, o.last_week, domain.OverrideKind(o.kind), o.amount)
-                for o in current_overrides(db, product.id, warehouse.id)
-                if o.active
-            ],
-        )
+    return domain.Inputs(
+        history=history,
+        plan=None if stored_plan is None else plan.decode(stored_plan.weeks),
+        first_week=first_week,
+        weeks=weeks,
+        history_weeks=n,
+        blend_weeks=k,
+        sales_start=params.sales_start if params else None,
+        manual_seasonality=(
+            tuple(Decimal(c) for c in params.seasonality)
+            if params is not None and params.seasonality is not None
+            else None
+        ),
+        growth_pct=params.growth_pct if params else None,
+        manual_w=params.blend_weight if params else None,
+        overrides=[
+            domain.Override(o.first_week, o.last_week, domain.OverrideKind(o.kind), o.amount)
+            for o in current_overrides(db, product.id, warehouse.id)
+            if o.active
+        ],
     )
