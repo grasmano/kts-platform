@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% set active = "/admin/settings" %}
+{% macro origin_fields() %}
+<div class="col-md-2">
+  <select class="form-select form-select-sm" name="origin" aria-label="{{ t('supply_planner.ui.origin') }}">
+    {% for o in origins %}<option value="{{ o }}">{{ t('supply_planner.ui.origin.' ~ o) }}</option>{% endfor %}
+  </select>
+</div>
+<div class="col-md-2"><input class="form-control form-control-sm" name="confirmed_by" maxlength="128" placeholder="{{ t('supply_planner.ui.confirmed_by') }}" aria-label="{{ t('supply_planner.ui.confirmed_by') }}"></div>
+<div class="col-md-1"><input class="form-control form-control-sm" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('supply_planner.ui.confirmed_on') }}" title="{{ t('supply_planner.ui.confirmed_on') }}"></div>
+<div class="col-md-3"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div>
+{% endmacro %}
+{% macro stamp(v) %}<span class="muted">— {{ t("supply_planner.ui.origin." ~ v.origin) }}{% if v.confirmed_by %} ({{ v.confirmed_by }}, {{ v.confirmed_on }}){% endif %}, {{ v.valid_from | dt }}, {{ v.created_by_login }}</span>{% endmacro %}
+{% macro factory_form(f=None) %}
+<form method="post" action="/supply-planner/admin/factories" class="row g-2 mb-2">
+  {{ csrf() }}
+  <input type="hidden" name="factory_id" value="{{ f.factory_id if f else 0 }}">
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="manufacturer_id" required aria-label="{{ t('supply_planner.ui.manufacturer') }}">
+      {% for m in manufacturers %}<option value="{{ m.manufacturer_id }}"{% if f and f.manufacturer_id == m.manufacturer_id %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2"><input class="form-control form-control-sm" name="name" minlength="2" maxlength="128" required value="{{ f.name if f else '' }}" placeholder="{{ t('supply_planner.ui.factory_name') }}" aria-label="{{ t('supply_planner.ui.factory_name') }}"></div>
+  <div class="col-md-1"><input class="form-control form-control-sm" name="default_moq" inputmode="decimal" value="{{ f.default_moq if f and f.default_moq is not none else '' }}" placeholder="{{ t('supply_planner.ui.default_moq') }}" aria-label="{{ t('supply_planner.ui.default_moq') }}" title="{{ t('supply_planner.ui.default_moq') }}"></div>
+  <div class="col-md-1"><input class="form-control form-control-sm" name="default_multiple" inputmode="decimal" value="{{ f.default_multiple if f and f.default_multiple is not none else '' }}" placeholder="{{ t('supply_planner.ui.default_multiple') }}" aria-label="{{ t('supply_planner.ui.default_multiple') }}" title="{{ t('supply_planner.ui.default_multiple') }}"></div>
+  <div class="col-md-1 form-check ms-2">
+    <input class="form-check-input" type="checkbox" name="active" value="true" id="factory-active-{{ f.factory_id if f else 'new' }}"{% if not f or f.active %} checked{% endif %}>
+    <label class="form-check-label" for="factory-active-{{ f.factory_id if f else 'new' }}">{{ t("supply_planner.ui.active") }}</label>
+  </div>
+  {{ origin_fields() }}
+  <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+</form>
+{% endmacro %}
+{% macro port_form(p=None) %}
+<form method="post" action="/supply-planner/admin/ports" class="row g-2 mb-2">
+  {{ csrf() }}
+  <input type="hidden" name="port_id" value="{{ p.port_id if p else 0 }}">
+  <div class="col-md-3"><input class="form-control form-control-sm" name="name" minlength="2" maxlength="128" required value="{{ p.name if p else '' }}" placeholder="{{ t('supply_planner.ui.port_name') }}" aria-label="{{ t('supply_planner.ui.port_name') }}"></div>
+  <div class="col-md-1"><input class="form-control form-control-sm" name="code" maxlength="16" value="{{ p.code or '' if p else '' }}" placeholder="{{ t('supply_planner.ui.port_code') }}" aria-label="{{ t('supply_planner.ui.port_code') }}"></div>
+  <div class="col-md-1 form-check ms-2">
+    <input class="form-check-input" type="checkbox" name="active" value="true" id="port-active-{{ p.port_id if p else 'new' }}"{% if not p or p.active %} checked{% endif %}>
+    <label class="form-check-label" for="port-active-{{ p.port_id if p else 'new' }}">{{ t("supply_planner.ui.active") }}</label>
+  </div>
+  {{ origin_fields() }}
+  <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+</form>
+{% endmacro %}
+{% macro route_form(r=None) %}
+{% set key = r.route_id if r else 'new' %}
+<form method="post" action="/supply-planner/admin/routes" class="row g-2 mb-2">
+  {{ csrf() }}
+  <input type="hidden" name="route_id" value="{{ r.route_id if r else 0 }}">
+  <div class="col-md-2"><input class="form-control form-control-sm" name="name" minlength="2" maxlength="128" required value="{{ r.name if r else '' }}" placeholder="{{ t('supply_planner.ui.route_name') }}" aria-label="{{ t('supply_planner.ui.route_name') }}"></div>
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="factory_id" required aria-label="{{ t('supply_planner.ui.factory') }}">
+      {% for f in factories %}<option value="{{ f.factory_id }}"{% if r and r.factory_id == f.factory_id %} selected{% endif %}>{{ f.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="port_from_id" required aria-label="{{ t('supply_planner.ui.port_from') }}" title="{{ t('supply_planner.ui.port_from') }}">
+      {% for p in ports %}<option value="{{ p.port_id }}"{% if r and r.port_from_id == p.port_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="port_to_id" required aria-label="{{ t('supply_planner.ui.port_to') }}" title="{{ t('supply_planner.ui.port_to') }}">
+      {% for p in ports %}<option value="{{ p.port_id }}"{% if r and r.port_to_id == p.port_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="warehouse_id" required aria-label="{{ t('supply_planner.ui.warehouse') }}">
+      {% for w in warehouses %}<option value="{{ w.id }}"{% if r and r.warehouse_id == w.id %} selected{% endif %}>{{ w.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-1 form-check ms-2">
+    <input class="form-check-input" type="checkbox" name="is_default" value="true" id="route-default-{{ key }}"{% if r and r.is_default %} checked{% endif %}>
+    <label class="form-check-label" for="route-default-{{ key }}">{{ t("supply_planner.ui.default_route") }}</label>
+  </div>
+  <div class="col-md-1 form-check ms-2">
+    <input class="form-check-input" type="checkbox" name="active" value="true" id="route-active-{{ key }}"{% if not r or r.active %} checked{% endif %}>
+    <label class="form-check-label" for="route-active-{{ key }}">{{ t("supply_planner.ui.active") }}</label>
+  </div>
+  <div class="col-12 small muted">{{ t("supply_planner.ui.stages_intro") }}</div>
+  {% for s in stages %}
+  <div class="col-md-1"><input class="form-control form-control-sm" name="{{ s }}" inputmode="numeric" pattern="\d{0,3}" value="{{ r[s] if r and r[s] is not none else '' }}" placeholder="{{ t('supply_planner.ui.stage.' ~ s) }}" aria-label="{{ t('supply_planner.ui.stage.' ~ s) }}" title="{{ t('supply_planner.ui.stage.' ~ s) }}"></div>
+  {% endfor %}
+  {{ origin_fields() }}
+  <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+</form>
+{% endmacro %}
+{% block content %}
+<h1 class="content__title">{{ t("supply_planner.ui.logistics.title") }}</h1>
+{{ messages(error=error, notice=notice) }}
+<p class="muted">{{ t("supply_planner.ui.logistics.intro") }}</p>
+{% if pending %}<div class="alert alert-info" role="status">{{ t("supply_planner.ui.recalc_pending", count=pending | length) }}</div>{% endif %}
+
+<section class="mb-5" aria-labelledby="factories-title">
+  <h2 class="h4" id="factories-title">{{ t("supply_planner.ui.factories") }}</h2>
+  {% if not manufacturers %}<p class="muted">{{ t("supply_planner.ui.manufacturers_first") }}</p>{% endif %}
+  {% for f in factories %}
+  {% set cal = calendars.get(f.factory_id) %}
+  <div class="border rounded p-2 mb-3">
+    <p class="mb-1"><strong>{{ f.name }}</strong>
+      {% if not f.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
+      {{ stamp(f) }}</p>
+    {{ factory_form(f) }}
+    <h3 class="h6">{{ t("supply_planner.ui.calendar") }}</h3>
+    {% if not cal %}<p class="small"><span class="badge text-bg-warning">{{ t("supply_planner.ui.no_data") }}</span> {{ t("supply_planner.ui.calendar_missing") }}</p>{% else %}<p class="small">{{ stamp(cal) }}</p>{% endif %}
+    <form method="post" action="/supply-planner/admin/factories/calendar" class="row g-2 mb-2">
+      {{ csrf() }}
+      <input type="hidden" name="factory_id" value="{{ f.factory_id }}">
+      <div class="col-md-4">
+        {% for d in weekdays %}
+        <span class="form-check form-check-inline">
+          <input class="form-check-input" type="checkbox" name="weekdays" value="{{ d }}" id="wd-{{ f.factory_id }}-{{ d }}"{% if cal and d in cal.weekdays %} checked{% endif %}>
+          <label class="form-check-label" for="wd-{{ f.factory_id }}-{{ d }}">{{ t("supply_planner.ui.weekday." ~ d) }}</label>
+        </span>
+        {% endfor %}
+      </div>
+      {{ origin_fields() }}
+      <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    </form>
+    {% if cal %}
+    <table class="table table-sm">
+      <thead><tr><th>{{ t("supply_planner.ui.closure_from") }}</th><th>{{ t("supply_planner.ui.closure_to") }}</th><th>{{ t("supply_planner.ui.yearly") }}</th><th>{{ t("supply_planner.ui.note") }}</th><th></th></tr></thead>
+      <tbody>
+        {% for c in closures[f.factory_id] %}
+        <tr><td>{{ c.start }}</td><td>{{ c.end }}</td><td>{{ t("supply_planner.ui.yes") if c.yearly else t("supply_planner.ui.no") }}</td><td>{{ c.note or "" }}</td>
+          <td><form method="post" action="/supply-planner/admin/factories/calendar/closures/remove" class="row g-1">{{ csrf() }}<input type="hidden" name="factory_id" value="{{ f.factory_id }}"><input type="hidden" name="position" value="{{ loop.index0 }}"><input type="hidden" name="origin" value="manual"><div class="col-8"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div><div class="col-4"><button class="btn btn-sm btn-outline-danger" type="submit">{{ t("supply_planner.ui.remove") }}</button></div></form></td></tr>
+        {% else %}
+        <tr><td colspan="5" class="muted">{{ t("supply_planner.ui.no_closures") }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <form method="post" action="/supply-planner/admin/factories/calendar/closures" class="row g-2 mb-2">
+      {{ csrf() }}
+      <input type="hidden" name="factory_id" value="{{ f.factory_id }}">
+      <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="start" required aria-label="{{ t('supply_planner.ui.closure_from') }}" title="{{ t('supply_planner.ui.closure_from') }}"></div>
+      <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="end" required aria-label="{{ t('supply_planner.ui.closure_to') }}" title="{{ t('supply_planner.ui.closure_to') }}"></div>
+      <div class="col-md-1 form-check ms-2">
+        <input class="form-check-input" type="checkbox" name="yearly" value="true" id="yearly-{{ f.factory_id }}">
+        <label class="form-check-label" for="yearly-{{ f.factory_id }}">{{ t("supply_planner.ui.yearly") }}</label>
+      </div>
+      <div class="col-md-2"><input class="form-control form-control-sm" name="note" maxlength="128" placeholder="{{ t('supply_planner.ui.note') }}" aria-label="{{ t('supply_planner.ui.note') }}"></div>
+      {{ origin_fields() }}
+      <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("supply_planner.ui.add_closure") }}</button></div>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="muted">{{ t("supply_planner.ui.no_factories") }}</p>
+  {% endfor %}
+  {% if manufacturers %}
+  <h3 class="h6">{{ t("supply_planner.ui.add_factory") }}</h3>
+  {{ factory_form() }}
+  {% endif %}
+  {% if factory_history %}
+  <details><summary>{{ t("supply_planner.ui.history") }}</summary>
+    <table class="table table-sm">
+      <thead><tr><th>{{ t("supply_planner.ui.factory_name") }}</th><th>{{ t("supply_planner.ui.default_moq") }}</th><th>{{ t("supply_planner.ui.default_multiple") }}</th><th>{{ t("supply_planner.ui.origin") }}</th><th>{{ t("supply_planner.ui.reason") }}</th><th>{{ t("supply_planner.ui.valid_from") }}</th><th>{{ t("supply_planner.ui.valid_to") }}</th><th>{{ t("supply_planner.ui.author") }}</th></tr></thead>
+      <tbody>{% for v in factory_history %}<tr><td>{{ v.name }}</td><td>{{ v.default_moq if v.default_moq is not none else "—" }}</td><td>{{ v.default_multiple if v.default_multiple is not none else "—" }}</td><td>{{ t("supply_planner.ui.origin." ~ v.origin) }}</td><td>{{ v.reason }}</td><td>{{ v.valid_from | dt }}</td><td>{% if v.valid_to %}{{ v.valid_to | dt }}{% endif %}</td><td>{{ v.created_by_login }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </details>
+  {% endif %}
+</section>
+
+<section class="mb-5" aria-labelledby="ports-title">
+  <h2 class="h4" id="ports-title">{{ t("supply_planner.ui.ports") }}</h2>
+  {% for p in ports %}
+  <div class="border rounded p-2 mb-2">
+    <p class="mb-1"><strong>{{ p.name }}</strong>{% if p.code %} ({{ p.code }}){% endif %}
+      {% if not p.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
+      {{ stamp(p) }}</p>
+    {{ port_form(p) }}
+  </div>
+  {% else %}
+  <p class="muted">{{ t("supply_planner.ui.no_ports") }}</p>
+  {% endfor %}
+  <h3 class="h6">{{ t("supply_planner.ui.add_port") }}</h3>
+  {{ port_form() }}
+</section>
+
+<section class="mb-5" aria-labelledby="routes-title">
+  <h2 class="h4" id="routes-title">{{ t("supply_planner.ui.routes") }}</h2>
+  <p class="muted">{{ t("supply_planner.ui.routes.intro") }}</p>
+  {% for r in routes %}
+  <div class="border rounded p-2 mb-3">
+    <p class="mb-1"><strong>{{ r.name }}</strong>: {{ factory_names.get(r.factory_id, "#" ~ r.factory_id) }} → {{ port_names.get(r.port_from_id, "#" ~ r.port_from_id) }} → {{ port_names.get(r.port_to_id, "#" ~ r.port_to_id) }} → {{ warehouse_names.get(r.warehouse_id, "#" ~ r.warehouse_id) }}
+      {% if r.is_default %}<span class="badge text-bg-success">{{ t("supply_planner.ui.default_route") }}</span>{% endif %}
+      {% if not r.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
+      {% for s in stages %}{% if r[s] is none %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.no_data") }}: {{ t("supply_planner.ui.stage." ~ s) }}</span> {% endif %}{% endfor %}
+      {{ stamp(r) }}</p>
+    {{ route_form(r) }}
+  </div>
+  {% else %}
+  <p class="muted">{{ t("supply_planner.ui.no_routes") }}</p>
+  {% endfor %}
+  {% if factories and ports and warehouses %}
+  <h3 class="h6">{{ t("supply_planner.ui.add_route") }}</h3>
+  {{ route_form() }}
+  {% else %}
+  <p class="muted">{{ t("supply_planner.ui.routes_need") }}</p>
+  {% endif %}
+  {% if route_history %}
+  <details><summary>{{ t("supply_planner.ui.history") }}</summary>
+    <table class="table table-sm">
+      <thead><tr><th>{{ t("supply_planner.ui.route_name") }}</th><th>{{ t("supply_planner.ui.default_route") }}</th><th>{{ t("supply_planner.ui.origin") }}</th><th>{{ t("supply_planner.ui.reason") }}</th><th>{{ t("supply_planner.ui.valid_from") }}</th><th>{{ t("supply_planner.ui.valid_to") }}</th><th>{{ t("supply_planner.ui.author") }}</th></tr></thead>
+      <tbody>{% for v in route_history %}<tr><td>{{ v.name }}</td><td>{{ t("supply_planner.ui.yes") if v.is_default else t("supply_planner.ui.no") }}</td><td>{{ t("supply_planner.ui.origin." ~ v.origin) }}</td><td>{{ v.reason }}</td><td>{{ v.valid_from | dt }}</td><td>{% if v.valid_to %}{{ v.valid_to | dt }}{% endif %}</td><td>{{ v.created_by_login }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </details>
+  {% endif %}
+</section>
+{% endblock %}
