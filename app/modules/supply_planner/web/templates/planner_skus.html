@@ -39,6 +39,22 @@
   {% endif %}
 </section>
 
+{% if groups and warehouses %}
+<section class="mb-4" aria-labelledby="skus-group">
+  <h2 class="h5" id="skus-group">{{ t("supply_planner.ui.skus.group") }}</h2>
+  <p class="muted">{{ t("supply_planner.ui.skus.group_intro") }}</p>
+  <form method="post" action="/supply-planner/admin/skus/group" class="row g-2">
+    {{ csrf() }}
+    <div class="col-md-2"><select class="form-select form-select-sm" name="group_id" aria-label="{{ t('supply_planner.ui.skus.group_name') }}">{% for g in groups %}<option value="{{ g.external_id }}">{{ g.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><select class="form-select form-select-sm" name="warehouse_id" aria-label="{{ t('supply_planner.ui.warehouse') }}">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-1"><input class="form-control form-control-sm" name="growth_pct" inputmode="decimal" placeholder="{{ t('supply_planner.ui.growth_pct') }}" aria-label="{{ t('supply_planner.ui.growth_pct') }}"></div>
+    {% for m in months %}<div class="col-md-1"><input class="form-control form-control-sm" name="s{{ m }}" inputmode="decimal" placeholder="{{ t('supply_planner.ui.month.' ~ m) }}" aria-label="{{ t('supply_planner.ui.month.' ~ m) }}"></div>{% endfor %}
+    {{ origin_fields(origins, today) }}
+    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+  </form>
+</section>
+{% endif %}
+
 <section class="mb-4" aria-labelledby="skus-import">
   <h2 class="h5" id="skus-import">{{ t("supply_planner.ui.skus.import") }}</h2>
   <p class="muted">{{ t("supply_planner.ui.skus.import_intro") }}</p>

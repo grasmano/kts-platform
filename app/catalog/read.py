@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.catalog import service
-from app.catalog.models import ERPLY, Brand, Product, Supplier
+from app.catalog.models import ERPLY, Brand, Product, ProductGroup, Supplier
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,15 @@ class Named:
 def brands(db: Session) -> list[Named]:
     rows = db.scalars(
         select(Brand).where(Brand.source_system == ERPLY).order_by(Brand.name, Brand.external_id)
+    ).all()
+    return [Named(r.external_id, r.name, r.missing_since is not None) for r in rows]
+
+
+def product_groups(db: Session) -> list[Named]:
+    rows = db.scalars(
+        select(ProductGroup)
+        .where(ProductGroup.source_system == ERPLY)
+        .order_by(ProductGroup.name, ProductGroup.external_id)
     ).all()
     return [Named(r.external_id, r.name, r.missing_since is not None) for r in rows]
 
@@ -40,6 +49,7 @@ class ProductFacts:
 
     id: int
     external_id: int
+    group_external_id: int | None
     code: str | None
     name: str
     brand_external_id: int | None
@@ -73,6 +83,7 @@ def products_of(db: Session, brand_ids: set[int], supplier_ids: set[int]) -> lis
         ProductFacts(
             id=r.id,
             external_id=r.external_id,
+            group_external_id=r.group_external_id,
             code=r.code,
             name=r.name,
             brand_external_id=r.brand_external_id,

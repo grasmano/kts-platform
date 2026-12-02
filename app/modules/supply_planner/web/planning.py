@@ -80,7 +80,7 @@ def table(
     belongs = owners(db)
     rows = []
     if run is not None:
-        for result in planning_run.results(db, run.id):
+        for result in planning_run.current_results(db):
             product = products.get(result.product_id)
             if product is None:
                 continue

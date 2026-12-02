@@ -228,6 +228,82 @@ def _changes(
     return found
 
 
+def _store_pair(
+    db: Session,
+    ctx: Context,
+    run_id: int,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    previous: PlanningResult | None,
+) -> PlanningResult:
+    """Calculate one pair and store its snapshot and result; a failure is stored as
+    "calc_error" and never stops the run (ERP-09 alike)."""
+    try:
+        inputs = gather(db, ctx, product, warehouse)
+        result = pipeline.compute(inputs)
+    except Exception as exc:
+        logger.error("supply_planner.pair_failed", exc_info=exc)
+        failed = PlanningResult(
+            run_id=run_id,
+            product_id=product.id,
+            warehouse_id=warehouse.id,
+            inputs={},
+            inputs_hash="",
+            result={},
+            result_hash="",
+            quantity=Decimal(0),
+            flags=["calc_error"],
+            changes=[],
+        )
+        db.add(failed)
+        db.flush()
+        return failed
+    plain_inputs = pipeline._plain(inputs)
+    plain_result = pipeline._plain(result)
+    etas = {
+        f"{i.ref[0]}:{i.ref[1]}": i.eta.isoformat()
+        for i in inputs.incoming
+        if i.ref is not None and i.eta is not None
+    }
+    plain_result["etas"] = etas
+    # For the planning table (SUP-14): stock, sales of the last days, goods on the way.
+    lines = demand.sales_lines(db, product, warehouse, ctx.as_of - timedelta(days=365))
+    plain_result["table"] = pipeline._plain(
+        {
+            "physical": inputs.physical,
+            "reserved": inputs.reserved if inputs.physical is not None else None,
+            "available": (
+                inputs.physical - inputs.reserved if inputs.physical is not None else None
+            ),
+            "sales_30": demand_domain.sales_in_days(lines, ctx.as_of, 30),
+            "sales_90": demand_domain.sales_in_days(lines, ctx.as_of, 90),
+            "sales_365": demand_domain.sales_in_days(lines, ctx.as_of, 365),
+            "in_transit": sum((i.quantity for i in inputs.incoming), Decimal(0)),
+        }
+    )
+    plain_result["incoming"] = pipeline._plain(list(inputs.incoming))
+    assumed = rules.assumptions(ctx.rules, result.rules_used)
+    plain_result["assumptions"] = assumed
+    flags = sorted(set(result.flags) | ({"assumption"} if assumed else set()))
+    row = PlanningResult(
+        run_id=run_id,
+        product_id=product.id,
+        warehouse_id=warehouse.id,
+        inputs=plain_inputs,
+        inputs_hash=pipeline.digest(plain_inputs),
+        result=plain_result,
+        result_hash=pipeline.digest(result),
+        risk_week=result.risk_week,
+        deadline=result.deadline,
+        quantity=result.quantity,
+        flags=flags,
+        changes=_changes(previous, result, etas),
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
 def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None = None) -> int:
     """Calculate every pair; the run's id."""
     started = now or utc_now()
@@ -280,73 +356,9 @@ def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None =
                 if previous_run is not None
                 else None
             )
-            try:
-                inputs = gather(db, ctx, product, warehouse)
-                result = pipeline.compute(inputs)
-            except Exception as exc:  # one pair never stops the run (ERP-09 alike)
-                logger.error("supply_planner.pair_failed", exc_info=exc)
-                db.add(
-                    PlanningResult(
-                        run_id=run_id,
-                        product_id=product.id,
-                        warehouse_id=warehouse.id,
-                        inputs={},
-                        inputs_hash="",
-                        result={},
-                        result_hash="",
-                        quantity=Decimal(0),
-                        flags=["calc_error"],
-                        changes=[],
-                    )
-                )
-                continue
-            plain_inputs = pipeline._plain(inputs)
-            plain_result = pipeline._plain(result)
-            etas = {
-                f"{i.ref[0]}:{i.ref[1]}": i.eta.isoformat()
-                for i in inputs.incoming
-                if i.ref is not None and i.eta is not None
-            }
-            plain_result["etas"] = etas
-            # For the planning table (SUP-14): stock, sales of the last days, goods on the way.
-            lines = demand.sales_lines(db, product, warehouse, ctx.as_of - timedelta(days=365))
-            plain_result["table"] = pipeline._plain(
-                {
-                    "physical": inputs.physical,
-                    "reserved": inputs.reserved if inputs.physical is not None else None,
-                    "available": (
-                        inputs.physical - inputs.reserved if inputs.physical is not None else None
-                    ),
-                    "sales_30": demand_domain.sales_in_days(lines, ctx.as_of, 30),
-                    "sales_90": demand_domain.sales_in_days(lines, ctx.as_of, 90),
-                    "sales_365": demand_domain.sales_in_days(lines, ctx.as_of, 365),
-                    "in_transit": sum((i.quantity for i in inputs.incoming), Decimal(0)),
-                }
-            )
-            assumed = rules.assumptions(ctx.rules, result.rules_used)
-            plain_result["assumptions"] = assumed
-            flags = sorted(set(result.flags) | ({"assumption"} if assumed else set()))
-            changes = _changes(previous, result, etas)
-            inputs_hash = pipeline.digest(plain_inputs)
-            result_hash = pipeline.digest(result)
-            input_hashes.append(inputs_hash)
-            result_hashes.append(result_hash)
-            db.add(
-                PlanningResult(
-                    run_id=run_id,
-                    product_id=product.id,
-                    warehouse_id=warehouse.id,
-                    inputs=plain_inputs,
-                    inputs_hash=inputs_hash,
-                    result=plain_result,
-                    result_hash=result_hash,
-                    risk_week=result.risk_week,
-                    deadline=result.deadline,
-                    quantity=result.quantity,
-                    flags=flags,
-                    changes=changes,
-                )
-            )
+            row = _store_pair(db, ctx, run_id, product, warehouse, previous)
+            input_hashes.append(row.inputs_hash)
+            result_hashes.append(row.result_hash)
     with session_scope(factory) as db:
         db.execute(
             update(PlanningRun)
@@ -369,9 +381,10 @@ def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None =
 
 
 def latest(db: Session) -> PlanningRun | None:
+    """The latest finished full run (an immediate run of one pair is not one)."""
     return db.scalars(
         select(PlanningRun)
-        .where(PlanningRun.status == "done")
+        .where(PlanningRun.status == "done", PlanningRun.trigger != "immediate")
         .order_by(PlanningRun.id.desc())
         .limit(1)
     ).first()
@@ -419,6 +432,65 @@ def make_handler(
         run(factory, "job")
 
     return handler
+
+
+def current_results(db: Session) -> list[PlanningResult]:
+    """Each pair's latest result: the latest full run, overlaid by immediate recalculations of
+    single pairs made after it (D-41)."""
+    full = latest(db)
+    if full is None:
+        return []
+    found = {(r.product_id, r.warehouse_id): r for r in results(db, full.id)}
+    for row in db.scalars(
+        select(PlanningResult)
+        .join(PlanningRun, PlanningRun.id == PlanningResult.run_id)
+        .where(PlanningRun.trigger == "immediate", PlanningRun.id > full.id)
+        .order_by(PlanningResult.id)
+    ):
+        found[(row.product_id, row.warehouse_id)] = row
+    return list(found.values())
+
+
+def recalculate_pair(
+    db: Session,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    now: datetime | None = None,
+) -> PlanningResult:
+    """Immediate recalculation of one pair after a change on its card (D-41, SP01), in the same
+    transaction as the change: a run of one pair, kept like any other."""
+    started = now or utc_now()
+    ctx = context(db, business_today(started), started)
+    previous = next(
+        (
+            r
+            for r in current_results(db)
+            if (r.product_id, r.warehouse_id) == (product.id, warehouse.id)
+        ),
+        None,
+    )
+    run = PlanningRun(
+        trigger="immediate",
+        as_of=ctx.as_of,
+        first_week=ctx.first_week,
+        algorithm=pipeline.ALGORITHM,
+        started_at=started,
+        status="running",
+        data_time=ctx.data_time,
+        stale=ctx.stale,
+        settings={**pipeline._plain(ctx.settings), "_last_version": _settings_version(db) or 0},
+        rules={code: {"value": s.value, "status": s.status} for code, s in ctx.rules.items()},
+        pairs=1,
+    )
+    db.add(run)
+    db.flush()
+    row = _store_pair(db, ctx, run.id, product, warehouse, previous)
+    run.status = "done"
+    run.finished_at = utc_now()
+    run.inputs_hash = pipeline.digest([row.inputs_hash])
+    run.results_hash = pipeline.digest([row.result_hash])
+    db.flush()
+    return row
 
 
 def results(db: Session, run_id: int) -> list[PlanningResult]:

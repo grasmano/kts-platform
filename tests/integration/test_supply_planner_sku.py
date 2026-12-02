@@ -383,3 +383,42 @@ def test_the_screens_need_the_module_administrator(
     assert refused.status_code in {401, 403}
     with Session(engine) as db:
         assert sku.current_all(db) == {}
+
+
+def test_growth_and_seasonality_of_a_group(
+    engine: Engine, world: dict[str, int], admin: TestClient
+) -> None:
+    """D-13: both products of group 5 get the group's growth in the planning warehouse; a reserve
+    set on one of them stays."""
+    from app.catalog.models import ProductGroup
+
+    with Session(engine) as db:
+        db.add(ProductGroup(source_system="erply", external_id=5, name="Water heaters"))
+        for product in db.scalars(select(Product).where(Product.external_id.in_([1, 2]))):
+            product.group_external_id = 5
+        sku.save_in_warehouse(
+            db,
+            ACTOR,
+            world["p1"],
+            world["planning"],
+            sku.WarehouseValues(None, "units", Decimal(10), None, None, None),
+            MANUAL,
+            "x",
+        )
+        db.commit()
+    form = {
+        "group_id": "5",
+        "warehouse_id": str(world["planning"]),
+        "growth_pct": "12,5",
+        "origin": "manual",
+        "reason": "Group plan 2027",
+    }
+    response = post_form(admin, LIST, f"{LIST}/group", form)
+    assert response.status_code == 200 and "Записано товарам группы" in response.text
+    with Session(engine) as db:
+        one = sku.current_in_warehouses(db, world["p1"])[world["planning"]]
+        two = sku.current_in_warehouses(db, world["p2"])[world["planning"]]
+    assert (one.growth_pct, one.reserve_value) == (Decimal("12.5"), Decimal(10))
+    assert two.growth_pct == Decimal("12.5")
+    missing = post_form(admin, LIST, f"{LIST}/group", {**form, "group_id": "77"})
+    assert missing.status_code == 404

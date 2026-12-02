@@ -586,3 +586,35 @@ def setting_definitions() -> list[Any]:
             **common,
         ),
     ]
+
+
+def apply_to_group(
+    db: Session,
+    actor: Actor,
+    group_external_id: int,
+    warehouse_id: int,
+    growth_pct: Decimal | None,
+    seasonality: tuple[Decimal, ...] | None,
+    origin: Origin,
+    reason: str,
+) -> tuple[int, int]:
+    """Growth and seasonality of a product group in a warehouse (D-13: "per SKU x warehouse or
+    group"): written to every product of the group as its own version, other parameters kept.
+    (saved, unchanged)."""
+    saved = unchanged = 0
+    for product in module_products(db):
+        if product.group_external_id != group_external_id:
+            continue
+        current_row = current_in_warehouses(db, product.id).get(warehouse_id)
+        values = WarehouseValues(
+            current_row.sales_start if current_row else None,
+            current_row.reserve_kind if current_row else None,
+            current_row.reserve_value if current_row else None,
+            growth_pct,
+            seasonality,
+            current_row.blend_weight if current_row else None,
+        )
+        outcome = save_in_warehouse(db, actor, product.id, warehouse_id, values, origin, reason)
+        saved += outcome == "saved"
+        unchanged += outcome == "unchanged"
+    return saved, unchanged

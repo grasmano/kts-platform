@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy.orm import Session
 
+from app.catalog import read as catalog_read
 from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import SUPPLY_PLANNER_ADMIN, SUPPLY_PLANNER_FINANCIALS
 from app.core.errors import AppError
@@ -79,6 +80,24 @@ class WarehouseForm(_OriginFields):
     s12: Number = ""
 
 
+class GroupForm(_OriginFields):
+    group_id: Annotated[int, Field(ge=1, le=2**63 - 1)]
+    warehouse_id: Annotated[int, Field(ge=1, le=2**63 - 1)]
+    growth_pct: Number = ""
+    s1: Number = ""
+    s2: Number = ""
+    s3: Number = ""
+    s4: Number = ""
+    s5: Number = ""
+    s6: Number = ""
+    s7: Number = ""
+    s8: Number = ""
+    s9: Number = ""
+    s10: Number = ""
+    s11: Number = ""
+    s12: Number = ""
+
+
 class ImportForm(_OriginFields):
     pass
 
@@ -100,6 +119,13 @@ def list_page(
         products=service.module_products(db),
         params=service.current_all(db),
         factory_names={f.factory_id: f.name for f in factories},
+        groups=[
+            g
+            for g in catalog_read.product_groups(db)
+            if g.external_id in {p.group_external_id for p in service.module_products(db)}
+        ],
+        warehouses=service.planning_warehouses(db),
+        months=MONTHS,
         pending=recalc.pending(db),
         origins=ORIGINS,
         today=business_today().isoformat(),
@@ -167,6 +193,43 @@ def _invalid(
     return product_page(
         request, db, auth, product_id, 422, error=f"supply_planner.ui.invalid.{name}"
     )
+
+
+@router.post("/skus/group")
+def apply_to_group(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: PlannerAdmin,
+    data: Annotated[GroupForm, Form()],
+) -> Response:
+    """Growth and seasonality of a product group in a warehouse (D-13), per product."""
+    origin = origin_of(data)
+    if origin is None:
+        return list_page(request, db, 422, error="supply_planner.ui.source_required")
+    try:
+        months = [service.parse_decimal(getattr(data, f"s{m}")) for m in MONTHS]
+        if all(m is None for m in months):
+            seasonality = None
+        elif any(m is None for m in months):
+            raise service.InvalidValue("seasonality")
+        else:
+            seasonality = tuple(m for m in months if m is not None)
+        saved, unchanged = service.apply_to_group(
+            db,
+            auth.actor(request),
+            data.group_id,
+            data.warehouse_id,
+            service.parse_decimal(data.growth_pct),
+            seasonality,
+            origin,
+            data.reason,
+        )
+    except service.InvalidValue as exc:
+        return list_page(request, db, 422, error=f"supply_planner.ui.invalid.{exc.args[0]}")
+    if saved + unchanged == 0:
+        return list_page(request, db, 404, error="supply_planner.ui.not_found")
+    return list_page(request, db, notice="supply_planner.ui.group_applied")
 
 
 # Before the routes with a product id: "import" is not an id.
