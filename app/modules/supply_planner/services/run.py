@@ -453,7 +453,7 @@ def previous_result(
             PlanningResult.warehouse_id == warehouse_id,
             ~PlanningResult.flags.contains(["calc_error"]),
         )
-        .order_by(PlanningRun.started_at.desc(), PlanningResult.id.desc())
+        .order_by(PlanningRun.started_at.desc(), PlanningRun.id.desc())
         .limit(1)
     ).first()
 
@@ -593,9 +593,18 @@ def _current_ids(db: Session) -> Any:
     full = latest(db)
     taken: Any = PlanningRun.trigger == "immediate"
     if full is not None:
+        # One criterion for choosing and ordering: the run's start, then its id for runs that
+        # started at the same moment. An immediate run that started after the full one is newer,
+        # whatever its id (review WP6 verify).
         taken = or_(
             PlanningResult.run_id == full.id,
-            and_(PlanningRun.trigger == "immediate", PlanningRun.id > full.id),
+            and_(
+                PlanningRun.trigger == "immediate",
+                or_(
+                    PlanningRun.started_at > full.started_at,
+                    and_(PlanningRun.started_at == full.started_at, PlanningRun.id > full.id),
+                ),
+            ),
         )
     return (
         select(PlanningResult.id)
@@ -606,7 +615,7 @@ def _current_ids(db: Session) -> Any:
             PlanningResult.product_id,
             PlanningResult.warehouse_id,
             PlanningRun.started_at.desc(),
-            PlanningResult.id.desc(),
+            PlanningRun.id.desc(),
         )
     )
 

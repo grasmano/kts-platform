@@ -3,6 +3,8 @@ card, the quality report, rules and parameters. Synthetic data on the world of t
 (SKU-1 in Main, sales of 20 a week, stock 50, run on Monday 1 March 2027); every expected value
 is worked out by hand in the test's docstring."""
 
+import threading
+import time
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
@@ -418,3 +420,115 @@ def test_coefficients_stored_as_1_00_equal_the_same_typed_as_1(
             db, ACTOR, world["product"], world["main"], values, MANUAL, "x"
         )
         assert outcome == "unchanged"
+
+
+# --- the narrow check of the verify fixes (docs/reviews/2026-12-03-wp6-verify-2.md) ---------
+
+
+def two_shipments(db: Session, world: dict[str, int]) -> None:
+    """Reserves A (10/1, linked to a need of 60) and B (11/1, unlinked) of 60 each; shipments
+    30/1 and 31/1 of 50, both based on orders 10 and 11."""
+    db.add_all([line(10, 1, 60, reserve=True), line(11, 1, 60, reserve=True)])
+    for document in (30, 31):
+        db.add(
+            SalesLine(
+                document_id=document,
+                stable_row_id=1,
+                doc_type="INVWAYBILL",
+                doc_date=date(2027, 2, 10),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=D(50),
+                base_documents=[10, 11],
+            )
+        )
+    needs.save_need(
+        db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+    )
+    (need,) = needs.current_needs(db, world["product"], world["main"])
+    needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+
+
+def test_a_part_on_a_reserve_shipped_in_full_is_refused_before_saving(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Shipment 30/1 of 50 and 31/1 of 50 both by hand on A (60): the first is saved, the second
+    finds 10 left on A and asks 50 — refused, no version."""
+    with Session(engine) as db:
+        two_shipments(db, world)
+        assert needs.allocate(db, ACTOR, 30, 1, [((10, 1), D(50))], True, MANUAL, "x") == "saved"
+        with pytest.raises(needs.InvalidValue):
+            needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(50))], True, MANUAL, "x")
+        assert len(db.scalars(select(AllocationVersion)).all()) == 1
+
+
+def test_two_planners_allocating_one_product_go_one_after_the_other(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Planner 1 puts 30/1 = 50 on A and holds the transaction; planner 2 puts 31/1 = 50 on A.
+    Planner 2 waits for the product's lock, then sees 50 of A's 60 taken: refused (both passed
+    and together asked 100 of 60)."""
+    with Session(engine) as db:
+        two_shipments(db, world)
+        db.commit()
+    first = Session(engine)
+    assert needs.allocate(first, ACTOR, 30, 1, [((10, 1), D(50))], True, MANUAL, "x") == "saved"
+    outcome: list[object] = []
+
+    def second() -> None:
+        with Session(engine) as db:
+            try:
+                outcome.append(
+                    needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(50))], True, MANUAL, "x")
+                )
+                db.commit()
+            except needs.InvalidValue as exc:
+                outcome.append(exc)
+
+    worker = threading.Thread(target=second)
+    worker.start()
+    time.sleep(0.5)
+    assert worker.is_alive()  # waiting for the product's lock
+    first.commit()
+    first.close()
+    worker.join(10)
+    assert len(outcome) == 1 and isinstance(outcome[0], needs.InvalidValue)
+
+
+def test_an_immediate_run_with_a_smaller_id_but_a_later_start_stays_current(
+    engine: Engine, factory: sessionmaker[Session], world: dict[str, int]
+) -> None:
+    """An immediate run started at 10:01 gets its id first; the full run started at 10:00 (it
+    waited for the queue's lock) gets a larger id. The current result is the immediate one: the
+    choice and the order are both by the start."""
+    with Session(engine) as db:
+        product, warehouse = facts(db, world["product"], world["main"])
+        planning_run.recalculate_pair(db, product, warehouse, NOW + timedelta(minutes=1))  # type: ignore[arg-type]
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    with Session(engine) as db:
+        current = planning_run.current_result(db, world["product"], world["main"])
+        assert current is not None
+        assert db.get(PlanningRun, current.run_id).trigger == "immediate"  # type: ignore[union-attr]
+
+
+def test_a_form_answered_not_found_can_be_corrected_and_sent_again(
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int], card: str
+) -> None:
+    """A link to a row that does not exist: 404; the same form with the right row is saved."""
+    with Session(engine) as db:
+        db.add(line(10, 1, 60, reserve=True))
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        need_id = need.confirmed_need_id
+        db.commit()
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    data = form(need_id=str(need_id), document_id="10", stable_row_id="9", quantity="60")
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW):
+        assert post_form(client, card, f"{card}/links", data).status_code == 404
+        again = post_form(client, card, f"{card}/links", {**data, "stable_row_id": "1"})
+    assert again.status_code == 200 and "уже была отправлена" not in again.text
+    with Session(engine) as db:
+        assert len(needs.current_links(db, [need_id])) == 1

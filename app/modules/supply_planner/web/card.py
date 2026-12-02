@@ -256,7 +256,11 @@ def _change(
         )
     try:
         outcome = save(origin)
-        savepoint.commit()
+        # A refused change — invalid or not found — gives the token back.
+        if outcome == "missing":
+            savepoint.rollback()
+        else:
+            savepoint.commit()
     except ValueError as exc:
         savepoint.rollback()
         name = str(exc.args[0]) if exc.args else "form"

@@ -25,7 +25,7 @@ from app.modules.supply_planner.domain import receipts as rc
 from app.modules.supply_planner.domain import recommendation as rec
 from app.modules.supply_planner.domain.demand import planning_stock
 
-ALGORITHM: Final = "wp6-2"
+ALGORITHM: Final = "wp6-3"
 ZERO: Final = Decimal(0)
 
 
@@ -185,10 +185,12 @@ def compute(inputs: PairInputs) -> PairResult:
         if index < 0 and state.rest > 0:
             # A need of a past week not yet extinguished: carried into the first week when the
             # rule says "deferred", gone when "lost" (Q-32-E, D-52); either way the rule is used.
-            rules.add("q32_e")
+            # With the stock unknown no shortfall rule is engaged (D-61, D-70): marked only.
             flags.append("overdue_need")
-            if inputs.rule_need == pj.Shortfall.DEFERRED.value:
-                need_by_week[0] += state.rest
+            if inputs.physical is not None:
+                rules.add("q32_e")
+                if inputs.rule_need == pj.Shortfall.DEFERRED.value:
+                    need_by_week[0] += state.rest
         elif 0 <= index < horizon:
             need_by_week[index] += state.rest
         if state.ambiguous:

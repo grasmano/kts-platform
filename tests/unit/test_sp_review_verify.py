@@ -1,6 +1,7 @@
 """Findings of the WP6 verify review on Astra (docs/reviews/2026-12-02-wp6-verify.md), the
 calculation core. Every expected value is calculated by hand; 1 March 2027 is a Monday."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 from app.modules.supply_planner.domain import pipeline
@@ -93,5 +94,39 @@ def test_missing_moq_and_multiple_are_named_without_stock_or_when_phased_out() -
 def test_rounding_to_a_tiny_multiple_of_a_huge_value_ends_exactly() -> None:
     """1E23 is a multiple of 0.000001 already: 1E23 (it never ended). 150 to 24: 7 x 24 = 168."""
     assert ceil_to(D("1E23"), D("0.000001")) == D("1E23")
-    assert ceil_to(D("1E23") + D("0.0000001"), D("0.000001")) == D("1E23") + D("0.000001")
+    above = D("100000000000000000000000.0000001")  # exact literals: no context rounding
+    assert ceil_to(above, D("0.000001")) == D("100000000000000000000000.000001")
     assert ceil_to(D(150), D(24)) == D(168)
+
+
+def test_a_manual_part_on_a_reserve_shipped_in_full_is_refused() -> None:
+    """One line of 60; the first shipment of 60 took all of it; a manual part of 10 of the second
+    shipment on that line cannot be applied: refused, not ignored."""
+    import pytest
+
+    with pytest.raises(ValueError):
+        needs_state(
+            [Need(1, 7, 1, FIRST, D(60))],
+            [Link(1, (10, 1), D(60))],
+            [ReserveLine((10, 1), 7, 1, D(60), True)],
+            [
+                Shipment((20, 1), 7, FIRST, D(60), (10,)),
+                Shipment((21, 1), 7, FIRST, D(10), (10,)),
+            ],
+            "physical",
+            {(21, 1): [((10, 1), D(10))]},
+        )
+
+
+def test_an_overdue_need_with_unknown_stock_engages_no_rule() -> None:
+    """A need of 100 for last week, stock never read: marked overdue, Q-32-E not used, nothing
+    carried into week 0 — whatever the rule."""
+    need = [Need(9, 1, 1, FIRST - timedelta(weeks=1), D(100))]
+    for rule in ("deferred", "lost"):
+        result = pipeline.compute(inputs(physical=None, needs=need, rule_need=rule))
+        assert "overdue_need" in result.flags and "q32_e" not in result.rules_used
+        assert result.weeks[0].need == D(0)
+
+
+def test_the_algorithm_version_names_the_changed_results() -> None:
+    assert pipeline.ALGORITHM == "wp6-3"

@@ -128,6 +128,10 @@ def allocate(
             if line.product == ship.product and shipped[line.ref] < line.quantity
         ]
         if not candidates or ship.quantity <= 0:
+            # A manual part where nothing is open (a reserve shipped in full by earlier
+            # shipments) cannot be applied: refused, never silently ignored (review WP6 verify).
+            if any(qty > 0 for _ref, qty in manual.get(ship.ref, ())):
+                raise ValueError("manual allocation")
             continue  # nothing to allocate: never ambiguous (review WP6 verify)
         room = sum((line.quantity - shipped[line.ref] for line in candidates), ZERO)
         if ship.ref in manual:

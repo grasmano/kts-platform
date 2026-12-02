@@ -12,13 +12,14 @@ Rules kept here, before the pure ``domain.needs`` calculates:
   no more than the shipping line holds; checked again by the calculation.
 """
 
+import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
@@ -284,6 +285,13 @@ def allocate(
     shipment = erply_read.sales_row(db, document_id, stable_row_id)
     if shipment is None or shipment.reserve_goods or shipment.product_external_id is None:
         return "missing"
+    # Allocations of one product are checked and saved one after the other: two planners never
+    # both pass the check with parts that together exceed a line (review WP6 verify).
+    key = hashlib.sha256(f"sp.allocation:{shipment.product_external_id}".encode()).digest()[:8]
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": int.from_bytes(key, "big", signed=True)},
+    )
     candidates = {
         (r.document_id, r.stable_row_id): r
         for r in erply_read.reserving_rows(db, shipment.product_external_id)
