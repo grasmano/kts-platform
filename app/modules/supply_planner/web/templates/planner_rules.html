@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% from "_sp_macros.html" import origin_fields, stamp with context %}
+{% set active = "/supply-planner/" %}
+{% block content %}
+<p><a href="/supply-planner/">← {{ t("supply_planner.ui.table.title") }}</a></p>
+<h1 class="content__title">{{ t("supply_planner.ui.rules.title") }}</h1>
+{{ messages(error=error, notice=notice) }}
+<p class="muted">{{ t("supply_planner.ui.rules.intro") }}</p>
+<table class="table table-sm align-middle">
+  <thead><tr><th>{{ t("supply_planner.ui.rules.rule") }}</th><th>{{ t("supply_planner.ui.rules.question") }}</th><th>{{ t("supply_planner.ui.rules.value") }}</th><th>{{ t("supply_planner.ui.rules.status") }}</th><th></th></tr></thead>
+  <tbody>
+  {% for s in states %}
+    <tr>
+      <td>{{ t("supply_planner.ui.rule." ~ s.definition.code) }}</td>
+      <td>{{ s.definition.question }}</td>
+      <td>{{ t("supply_planner.ui.rule_value." ~ s.value) }}</td>
+      <td>{% if s.status == "confirmed" %}<span class="badge text-bg-success">{{ t("supply_planner.ui.rules.confirmed") }}</span>{% else %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}</span>{% endif %}{% if s.version %}<br>{{ stamp(s.version) }}{% endif %}</td>
+      <td>
+        <form method="post" action="/supply-planner/admin/rules/{{ s.definition.code }}" class="row g-1">
+          {{ csrf() }}
+          <div class="col-md-2"><select class="form-select form-select-sm" name="value" aria-label="{{ t('supply_planner.ui.rules.value') }}">{% for v in s.definition.values %}<option value="{{ v }}"{% if v == s.value %} selected{% endif %}>{{ t("supply_planner.ui.rule_value." ~ v) }}</option>{% endfor %}</select></div>
+          {{ origin_fields(origins, today) }}
+          <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

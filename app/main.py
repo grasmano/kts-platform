@@ -40,9 +40,11 @@ from app.modules.logistics_audit.web import api as logistics_audit_api
 from app.modules.logistics_audit.web import page as logistics_audit_page
 from app.modules.supply_planner.web import data_quality as supply_planner_data_quality
 from app.modules.supply_planner.web import logistics as supply_planner_logistics
+from app.modules.supply_planner.web import planning as supply_planner_planning
 from app.modules.supply_planner.web import plans as supply_planner_plans
 from app.modules.supply_planner.web import rates as supply_planner_rates
 from app.modules.supply_planner.web import reference as supply_planner_reference
+from app.modules.supply_planner.web import rules as supply_planner_rules
 from app.modules.supply_planner.web import sku as supply_planner_sku
 
 # The modules' error codes, texts and journal keys (D-06: the core imports no module).
@@ -63,7 +65,7 @@ MODULES: tuple[ModuleEntry, ...] = (
         key="supply_planner",
         title_key="ui.module.supply_planner",
         path="/supply-planner/",
-        available=False,
+        available=True,
     ),
 )
 
@@ -169,6 +171,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(supply_planner_sku.router)
     app.include_router(supply_planner_rates.router)
     app.include_router(supply_planner_plans.router)
+    app.include_router(supply_planner_planning.router)
+    app.include_router(supply_planner_rules.router)
     app.mount(
         logistics_audit_page.STATIC_PATH,
         logistics_audit_page.static_files(),

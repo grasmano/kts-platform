@@ -40,6 +40,7 @@ def register() -> None:
         sku,
         supply,
     )
+    from app.modules.supply_planner.services import run as planning_run
     from app.modules.supply_planner.services.reference import DETAIL_KEYS, MODULE
 
     i18n.register_catalog(PREFIX, CATALOG_DIR)
@@ -53,6 +54,7 @@ def register() -> None:
     journal.register_detail_keys(MODULE, needs.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, supply.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, rules.DETAIL_KEYS)
+    journal.register_detail_keys(MODULE, planning_run.DETAIL_KEYS)
     register_section(
         SettingsSection(
             key="supply_planner",
@@ -83,13 +85,18 @@ def register() -> None:
                     SUPPLY_PLANNER_ADMIN,
                 ),
                 SettingsLink(
+                    "/supply-planner/admin/rules",
+                    "supply_planner.ui.settings.rules_link",
+                    SUPPLY_PLANNER_ADMIN,
+                ),
+                SettingsLink(
                     CATALOG_REFERENCE_PATH,
                     "catalog.ui.settings.reference_link",
                     SUPPLY_PLANNER_ADMIN,
                 ),
                 # Linked for the administrator only: a link's permission opens the settings
-                # screen (D-63), which a viewer must not reach. The screen itself needs
-                # supply_planner.view; the module's navigation links it from WP6.
+                # screen (D-63), which a viewer must not reach. Viewers reach the screen from
+                # the module's navigation (web/planning.py).
                 SettingsLink(
                     DATA_QUALITY_PATH,
                     "supply_planner.ui.settings.data_quality_link",

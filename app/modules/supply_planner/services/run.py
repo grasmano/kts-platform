@@ -32,6 +32,7 @@ from app.core.jobs import JobContext
 from app.core.jobs.runner import enqueue
 from app.core.types import utc_now
 from app.integrations.erply import read as erply_read
+from app.modules.supply_planner.domain import demand as demand_domain
 from app.modules.supply_planner.domain import needs as needs_domain
 from app.modules.supply_planner.domain import pipeline
 from app.modules.supply_planner.domain.demand import week_of
@@ -43,6 +44,7 @@ from app.modules.supply_planner.models import (
     RecalcRequest,
 )
 from app.modules.supply_planner.services import (
+    demand,
     forecast,
     needs,
     rates,
@@ -55,6 +57,7 @@ from app.modules.supply_planner.services.versioning import current_version
 logger = logging.getLogger(__name__)
 
 JOB: Final = "supply_planner.recalculate"
+DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {"supply_planner.recalculation_requested": ()}
 BUSINESS_TZ: Final = ZoneInfo("Europe/Tallinn")
 HORIZON: Final = 104
 DATASETS: Final = ("stock", "sales", "purchases")
@@ -305,6 +308,21 @@ def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None =
                 if i.ref is not None and i.eta is not None
             }
             plain_result["etas"] = etas
+            # For the planning table (SUP-14): stock, sales of the last days, goods on the way.
+            lines = demand.sales_lines(db, product, warehouse, ctx.as_of - timedelta(days=365))
+            plain_result["table"] = pipeline._plain(
+                {
+                    "physical": inputs.physical,
+                    "reserved": inputs.reserved if inputs.physical is not None else None,
+                    "available": (
+                        inputs.physical - inputs.reserved if inputs.physical is not None else None
+                    ),
+                    "sales_30": demand_domain.sales_in_days(lines, ctx.as_of, 30),
+                    "sales_90": demand_domain.sales_in_days(lines, ctx.as_of, 90),
+                    "sales_365": demand_domain.sales_in_days(lines, ctx.as_of, 365),
+                    "in_transit": sum((i.quantity for i in inputs.incoming), Decimal(0)),
+                }
+            )
             assumed = rules.assumptions(ctx.rules, result.rules_used)
             plain_result["assumptions"] = assumed
             flags = sorted(set(result.flags) | ({"assumption"} if assumed else set()))
@@ -401,3 +419,24 @@ def make_handler(
         run(factory, "job")
 
     return handler
+
+
+def results(db: Session, run_id: int) -> list[PlanningResult]:
+    return list(db.scalars(select(PlanningResult).where(PlanningResult.run_id == run_id)).all())
+
+
+def job_state(db: Session) -> str | None:
+    """'running', 'queued' or None for the recalculation job."""
+    from app.core.jobs.models import JobRun, JobStatus
+
+    states = set(
+        db.scalars(
+            select(JobRun.status).where(
+                JobRun.job_type == JOB,
+                JobRun.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
+            )
+        )
+    )
+    if JobStatus.RUNNING.value in states:
+        return "running"
+    return "queued" if states else None

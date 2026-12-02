@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf with context %}
+{% set active = "/supply-planner/" %}
+{% macro num(value) %}{{ value | plain if value is not none else "—" }}{% endmacro %}
+{% macro sp_nav() %}
+<nav class="mb-3" aria-label="{{ t('ui.module.supply_planner') }}">
+  {% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}
+</nav>
+{% endmacro %}
+{% block content %}
+<h1 class="content__title">{{ t("supply_planner.ui.table.title") }}</h1>
+{{ sp_nav() }}
+
+<section class="mb-3" aria-label="{{ t('supply_planner.ui.table.state') }}">
+  {% if run %}
+  <p class="mb-1">{{ t("supply_planner.ui.table.calculated", at=(run.finished_at | dt)) }} · {{ t("supply_planner.ui.table.data_at", at=(run.data_time | dt) if run.data_time else "—") }}</p>
+  {% else %}
+  <p class="mb-1">{{ t("supply_planner.ui.table.no_run") }}</p>
+  {% endif %}
+  {% if run and run.stale %}<div class="alert alert-warning" role="status">{{ t("supply_planner.ui.table.stale_data") }}</div>{% endif %}
+  {% if out_of_date %}<div class="alert alert-info" role="status">{{ t("supply_planner.ui.table.out_of_date." ~ out_of_date) }}{% if job %} {{ t("supply_planner.ui.table.job." ~ job) }}{% endif %}</div>{% endif %}
+  {% if can_recalculate %}
+  <form method="post" action="/supply-planner/recalculate" class="d-inline">{{ csrf() }}<button class="btn btn-sm btn-outline-primary" type="submit">{{ t("supply_planner.ui.table.recalculate") }}</button></form>
+  {% endif %}
+  <details class="mt-2"><summary>{{ t("supply_planner.ui.freshness.title") }}</summary>
+    <ul class="small mb-0">{% for row in freshness %}<li>{{ t(row.title_key) }}: {{ row.last_success_at | dt }}{% if row.stale %} <span class="badge text-bg-warning">{{ t("ui.integrations.stale") }}</span>{% endif %}</li>{% endfor %}</ul>
+  </details>
+</section>
+
+<form method="get" class="row g-2 mb-3" aria-label="{{ t('supply_planner.ui.table.filters') }}">
+  <div class="col-md-3">
+    <select class="form-select form-select-sm" name="manufacturer" aria-label="{{ t('supply_planner.ui.manufacturer') }}">
+      <option value="0">{{ t("supply_planner.ui.table.all_manufacturers") }}</option>
+      {% for m in manufacturers %}<option value="{{ m.manufacturer_id }}"{% if m.manufacturer_id == manufacturer %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="sort" aria-label="{{ t('supply_planner.ui.table.sort') }}">
+      {% for s in sorts %}<option value="{{ s }}"{% if s == sort %} selected{% endif %}>{{ t("supply_planner.ui.table.sort." ~ s) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select class="form-select form-select-sm" name="flagged" aria-label="{{ t('supply_planner.ui.table.flag_filter') }}">
+      <option value="">{{ t("supply_planner.ui.table.any_flag") }}</option>
+      {% for f in ("risk", "missed_deadline", "assumption", "incomplete", "possible_double_count", "ambiguous_shipment", "eta_passed", "late_receipt", "stale") %}<option value="{{ f }}"{% if f == flagged %} selected{% endif %}>{{ t("supply_planner.ui.flag." ~ f) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-1"><button class="btn btn-sm btn-secondary" type="submit">{{ t("supply_planner.ui.table.apply") }}</button></div>
+</form>
+
+{% if rows %}
+<div class="table-responsive">
+<table class="table table-sm align-middle">
+  <thead><tr>
+    <th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.warehouse") }}</th>
+    <th>{{ t("supply_planner.ui.table.physical") }}</th><th>{{ t("supply_planner.ui.table.reserved") }}</th><th>{{ t("supply_planner.ui.table.available") }}</th>
+    <th>{{ t("supply_planner.ui.table.sales") }}</th><th>{{ t("supply_planner.ui.table.in_transit") }}</th>
+    <th>{{ t("supply_planner.ui.table.risk_week") }}</th><th>{{ t("supply_planner.ui.table.deadline") }}</th><th>{{ t("supply_planner.ui.table.quantity") }}</th>
+    <th>{{ t("supply_planner.ui.table.unavoidable") }}</th>
+    {% if financials %}<th>{{ t("supply_planner.ui.table.cost") }}</th><th>{{ t("supply_planner.ui.table.freight_unit") }}</th><th>{{ t("supply_planner.ui.table.with_freight") }}</th>{% endif %}
+    <th>{{ t("supply_planner.ui.table.flags") }}</th>
+  </tr></thead>
+  <tbody>
+  {% for result, product, warehouse in rows %}{% set r = result.result %}{% set tb = r.table or {} %}
+    <tr>
+      <td><a href="/supply-planner/sku/{{ product.id }}/{{ result.warehouse_id }}">{{ product.code or ("#" ~ product.external_id) }}</a><br><span class="small muted">{{ product.name }}</span></td>
+      <td>{{ warehouse.name if warehouse else ("#" ~ result.warehouse_id) }}</td>
+      <td>{{ tb.physical or "—" }}</td><td>{{ tb.reserved or "—" }}</td><td>{{ tb.available or "—" }}</td>
+      <td class="small">{{ tb.sales_30 or "0" }} / {{ tb.sales_90 or "0" }} / {{ tb.sales_365 or "0" }}</td>
+      <td>{{ tb.in_transit or "0" }}</td>
+      <td>{{ result.risk_week or "—" }}{% if "risk_new" in result.changes or "risk_earlier" in result.changes %} <span class="badge text-bg-danger">{{ t("supply_planner.ui.change.risk") }}</span>{% endif %}</td>
+      <td>{{ result.deadline or "—" }}{% if "deadline_earlier" in result.changes %} <span class="badge text-bg-danger">{{ t("supply_planner.ui.change.deadline_earlier") }}</span>{% endif %}</td>
+      <td>{{ num(result.quantity) }}</td>
+      <td>{% if r.unavoidable and r.unavoidable != "0" %}{{ r.unavoidable }} <span class="small muted">({{ r.unavoidable_from }} — {{ r.unavoidable_to }}, {{ t("supply_planner.ui.table.not_preventable") }})</span>{% else %}—{% endif %}</td>
+      {% if financials %}
+      {% set c = r.cost %}
+      <td>{% if c and c.amount %}{{ c.amount }} {{ c.currency }}{% if c.eur %}<br><span class="small">{{ c.eur }} EUR</span>{% endif %}<br><span class="small muted">{{ t("supply_planner.ui.price_source." ~ c.price_source) }}</span>{% elif c %}{{ t("supply_planner.ui.table.no_price") }}{% else %}—{% endif %}</td>
+      <td>{% if c and c.freight_per_unit %}{{ c.freight_per_unit }} {{ c.freight_currency }}{% elif c %}{{ t("supply_planner.ui.table.no_rate") }}{% else %}—{% endif %}</td>
+      <td>{% if c and c.with_freight %}{{ c.with_freight }} {{ c.currency }}{% else %}—{% endif %}</td>
+      {% endif %}
+      <td>{% for f in result.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}{% if "eta_moved" in result.changes %}<span class="badge text-bg-info">{{ t("supply_planner.ui.change.eta_moved") }}</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif run %}
+<p class="muted">{{ t("supply_planner.ui.table.empty") }}</p>
+{% endif %}
+{% endblock %}
