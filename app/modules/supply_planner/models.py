@@ -424,3 +424,34 @@ class OutageVersion(_Version, Base):
     period_start: Mapped[date] = mapped_column(Date)
     period_end: Mapped[date] = mapped_column(Date)
     active: Mapped[bool] = mapped_column(Boolean)
+
+
+class ManualPlan(_Entity, Base):
+    """The manual plan ``P`` of a product in a warehouse (SUP-06, D-13)."""
+
+    __tablename__ = "manual_plan"
+    __table_args__ = (UniqueConstraint("product_id", "warehouse_id"), {"schema": SCHEMA})
+
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+
+
+class ManualPlanVersion(_Version, Base):
+    """A version of the plan: ``weeks`` maps the Monday of an ISO week (ISO text) to a quantity
+    (text), zero weeks left out; ``tool`` names how the version was made."""
+
+    __tablename__ = "manual_plan_version"
+    __table_args__ = (
+        _current_index("manual_plan_version", "manual_plan_id"),
+        {"schema": SCHEMA},
+    )
+
+    manual_plan_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.manual_plan.id"), index=True
+    )
+    weeks: Mapped[dict[str, str]] = mapped_column(JSONB)
+    tool: Mapped[str] = mapped_column(String(16))

@@ -29,7 +29,7 @@ def register() -> None:
         register_section,
         register_settings,
     )
-    from app.modules.supply_planner.services import demand, logistics, rates, sku
+    from app.modules.supply_planner.services import demand, logistics, plan, rates, sku
     from app.modules.supply_planner.services.reference import DETAIL_KEYS, MODULE
 
     i18n.register_catalog(PREFIX, CATALOG_DIR)
@@ -38,6 +38,7 @@ def register() -> None:
     journal.register_detail_keys(MODULE, sku.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, rates.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, demand.DETAIL_KEYS)
+    journal.register_detail_keys(MODULE, plan.DETAIL_KEYS)
     register_section(
         SettingsSection(
             key="supply_planner",
