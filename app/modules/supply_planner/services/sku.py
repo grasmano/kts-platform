@@ -567,6 +567,16 @@ def setting_definitions() -> list[Any]:
             **common,
         ),
         SettingDefinition(
+            # Freight per unit is read for this container type (D-68); 0 — not set, no data.
+            key=SETTING_PREFIX + "default_container_type",
+            title_key="supply_planner.ui.setting.default_container_type",
+            default=0,
+            integer=True,
+            minimum=0,
+            maximum=1_000_000_000,
+            **common,
+        ),
+        SettingDefinition(
             key=SETTING_PREFIX + "order_window_weeks",
             title_key="supply_planner.ui.setting.order_window_weeks",
             default=4,

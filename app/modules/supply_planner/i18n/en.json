@@ -297,5 +297,6 @@
   "ui.plan.source.history": "the analog's sales over 52 weeks",
   "ui.plan.shift_weeks": "Shift, weeks",
   "ui.invalid.plan": "The plan was not saved: check the numbers, dates and shares (shares sum to 100 %).",
-  "ui.invalid.too_many_weeks": "Too many weeks in the plan."
+  "ui.invalid.too_many_weeks": "Too many weeks in the plan.",
+  "ui.setting.default_container_type": "Default container type for freight per unit: the type's number from the \"Manufacturers and containers\" screen (0 — not set)"
 }
