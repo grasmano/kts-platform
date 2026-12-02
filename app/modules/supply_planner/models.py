@@ -455,3 +455,31 @@ class ManualPlanVersion(_Version, Base):
     )
     weeks: Mapped[dict[str, str]] = mapped_column(JSONB)
     tool: Mapped[str] = mapped_column(String(16))
+
+
+class ForecastOverride(_Entity, Base):
+    __tablename__ = "override"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class ForecastOverrideVersion(_Version, Base):
+    """A correction of the forecast for a period (SUP-08, D-41): a value, +/- units or +/- %,
+    from the first to the last week (Mondays, both included)."""
+
+    __tablename__ = "override_version"
+    __table_args__ = (_current_index("override_version", "override_id"), {"schema": SCHEMA})
+
+    override_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.override.id"), index=True
+    )
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    first_week: Mapped[date] = mapped_column(Date)
+    last_week: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(8))
+    amount: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    active: Mapped[bool] = mapped_column(Boolean)
