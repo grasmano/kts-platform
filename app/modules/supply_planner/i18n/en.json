@@ -503,5 +503,6 @@
   "report.limit3": "| Product availability | exactly from the first stock synchronisation and by manual marks | otherwise not restored (marked \"availability unknown\") |",
   "report.limit4": "| Stock, POs and ETAs on the date | not restored | projection and shortages are not part of the check |",
   "report.limit5": "| Manual plan, overrides, SKU parameters (growth) | not restored | only the base forecast H·S·G with G = 1 is checked |",
-  "report.limits_note": "Metrics of the rows \"availability unknown ⚠\" lean on availability that is not restored. No conclusion is drawn without this mark; no target threshold is made up (D-50)."
+  "report.limits_note": "Metrics of the rows \"availability unknown ⚠\" lean on availability that is not restored. No conclusion is drawn without this mark; no target threshold is made up (D-50).",
+  "ui.setting.similar_reserve_pct": "Tolerance of a \"similar\" reserving line for the \"possible double count\" mark, % of the need (D-18)"
 }

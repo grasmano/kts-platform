@@ -154,7 +154,9 @@ def test_a_run_calculates_stores_and_is_reproducible(
     assert (result["unavoidable"], result["missed_deadline"]) == ("70", True)
     assert only.risk_week == date(2027, 3, 15)
     assert {"assumption", "missed_deadline", "risk"} <= set(only.flags)
-    assert "q32_e" in result["assumptions"] and "stock_basis" in result["assumptions"]
+    # No confirmed need in the world: Q-32-E is not engaged, Q-32-F is (review WP6 core).
+    assert "q32_f" in result["assumptions"] and "stock_basis" in result["assumptions"]
+    assert "q32_e" not in result["assumptions"]
     # SP06: the same inputs give the same snapshot and the same result.
     second = planning_run.run_all(factory, "test", NOW)
     (again,) = results(engine, second)

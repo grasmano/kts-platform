@@ -14,10 +14,11 @@ backlog L^0, always carried, served first. Then each week:
 With both rules "deferred" this is exactly J_t = J_{t-1} + R_t - D_t, J_-1 = I_0.
 
 Risk: the first week J_t < reserve_t; the first week of shortage (J_t < 0 or X_t > 0); the largest
-unmet demand U_t = L^0_t + L^E_t + L^F_t + Σ_{s<=t} X_s; lost demand ΣX; cover — the weeks before
-the first shortage. A receipt arriving after the first shortage week is late (SP04).
-Unavoidable deficit (D-52): over t = 0 … a_min - 1, the largest U_t and the first and last weeks
-with unmet demand — "cannot be prevented by an order"; it does not choose the order week.
+shortage of one week (carried demand plus that week's loss); lost demand ΣX; cover — the weeks
+before the first shortage. A receipt arriving after the first shortage week is late (SP04).
+Unavoidable deficit (D-52): over t = 0 … a_min - 1, the largest U_t = L^0_t + L^E_t + L^F_t +
+Σ_{s<=t} X_s, and the first and last weeks with demand unserved in that week — "cannot be
+prevented by an order"; it does not choose the order week.
 """
 
 from collections.abc import Sequence
@@ -52,7 +53,10 @@ class Balance:
     deferred_forecast: Decimal  # L^F_t
     lost: Decimal  # X_t
     balance: Decimal  # J_t
-    unmet: Decimal  # U_t
+    unmet: Decimal  # U_t: carried demand plus every loss so far (D-52, step h)
+    shortage: Decimal  # this week: carried demand plus this week's loss (step g)
+    unserved_need: Decimal  # E left unserved this week, carried or lost (Q-32-E engaged)
+    unserved_forecast: Decimal  # F left unserved this week (Q-32-F engaged)
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,9 @@ def project(
                 lost,
                 stock - backlog - deferred_need - deferred_forecast,
                 backlog + deferred_need + deferred_forecast + lost_so_far,
+                backlog + deferred_need + deferred_forecast + lost,
+                open_need,
+                open_forecast,
             )
         )
     return result
@@ -167,7 +174,7 @@ def risk(
     return Risk(
         below,
         shortage,
-        max((b.unmet for b in balances), default=ZERO),
+        max((b.shortage for b in balances), default=ZERO),
         sum((b.lost for b in balances), ZERO),
         shortage if shortage is not None else len(balances),
         late,
@@ -177,10 +184,12 @@ def risk(
 def unavoidable(balances: Sequence[Balance], a_min: int, risk_week: int | None) -> Unavoidable:
     """Unmet demand before the earliest possible arrival ``a_min`` (D-52)."""
     window = list(enumerate(balances[: max(0, a_min)]))
-    unmet = [(t, b.unmet) for t, b in window if b.unmet > 0]
+    # The quantity counts every loss so far (U_t); the weeks are those with demand unserved in
+    # that very week (carried or lost then), not the weeks after a loss with nothing to serve.
+    short = [t for t, b in window if b.shortage > 0]
     return Unavoidable(
-        max((u for _, u in unmet), default=ZERO),
-        unmet[0][0] if unmet else None,
-        unmet[-1][0] if unmet else None,
+        max((b.unmet for _, b in window), default=ZERO),
+        short[0] if short else None,
+        short[-1] if short else None,
         risk_week is not None and risk_week < a_min,
     )

@@ -43,7 +43,14 @@ class Recommendation:
 
 
 def ceil_to(value: Decimal, multiple: Decimal) -> Decimal:
-    return (value / multiple).to_integral_value(rounding=ROUND_CEILING) * multiple
+    """The least multiple of ``multiple`` not below ``value``. The quotient is rounded by the
+    context before ``ROUND_CEILING``, so the result is checked and corrected both ways."""
+    count = (value / multiple).to_integral_value(rounding=ROUND_CEILING)
+    while count * multiple < value:
+        count += 1
+    while count > 0 and (count - 1) * multiple >= value:
+        count -= 1
+    return count * multiple
 
 
 def recommend(
@@ -67,6 +74,12 @@ def recommend(
         incomplete.append("no_reserve")
         steps.append(Step("no_reserve"))
         reserves = [ZERO] * horizon
+    # MOQ and multiple are inputs of a complete recommendation even when no order is needed now
+    # (SP07): their absence is named whatever the quantity.
+    if moq is None:
+        incomplete.append("no_moq")
+    if multiple is None:
+        incomplete.append("no_multiple")
     if a_min is None:
         incomplete.append("no_lead_time")
         steps.append(Step("no_lead_time"))
@@ -109,13 +122,11 @@ def recommend(
     quantity = needed
     if needed > 0:
         if moq is None:
-            incomplete.append("no_moq")
             steps.append(Step("no_moq"))
         elif quantity < moq:
             steps.append(Step("moq", {"before": quantity, "after": moq}))
             quantity = moq
         if multiple is None:
-            incomplete.append("no_multiple")
             steps.append(Step("no_multiple"))
         else:
             rounded = ceil_to(quantity, multiple)

@@ -577,6 +577,16 @@ def setting_definitions() -> list[Any]:
             **common,
         ),
         SettingDefinition(
+            # D-18 p. 5: an unlinked reserving line within this % of a need is "similar".
+            key=SETTING_PREFIX + "similar_reserve_pct",
+            title_key="supply_planner.ui.setting.similar_reserve_pct",
+            default=20,
+            integer=True,
+            minimum=0,
+            maximum=100,
+            **common,
+        ),
+        SettingDefinition(
             key=SETTING_PREFIX + "order_window_weeks",
             title_key="supply_planner.ui.setting.order_window_weeks",
             default=4,

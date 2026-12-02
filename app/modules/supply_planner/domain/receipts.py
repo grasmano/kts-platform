@@ -81,8 +81,11 @@ def place(
     manual: Sequence[tuple[date, Decimal]],
     first_week: date,
     horizon: int,
+    as_of: date | None = None,
 ) -> list[Incoming]:
-    """Every open order line and manual inbound placed in its week of the horizon."""
+    """Every open order line and manual inbound placed in its week of the horizon. "ETA passed"
+    compares the ETA with the day of the calculation ``as_of``, not with its week."""
+    today = as_of or first_week
     left = open_quantities(orders, receipts)
     found: list[Incoming] = []
     for order in sorted(orders, key=lambda o: (o.eta or date.max, o.ref)):
@@ -95,7 +98,9 @@ def place(
         index = _index(order.eta, first_week)
         if index >= horizon:
             continue
-        found.append(Incoming(order.ref, max(0, index), quantity, order.eta, index < 0, "po"))
+        found.append(
+            Incoming(order.ref, max(0, index), quantity, order.eta, order.eta < today, "po")
+        )
     for day, quantity in manual:
         index = _index(day, first_week)
         if 0 <= index < horizon and quantity > 0:

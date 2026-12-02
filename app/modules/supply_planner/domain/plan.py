@@ -8,13 +8,13 @@ A plan is a mapping week -> quantity. Tools build or change it:
 - a copy of another product's plan or history profile times a coefficient (analog, B13);
 - a value set over a range of weeks.
 
-Quantities are rounded to ``PLACES`` decimal places; the rounding remainder goes to the last week,
-so a spread always sums to the volume exactly.
+Quantities are rounded down to ``PLACES`` decimal places; the remainder goes to the last week with
+a share, so a spread always sums to the volume exactly and no week goes negative.
 """
 
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Final
 
 ZERO: Final = Decimal(0)
@@ -42,11 +42,12 @@ def _round(value: Decimal) -> Decimal:
 
 
 def _with_remainder(total: Decimal, parts: list[tuple[date, Decimal]]) -> Plan:
-    """Rounded parts; the last week takes what rounding left over."""
-    plan = {week: _round(value) for week, value in parts}
-    if parts:
-        last = parts[-1][0]
-        plan[last] += total - sum(plan.values(), ZERO)
+    """Parts rounded down; what rounding left (never negative) goes to the last week with a share,
+    so the sum is exact, no week is negative and a month without a share stays empty."""
+    plan = {week: value.quantize(PLACES, rounding=ROUND_DOWN) for week, value in parts}
+    carriers = [week for week, value in parts if value > 0]
+    if carriers:
+        plan[carriers[-1]] += total - sum(plan.values(), ZERO)
     return plan
 
 

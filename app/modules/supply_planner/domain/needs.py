@@ -18,7 +18,9 @@ Extinguished by a link depends on the stock basis (D-16): available — shipped 
 reserve is already out of ``I_0``); physical — shipped (an open reserve did not lower ``I_0``).
 ``E_rest = max(0, E - Σ extinguished)``. Quantities of shipping lines allocated to linked lines are
 one-off: they never enter ``H``. A need with no link while an unlinked active reserving line of
-the same product and warehouse holds at least half of it is flagged "possible double count".
+the same product and warehouse holds a quantity within the tolerance of the setting (D-18 p. 5)
+is flagged "possible double count". A shipping line linked directly as a sale is spent on that
+link first; one shipment never extinguishes two needs.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -28,7 +30,7 @@ from decimal import Decimal
 from typing import Final
 
 ZERO: Final = Decimal(0)
-SIMILAR_SHARE: Final = Decimal("0.5")
+DEFAULT_SIMILAR_TOLERANCE: Final = Decimal("0.2")  # an assumption until set (D-70)
 
 LineRef = tuple[int, int]  # (document id, stableRowID)
 
@@ -127,18 +129,26 @@ def allocate(
         ]
         if not candidates:
             continue
+        room = sum((line.quantity - shipped[line.ref] for line in candidates), ZERO)
         if ship.ref in manual:
-            given = [(ref, qty) for ref, qty in manual[ship.ref] if qty > 0]
+            per_line: dict[LineRef, Decimal] = {}
+            for ref, qty in manual[ship.ref]:
+                if qty <= 0:
+                    raise ValueError("manual allocation")
+                per_line[ref] = per_line.get(ref, ZERO) + qty
             allowed = {line.ref: line.quantity - shipped[line.ref] for line in candidates}
-            if sum((q for _, q in given), ZERO) > ship.quantity or any(
-                ref not in allowed or qty > allowed[ref] for ref, qty in given
+            if sum(per_line.values(), ZERO) > ship.quantity or any(
+                ref not in allowed or qty > allowed[ref] for ref, qty in per_line.items()
             ):
                 raise ValueError("manual allocation")
-            for ref, qty in given:
+            for ref, qty in per_line.items():
                 shipped[ref] += qty
-            allocations[ship.ref] = tuple(given)
+            allocations[ship.ref] = tuple(sorted(per_line.items()))
+            # A manual allocation that leaves part of what could be allocated unassigned is
+            # incomplete: the mark stays (D-18).
+            if sum(per_line.values(), ZERO) < min(ship.quantity, room) and len(candidates) > 1:
+                ambiguous.update(line.ref for line in candidates)
             continue
-        room = sum((line.quantity - shipped[line.ref] for line in candidates), ZERO)
         unclear = len(candidates) > 1 and ship.quantity < room
         if unclear:
             # Draft: unlinked first, then linked from the latest need week, then document and row.
@@ -172,10 +182,27 @@ def needs_state(
     shipments: Sequence[Shipment],
     basis: str,
     manual: Mapping[LineRef, Sequence[tuple[LineRef, Decimal]]] | None = None,
+    similar_tolerance: Decimal = DEFAULT_SIMILAR_TOLERANCE,
 ) -> Result:
+    """``similar_tolerance``: a reserving line is "similar" to an unlinked need when its open
+    quantity differs from the need by at most this share of the need (D-18 p. 5, a setting)."""
     all_needs = list(needs)
     weeks = {n.id: n.week for n in all_needs}
-    shipped, allocations, ambiguous = allocate(reserves, shipments, links, weeks, manual or {})
+    # A shipping line linked directly as a sale is spent on that link first: the rest of it only
+    # can reach reserving lines, so one shipment never extinguishes two needs (D-18).
+    sold: dict[LineRef, Decimal] = {}
+    for link in links:
+        if link.is_sale:
+            sold[link.line] = sold.get(link.line, ZERO) + link.quantity
+    left_to_allocate = [
+        Shipment(
+            s.ref, s.product, s.day, max(ZERO, s.quantity - sold.get(s.ref, ZERO)), s.base_documents
+        )
+        for s in shipments
+    ]
+    shipped, allocations, ambiguous = allocate(
+        reserves, left_to_allocate, links, weeks, manual or {}
+    )
     reserve_by_ref = {line.ref: line for line in reserves}
     linked_refs = {link.line for link in links}
     states: list[NeedState] = []
@@ -205,7 +232,8 @@ def needs_state(
             and line.active
             and line.product == need.product
             and line.warehouse == need.warehouse
-            and line.quantity - shipped[line.ref] >= need.quantity * SIMILAR_SHARE
+            and abs(line.quantity - shipped[line.ref] - need.quantity)
+            <= need.quantity * similar_tolerance
             for line in reserves
         )
         states.append(
@@ -217,11 +245,17 @@ def needs_state(
                 similar,
             )
         )
+    # One-off quantities (D-18): what shipments brought to a linked line, up to the link's
+    # quantity, in the shipments' order; the rest of a shipment stays regular demand.
     one_off: dict[LineRef, Decimal] = {}
-    for ship_ref, given in allocations.items():
-        linked = sum((qty for ref, qty in given if ref in linked_refs), ZERO)
-        if linked:
-            one_off[ship_ref] = linked
+    budget = {link.line: link.quantity for link in links if not link.is_sale}
+    order = {s.ref: (s.day, s.ref) for s in shipments}
+    for ship_ref in sorted(allocations, key=lambda r: order.get(r, (date.min, r))):
+        for ref, qty in allocations[ship_ref]:
+            take = min(qty, budget.get(ref, ZERO))
+            if take > 0:
+                budget[ref] -= take
+                one_off[ship_ref] = one_off.get(ship_ref, ZERO) + take
     for link in links:
         if link.is_sale:
             one_off[link.line] = one_off.get(link.line, ZERO) + link.quantity

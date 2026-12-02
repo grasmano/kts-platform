@@ -34,8 +34,8 @@ class Case:
     naive: dict[int, Decimal]
     actual: dict[int, Decimal]
     lead_weeks: int
-    lead_forecast: Decimal
-    lead_actual: Decimal
+    lead_forecast: Decimal | None  # None — the lead time reaches beyond the known actuals
+    lead_actual: Decimal | None
     unknown_availability: bool
 
 
@@ -51,22 +51,30 @@ def case(
     """None when there is not enough history before ``reference`` (N weeks) or after (26), or the
     product had no history at all before it (nothing to base a forecast on)."""
     before = [w for w in history if w.week < reference]
-    after = [w for w in history if reference <= w.week < reference + timedelta(weeks=max(HORIZONS))]
-    if len(before) < n or len(after) < max(HORIZONS):
+    span = max(max(HORIZONS), lead_weeks)
+    after = [w for w in history if reference <= w.week < reference + timedelta(weeks=span)]
+    # N weeks of history count from where the pair's history starts (D-70), not from the first
+    # week asked for.
+    start = fc.history_start(before, sales_start)
+    if start is None:
+        return None  # no history before the reference date: no base forecast to check
+    if sum(1 for w in before if w.week >= start - timedelta(days=start.weekday())) < n:
+        return None
+    if len(after) < max(HORIZONS):
         return None
     result = fc.forecast(
         fc.Inputs(
             history=before,
             plan=None,
             first_week=reference,
-            weeks=max(max(HORIZONS), lead_weeks),
+            weeks=span,
             history_weeks=n,
             blend_weeks=1,
             sales_start=sales_start,
         )
     )
     if result.h is None:
-        return None  # no history before the reference date: no base forecast to check
+        return None
     forecast = [w.forecast for w in result.weeks]
     actual = [w.regular for w in after]
     last = [w.regular for w in before[-NAIVE_WEEKS:]]
@@ -75,7 +83,7 @@ def case(
         w.availability is Availability.UNKNOWN and w.regular == 0 and w.one_off == 0
         for w in before[-n:]
     )
-    lead = min(lead_weeks, max(HORIZONS))
+    known = len(after) >= lead_weeks
     return Case(
         key,
         group,
@@ -83,9 +91,9 @@ def case(
         {h: sum(forecast[:h], ZERO) for h in HORIZONS},
         {h: naive_week * h for h in HORIZONS},
         {h: sum(actual[:h], ZERO) for h in HORIZONS},
-        lead,
-        sum(forecast[:lead], ZERO),
-        sum(actual[:lead], ZERO),
+        lead_weeks,
+        sum(forecast[:lead_weeks], ZERO) if known else None,
+        sum(actual[:lead_weeks], ZERO) if known else None,
         unknown,
     )
 
@@ -121,9 +129,14 @@ class UnderForecast:
 
 
 def under_forecast(cases: Sequence[Case]) -> UnderForecast:
-    short = [c for c in cases if c.lead_forecast < c.lead_actual]
-    actual = sum((c.lead_actual for c in cases), ZERO)
-    units = sum((c.lead_actual - c.lead_forecast for c in short), ZERO)
+    """Over the cases whose whole lead time has known actuals."""
+    cases = [c for c in cases if c.lead_forecast is not None and c.lead_actual is not None]
+    short = [c for c in cases if c.lead_forecast < c.lead_actual]  # type: ignore[operator]
+    actual = sum((c.lead_actual for c in cases if c.lead_actual is not None), ZERO)
+    units = sum(
+        (c.lead_actual - c.lead_forecast for c in short),  # type: ignore[operator]
+        ZERO,
+    )
     return UnderForecast(
         len(cases),
         Decimal(len(short)) / len(cases) if cases else None,

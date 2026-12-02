@@ -72,6 +72,7 @@ class PairInputs:
     container_volume: Decimal | None
     package_volume: Decimal | None
     stale: bool = False
+    similar_tolerance: Decimal = nd.DEFAULT_SIMILAR_TOLERANCE
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,8 @@ class PairResult:
 def _plain(value: Any) -> Any:
     """Canonical JSON form: Decimal and date as text, tuples as lists, keys sorted by json."""
     if isinstance(value, Decimal):
-        return format(value.normalize(), "f") if value == value.to_integral() else str(value)
+        # Equal quantities are one text: 1.50 and 1.5, -0 and 0 (SP06).
+        return "0" if value == 0 else format(value.normalize(), "f")
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, dict):
@@ -147,7 +149,7 @@ def compute(inputs: PairInputs) -> PairResult:
     def day(index: int | None) -> date | None:
         return None if index is None else first + timedelta(weeks=index)
 
-    rules = {"stock_basis", "demand_types", "q32_e", "q32_f", "q32_order"}
+    rules = {"stock_basis", "demand_types"}
     flags: list[str] = []
     forecast = fc.forecast(inputs.forecast)
     if forecast.no_history:
@@ -162,13 +164,21 @@ def compute(inputs: PairInputs) -> PairResult:
             tuple(int(x) for x in key.split(":")): parts  # type: ignore[misc]
             for key, parts in inputs.manual_allocations.items()
         },
+        inputs.similar_tolerance,
     )
     if inputs.links:
         rules.add("reserving_docs")
     need_by_week = [ZERO] * horizon
     for state in needs.needs:
         index = (state.need.week - first).days // 7
-        if 0 <= index < horizon:
+        if index < 0 and state.rest > 0:
+            # A need of a past week not yet extinguished: carried into the first week when the
+            # rule says "deferred", gone when "lost" (Q-32-E, D-52); either way the rule is used.
+            rules.add("q32_e")
+            flags.append("overdue_need")
+            if inputs.rule_need == pj.Shortfall.DEFERRED.value:
+                need_by_week[0] += state.rest
+        elif 0 <= index < horizon:
             need_by_week[index] += state.rest
         if state.ambiguous:
             flags.append("ambiguous_shipment")
@@ -186,6 +196,8 @@ def compute(inputs: PairInputs) -> PairResult:
     incomplete: list[str] = []
     if inputs.physical is None:
         incomplete.append("no_stock")
+    if inputs.package_volume is None:
+        incomplete.append("no_package")  # SP07: whatever the quantity
     opening = (
         planning_stock(inputs.physical, inputs.reserved, inputs.stock_basis)
         if inputs.physical is not None
@@ -203,6 +215,23 @@ def compute(inputs: PairInputs) -> PairResult:
     balances = pj.project(
         opening, weeks, pj.Shortfall(inputs.rule_need), pj.Shortfall(inputs.rule_forecast)
     )
+    for t, b in enumerate(balances):
+        if b.unserved_need > 0:
+            rules.add("q32_e")
+        if b.unserved_forecast > 0:
+            rules.add("q32_f")
+        # The order of service matters only when kinds compete in a week with a shortfall.
+        competing = sum(
+            1
+            for present in (
+                (balances[t - 1].backlog if t else max(ZERO, -opening)) > 0,
+                weeks[t].need + (balances[t - 1].deferred_need if t else ZERO) > 0,
+                weeks[t].forecast + (balances[t - 1].deferred_forecast if t else ZERO) > 0,
+            )
+            if present
+        )
+        if competing > 1 and (b.unserved_need > 0 or b.unserved_forecast > 0):
+            rules.add("q32_order")
     found = pj.risk(weeks, balances, reserves)
     if found.week is not None:
         flags.append("risk")
@@ -222,17 +251,26 @@ def compute(inputs: PairInputs) -> PairResult:
     deficit = pj.unavoidable(balances, a_min if a_min is not None else 0, found.week)
     if deficit.missed_deadline:
         flags.append("missed_deadline")
-    result = rec.recommend(
-        opening,
-        [b.balance for b in balances],
-        receipts,
-        demand,
-        reserves,
-        a_min,
-        inputs.window,
-        inputs.moq,
-        inputs.multiple,
-        inputs.phase_out,
+    if inputs.physical is None:
+        # No stock read: I_0 is unknown, not zero (D-61); nothing that depends on it is shown.
+        found = pj.Risk(None, None, ZERO, ZERO, 0, ())
+        deficit = pj.Unavoidable(ZERO, None, None, False)
+        flags = [f for f in flags if f not in ("risk", "late_receipt", "missed_deadline")]
+    result = (
+        rec.recommend(
+            opening,
+            [b.balance for b in balances],
+            receipts,
+            demand,
+            reserves,
+            a_min,
+            inputs.window,
+            inputs.moq,
+            inputs.multiple,
+            inputs.phase_out,
+        )
+        if inputs.physical is not None
+        else rec.Recommendation(None, ZERO, ZERO, ZERO, (), (rec.Step("no_stock"),))
     )
     if result.quantity > 0:
         rules.add("moq_multiple")
@@ -259,6 +297,8 @@ def compute(inputs: PairInputs) -> PairResult:
             estimate = cost_domain.estimate(
                 result.quantity, inputs.own_price, inputs.erply_price, inputs.eur_rates, freight
             )
+            if estimate.price_source == "erply":
+                rules.add("erply_price_currency")  # Erply's price has no currency (D-70)
             cost_view = _plain(asdict(estimate))
     if inputs.stale:
         flags.append("stale")

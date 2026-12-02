@@ -17,9 +17,11 @@ from typing import Final
 from sqlalchemy.orm import Session
 
 from app.core import i18n, settings_store
+from app.modules.supply_planner.domain import needs as needs_domain
 from app.modules.supply_planner.domain import quality as domain
+from app.modules.supply_planner.domain.cost import arrival_week
 from app.modules.supply_planner.domain.demand import week_of
-from app.modules.supply_planner.services import demand, reference, sku, supply
+from app.modules.supply_planner.services import demand, needs, reference, sku, supply
 
 HISTORY_YEARS: Final = 3
 DEFAULT_LEAD_WEEKS: Final = 13
@@ -28,6 +30,7 @@ LANGUAGE: Final = "ru"  # the report is for the owner (AGENTS.md)
 
 def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
     n = int(settings_store.current(db, "supply_planner.history_weeks"))
+    basis = str(settings_store.current(db, "supply_planner.stock_basis"))
     last_reference = week_of(today) - timedelta(weeks=max(domain.HORIZONS))
     references = [last_reference - timedelta(weeks=step * k) for k in range(dates)]
     first = week_of(today) - timedelta(weeks=52 * HISTORY_YEARS)
@@ -44,12 +47,23 @@ def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
             "—",
         )
         for warehouse in sku.planning_warehouses(db):
+            # The same split of linked sales as the working forecast (D-18, D-50).
+            raw = needs.inputs(db, product, warehouse)
+            linked = needs_domain.needs_state(
+                raw.needs,
+                raw.links,
+                raw.reserves,
+                raw.shipments,
+                basis,
+                {tuple(int(x) for x in k.split(":")): v for k, v in raw.manual.items()},  # type: ignore[misc]
+            ).one_off
             history = demand.history(
-                db, product, warehouse, first, week_of(today) - timedelta(weeks=1)
+                db, product, warehouse, first, week_of(today) - timedelta(weeks=1), linked
             )
             arrival = supply.earliest_arrival(db, product.id, warehouse.id, today)
+            # The same "from the next Monday" rule as a_min of the working run (D-70).
             lead = (
-                max(1, (week_of(arrival.day) - week_of(today)).days // 7 + 1)
+                max(1, arrival_week(arrival.day, week_of(today)))
                 if arrival.day is not None
                 else DEFAULT_LEAD_WEEKS
             )

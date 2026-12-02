@@ -129,6 +129,7 @@ def incoming(
     warehouse: catalog_read.WarehouseFacts,
     first_week: date,
     horizon: int,
+    as_of: date | None = None,
 ) -> list[domain.Incoming]:
     orders: list[domain.OrderLine] = []
     receipts: list[domain.ReceivingLine] = []
@@ -151,7 +152,7 @@ def incoming(
     manual = [
         (m.day, m.quantity) for m in current_inbounds(db, product.id, warehouse.id) if m.active
     ]
-    return domain.place(orders, receipts, manual, first_week, horizon)
+    return domain.place(orders, receipts, manual, first_week, horizon, as_of)
 
 
 @dataclass(frozen=True)

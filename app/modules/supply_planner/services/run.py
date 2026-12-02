@@ -67,6 +67,7 @@ SETTING_KEYS: Final = (
     "supply_planner.blend_weeks",
     "supply_planner.order_window_weeks",
     "supply_planner.default_container_type",
+    "supply_planner.similar_reserve_pct",
 )
 STALE_SETTINGS: Final = {
     "stock": "integrations.erply.stale_stock_minutes",
@@ -178,7 +179,7 @@ def gather(
         reserve_lines=raw_needs.reserves,
         shipments=raw_needs.shipments,
         manual_allocations=raw_needs.manual,
-        incoming=supply.incoming(db, product, warehouse, ctx.first_week, HORIZON),
+        incoming=supply.incoming(db, product, warehouse, ctx.first_week, HORIZON, ctx.as_of),
         reserve_kind=in_warehouse.reserve_kind if in_warehouse else None,
         reserve_value=in_warehouse.reserve_value if in_warehouse else None,
         moq=order.moq,
@@ -199,6 +200,7 @@ def gather(
         container_volume=ctx.container_volume,
         package_volume=params.pack_volume_m3 if params is not None else None,
         stale=ctx.stale,
+        similar_tolerance=Decimal(int(ctx.settings["supply_planner.similar_reserve_pct"])) / 100,
     )
 
 

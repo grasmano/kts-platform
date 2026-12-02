@@ -167,10 +167,11 @@ def forecast(inputs: Inputs) -> Forecast:
         seasonality, s_source = (found, "history") if found is not None else ((ONE,) * 12, "none")
     if h is None:
         w, w_source = ZERO, "no_history"
+    elif inputs.plan is None:
+        # Nothing to blend with: a manual w would cut the forecast for no reason (D-70).
+        w, w_source = ONE, "no_plan"
     elif inputs.manual_w is not None:
         w, w_source = inputs.manual_w, "manual"
-    elif inputs.plan is None:
-        w, w_source = ONE, "no_plan"
     else:
         w, w_source = min(ONE, Decimal(available) / inputs.blend_weeks), "rule"
     growth = inputs.growth_pct or ZERO
