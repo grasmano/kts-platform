@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy.orm import Session
 
-from app.core.auth.deps import DB, AuthContext, Forbidden, Write, require
+from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import SUPPLY_PLANNER_ADMIN, SUPPLY_PLANNER_FINANCIALS
 from app.core.errors import AppError
 from app.core.files import MAX_UPLOAD_BYTES
@@ -23,6 +23,7 @@ from app.modules.supply_planner.models import FactoryVersion
 from app.modules.supply_planner.services import logistics, recalc
 from app.modules.supply_planner.services import sku as service
 from app.modules.supply_planner.services.versioning import current_version
+from app.modules.supply_planner.web.rates import FinancialAdmin
 from app.modules.supply_planner.web.reference import (
     _OriginFields,
     business_today,
@@ -245,14 +246,12 @@ def save_price(
     request: Request,
     db: DB,
     _w: Write,
-    auth: Annotated[AuthContext, Depends(require(SUPPLY_PLANNER_FINANCIALS))],
+    auth: FinancialAdmin,
     product_id: ProductId,
     data: Annotated[PriceForm, Form()],
 ) -> Response:
     # One access rule per route (S01): financials; the price is a parameter of the module's
-    # administration, so the administrator's permission is required as well, journalled alike.
-    if not auth.has(SUPPLY_PLANNER_ADMIN):
-        raise Forbidden(SUPPLY_PLANNER_ADMIN, auth.actor(request))
+    # administration, so the administrator's permission is required as well (FinancialAdmin).
     origin = origin_of(data)
     if origin is None:
         return product_page(

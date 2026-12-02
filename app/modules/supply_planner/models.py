@@ -302,3 +302,75 @@ class SkuWarehouseVersion(_Version, Base):
     growth_pct: Mapped[Decimal | None] = mapped_column(StrictNumeric(8, 3), nullable=True)
     seasonality: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     blend_weight: Mapped[Decimal | None] = mapped_column(StrictNumeric(5, 4), nullable=True)
+
+
+class FreightRate(_Entity, Base):
+    __tablename__ = "freight_rate"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class FreightRateVersion(_Version, Base):
+    """A freight rate of a route x container type over a period, both ends included, an open end
+    until further notice (SUP-17, D-68, Q-34). Financial: shown and changed only with
+    ``financials``; the journal never holds the amount. Current active periods of one route and
+    container type never overlap."""
+
+    __tablename__ = "freight_rate_version"
+    __table_args__ = (_current_index("freight_rate_version", "freight_rate_id"), {"schema": SCHEMA})
+
+    freight_rate_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.freight_rate.id"), index=True
+    )
+    route_id: Mapped[int] = mapped_column(BigInteger, ForeignKey(f"{SCHEMA}.route.id"))
+    container_type_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.container_type.id")
+    )
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(StrictNumeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3))
+    includes: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean)
+
+
+class HoldingRate(_Entity, Base):
+    """The one holding (capital) rate of the module."""
+
+    __tablename__ = "holding_rate"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class HoldingRateVersion(_Version, Base):
+    """Holding cost in % a year of the stock value, for comparing variants (SUP-18, Q-36)."""
+
+    __tablename__ = "holding_rate_version"
+    __table_args__ = (_current_index("holding_rate_version", "holding_rate_id"), {"schema": SCHEMA})
+
+    holding_rate_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.holding_rate.id"), index=True
+    )
+    percent_a_year: Mapped[Decimal] = mapped_column(StrictNumeric(7, 3))
+
+
+class ExchangeRate(_Entity, Base):
+    """A currency whose cost is also shown in EUR (D-51)."""
+
+    __tablename__ = "exchange_rate"
+    __table_args__ = (UniqueConstraint("currency"), {"schema": SCHEMA})
+
+    currency: Mapped[str] = mapped_column(String(3))
+
+
+class ExchangeRateVersion(_Version, Base):
+    """EUR for one unit of the currency, as set by the administrator (D-51)."""
+
+    __tablename__ = "exchange_rate_version"
+    __table_args__ = (
+        _current_index("exchange_rate_version", "exchange_rate_id"),
+        {"schema": SCHEMA},
+    )
+
+    exchange_rate_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.exchange_rate.id"), index=True
+    )
+    eur_per_unit: Mapped[Decimal] = mapped_column(StrictNumeric(18, 8))
