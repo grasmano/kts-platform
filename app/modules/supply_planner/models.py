@@ -19,6 +19,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -227,3 +228,77 @@ class RecalcRequest(Base):
     requested_by_login: Mapped[str] = mapped_column(String(64))
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     done_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class Sku(_Entity, Base):
+    """A product of the catalogue as planned (SUP-02): one per product."""
+
+    __tablename__ = "sku"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT"), unique=True
+    )
+
+
+class SkuVersion(_Version, Base):
+    """Planning parameters of a product (SUP-02, Q-24, Q-27); ``None`` — no data, nothing is
+    substituted. The price is financial: shown and changed only with ``financials``."""
+
+    __tablename__ = "sku_version"
+    __table_args__ = (_current_index("sku_version", "sku_id"), {"schema": SCHEMA})
+
+    sku_id: Mapped[int] = mapped_column(BigInteger, ForeignKey(f"{SCHEMA}.sku.id"), index=True)
+    factory_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.factory.id"), nullable=True
+    )
+    purchase_price: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    moq: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    order_multiple: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    pack_volume_m3: Mapped[Decimal | None] = mapped_column(StrictNumeric(12, 6), nullable=True)
+    pack_weight_kg: Mapped[Decimal | None] = mapped_column(StrictNumeric(12, 3), nullable=True)
+    analog_product_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT"), nullable=True
+    )
+    analog_coefficient: Mapped[Decimal | None] = mapped_column(StrictNumeric(8, 4), nullable=True)
+    lifecycle: Mapped[str] = mapped_column(String(16))
+
+
+class SkuWarehouse(_Entity, Base):
+    """A product in a planning warehouse: the key of the parameters of that pair."""
+
+    __tablename__ = "sku_warehouse"
+    __table_args__ = (
+        UniqueConstraint("product_id", "warehouse_id"),
+        {"schema": SCHEMA},
+    )
+
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+
+
+class SkuWarehouseVersion(_Version, Base):
+    """Parameters of a product in a warehouse (SUP-02, SUP-07, SUP-11, D-13, D-14): sales start,
+    minimum reserve in units or weeks of cover, growth in % a year, manual monthly seasonality
+    (12 coefficients as text, January first) and a manual weight ``w``; ``None`` — not set."""
+
+    __tablename__ = "sku_warehouse_version"
+    __table_args__ = (
+        _current_index("sku_warehouse_version", "sku_warehouse_id"),
+        {"schema": SCHEMA},
+    )
+
+    sku_warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.sku_warehouse.id"), index=True
+    )
+    sales_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    reserve_kind: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    reserve_value: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    growth_pct: Mapped[Decimal | None] = mapped_column(StrictNumeric(8, 3), nullable=True)
+    seasonality: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    blend_weight: Mapped[Decimal | None] = mapped_column(StrictNumeric(5, 4), nullable=True)

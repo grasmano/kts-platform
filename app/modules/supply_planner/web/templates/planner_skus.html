@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf, messages with context %}
+{% from "_sp_macros.html" import origin_fields, no_data with context %}
+{% set active = "/admin/settings" %}
+{% block content %}
+<h1 class="content__title">{{ t("supply_planner.ui.skus.title") }}</h1>
+{{ messages(error=error, notice=notice) }}
+<p class="muted">{{ t("supply_planner.ui.skus.intro") }}</p>
+{% if pending %}<div class="alert alert-info" role="status">{{ t("supply_planner.ui.recalc_pending", count=pending | length) }}</div>{% endif %}
+{% if result %}
+<p>{{ t("supply_planner.ui.import_counts", rows=result.rows, saved=result.saved, unchanged=result.unchanged) }}</p>
+{% if result.errors %}
+<table class="table table-sm"><thead><tr><th>{{ t("supply_planner.ui.import_row") }}</th><th>{{ t("supply_planner.ui.import_problem") }}</th></tr></thead>
+  <tbody>{% for number, problem in result.errors[:200] %}<tr><td>{{ number }}</td><td>{{ t("supply_planner.ui.import." ~ problem) }}</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+{% endif %}
+
+<section class="mb-4" aria-labelledby="skus-list">
+  <h2 class="h5" id="skus-list">{{ t("supply_planner.ui.skus.list") }}</h2>
+  {% if products %}
+  <table class="table table-sm">
+    <thead><tr><th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.dq.name") }}</th><th>{{ t("supply_planner.ui.factory") }}</th><th>{{ t("supply_planner.ui.moq") }}</th><th>{{ t("supply_planner.ui.order_multiple") }}</th><th>{{ t("supply_planner.ui.pack_volume_m3") }}</th><th>{{ t("supply_planner.ui.lifecycle") }}</th></tr></thead>
+    <tbody>
+      {% for p in products %}{% set r = params.get(p.id) %}
+      <tr>
+        <td><a href="/supply-planner/admin/skus/{{ p.id }}">{{ p.code or ("#" ~ p.external_id) }}</a></td>
+        <td>{{ p.name }}</td>
+        <td>{% if r and r.factory_id %}{{ factory_names.get(r.factory_id, "#" ~ r.factory_id) }}{% else %}{{ no_data() }}{% endif %}</td>
+        <td>{{ r.moq | plain if r and r.moq is not none else "—" }}</td>
+        <td>{{ r.order_multiple | plain if r and r.order_multiple is not none else "—" }}</td>
+        <td>{{ r.pack_volume_m3 | plain if r and r.pack_volume_m3 is not none else "—" }}</td>
+        <td>{{ t("supply_planner.ui.lifecycle." ~ (r.lifecycle if r else "active")) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ t("supply_planner.ui.skus.none") }}</p>
+  {% endif %}
+</section>
+
+<section class="mb-4" aria-labelledby="skus-import">
+  <h2 class="h5" id="skus-import">{{ t("supply_planner.ui.skus.import") }}</h2>
+  <p class="muted">{{ t("supply_planner.ui.skus.import_intro") }}</p>
+  <form method="post" action="/supply-planner/admin/skus/import" enctype="multipart/form-data" class="row g-2">
+    {{ csrf() }}
+    <div class="col-md-3"><input class="form-control form-control-sm" type="file" name="workbook" accept=".xlsx" required aria-label="{{ t('supply_planner.ui.skus.import') }}"></div>
+    {{ origin_fields(origins, today) }}
+    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("supply_planner.ui.import_button") }}</button></div>
+  </form>
+</section>
+{% endblock %}

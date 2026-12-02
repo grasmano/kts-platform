@@ -40,6 +40,18 @@ _environment = Environment(
     autoescape=True,
 )
 _environment.filters.update(pages.TEMPLATES.env.filters)
+
+
+def plain(value: object) -> object:
+    """A stored quantity without its trailing zeros (100.000000 -> 100), never in exponent form;
+    anything else as it is."""
+    if isinstance(value, Decimal):
+        text = format(value.normalize(), "f")
+        return text
+    return value
+
+
+_environment.filters["plain"] = plain
 TEMPLATES: Final = Jinja2Templates(env=_environment)
 
 router = APIRouter(prefix="/supply-planner/admin")

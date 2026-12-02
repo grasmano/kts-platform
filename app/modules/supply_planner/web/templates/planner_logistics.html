@@ -22,8 +22,8 @@
     </select>
   </div>
   <div class="col-md-2"><input class="form-control form-control-sm" name="name" minlength="2" maxlength="128" required value="{{ f.name if f else '' }}" placeholder="{{ t('supply_planner.ui.factory_name') }}" aria-label="{{ t('supply_planner.ui.factory_name') }}"></div>
-  <div class="col-md-1"><input class="form-control form-control-sm" name="default_moq" inputmode="decimal" value="{{ f.default_moq if f and f.default_moq is not none else '' }}" placeholder="{{ t('supply_planner.ui.default_moq') }}" aria-label="{{ t('supply_planner.ui.default_moq') }}" title="{{ t('supply_planner.ui.default_moq') }}"></div>
-  <div class="col-md-1"><input class="form-control form-control-sm" name="default_multiple" inputmode="decimal" value="{{ f.default_multiple if f and f.default_multiple is not none else '' }}" placeholder="{{ t('supply_planner.ui.default_multiple') }}" aria-label="{{ t('supply_planner.ui.default_multiple') }}" title="{{ t('supply_planner.ui.default_multiple') }}"></div>
+  <div class="col-md-1"><input class="form-control form-control-sm" name="default_moq" inputmode="decimal" value="{{ f.default_moq | plain if f and f.default_moq is not none else '' }}" placeholder="{{ t('supply_planner.ui.default_moq') }}" aria-label="{{ t('supply_planner.ui.default_moq') }}" title="{{ t('supply_planner.ui.default_moq') }}"></div>
+  <div class="col-md-1"><input class="form-control form-control-sm" name="default_multiple" inputmode="decimal" value="{{ f.default_multiple | plain if f and f.default_multiple is not none else '' }}" placeholder="{{ t('supply_planner.ui.default_multiple') }}" aria-label="{{ t('supply_planner.ui.default_multiple') }}" title="{{ t('supply_planner.ui.default_multiple') }}"></div>
   <div class="col-md-1 form-check ms-2">
     <input class="form-check-input" type="checkbox" name="active" value="true" id="factory-active-{{ f.factory_id if f else 'new' }}"{% if not f or f.active %} checked{% endif %}>
     <label class="form-check-label" for="factory-active-{{ f.factory_id if f else 'new' }}">{{ t("supply_planner.ui.active") }}</label>
@@ -158,7 +158,7 @@
   <details><summary>{{ t("supply_planner.ui.history") }}</summary>
     <table class="table table-sm">
       <thead><tr><th>{{ t("supply_planner.ui.factory_name") }}</th><th>{{ t("supply_planner.ui.default_moq") }}</th><th>{{ t("supply_planner.ui.default_multiple") }}</th><th>{{ t("supply_planner.ui.origin") }}</th><th>{{ t("supply_planner.ui.reason") }}</th><th>{{ t("supply_planner.ui.valid_from") }}</th><th>{{ t("supply_planner.ui.valid_to") }}</th><th>{{ t("supply_planner.ui.author") }}</th></tr></thead>
-      <tbody>{% for v in factory_history %}<tr><td>{{ v.name }}</td><td>{{ v.default_moq if v.default_moq is not none else "—" }}</td><td>{{ v.default_multiple if v.default_multiple is not none else "—" }}</td><td>{{ t("supply_planner.ui.origin." ~ v.origin) }}</td><td>{{ v.reason }}</td><td>{{ v.valid_from | dt }}</td><td>{% if v.valid_to %}{{ v.valid_to | dt }}{% endif %}</td><td>{{ v.created_by_login }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for v in factory_history %}<tr><td>{{ v.name }}</td><td>{{ v.default_moq | plain if v.default_moq is not none else "—" }}</td><td>{{ v.default_multiple | plain if v.default_multiple is not none else "—" }}</td><td>{{ t("supply_planner.ui.origin." ~ v.origin) }}</td><td>{{ v.reason }}</td><td>{{ v.valid_from | dt }}</td><td>{% if v.valid_to %}{{ v.valid_to | dt }}{% endif %}</td><td>{{ v.created_by_login }}</td></tr>{% endfor %}</tbody>
     </table>
   </details>
   {% endif %}

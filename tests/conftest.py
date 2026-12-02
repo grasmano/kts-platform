@@ -119,6 +119,8 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
                 "supply_planner.factory_version, supply_planner.factory_calendar_version, "
                 "supply_planner.port, supply_planner.port_version, supply_planner.route, "
                 "supply_planner.route_version, supply_planner.recalc_request, "
+                "supply_planner.sku, supply_planner.sku_version, supply_planner.sku_warehouse, "
+                "supply_planner.sku_warehouse_version, "
                 "erply.raw_record, erply.sync_run, "
                 "erply.sync_error, erply.dataset_freshness, erply.stock_state, "
                 "erply.stock_history, "

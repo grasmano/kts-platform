@@ -35,9 +35,10 @@ def suppliers(db: Session) -> list[Named]:
 
 @dataclass(frozen=True)
 class ProductFacts:
-    """What data quality needs of a product (CAT-06). The purchase price only as present or not:
-    its value stays behind ``*.financials`` (SECURITY_BASELINE §5)."""
+    """What data quality and planning parameters need of a product (CAT-06, SUP-02). The purchase
+    price only as present or not: its value stays behind ``*.financials`` (SECURITY_BASELINE §5)."""
 
+    id: int
     external_id: int
     code: str | None
     name: str
@@ -70,6 +71,7 @@ def products_of(db: Session, brand_ids: set[int], supplier_ids: set[int]) -> lis
     ).all()
     return [
         ProductFacts(
+            id=r.id,
             external_id=r.external_id,
             code=r.code,
             name=r.name,

@@ -12,6 +12,7 @@ CATALOG_DIR: Final = Path(__file__).resolve().parent / "i18n"
 PREFIX: Final = "supply_planner."
 REFERENCE_PATH: Final = "/supply-planner/admin/reference"
 LOGISTICS_PATH: Final = "/supply-planner/admin/logistics"
+SKUS_PATH: Final = "/supply-planner/admin/skus"
 # The catalog's screen of warehouses and document types, administered with the module (D-62).
 CATALOG_REFERENCE_PATH: Final = "/catalog/reference"
 DATA_QUALITY_PATH: Final = "/supply-planner/data-quality"
@@ -21,13 +22,19 @@ def register() -> None:
     from app.core import i18n
     from app.core.audit import journal
     from app.core.auth.permissions import SUPPLY_PLANNER_ADMIN
-    from app.core.settings_store import SettingsLink, SettingsSection, register_section
-    from app.modules.supply_planner.services import logistics
+    from app.core.settings_store import (
+        SettingsLink,
+        SettingsSection,
+        register_section,
+        register_settings,
+    )
+    from app.modules.supply_planner.services import logistics, sku
     from app.modules.supply_planner.services.reference import DETAIL_KEYS, MODULE
 
     i18n.register_catalog(PREFIX, CATALOG_DIR)
     journal.register_detail_keys(MODULE, DETAIL_KEYS)
     journal.register_detail_keys(MODULE, logistics.DETAIL_KEYS)
+    journal.register_detail_keys(MODULE, sku.DETAIL_KEYS)
     register_section(
         SettingsSection(
             key="supply_planner",
@@ -47,6 +54,11 @@ def register() -> None:
                     SUPPLY_PLANNER_ADMIN,
                 ),
                 SettingsLink(
+                    SKUS_PATH,
+                    "supply_planner.ui.settings.skus_link",
+                    SUPPLY_PLANNER_ADMIN,
+                ),
+                SettingsLink(
                     CATALOG_REFERENCE_PATH,
                     "catalog.ui.settings.reference_link",
                     SUPPLY_PLANNER_ADMIN,
@@ -62,3 +74,4 @@ def register() -> None:
             ),
         )
     )
+    register_settings(sku.setting_definitions())
