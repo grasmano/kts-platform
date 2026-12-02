@@ -15,6 +15,8 @@
   stored integration password with it (D-64, SECURITY §6).
 - ``erply-sample-check`` — compare stock, reserve and open order rows with Erply, read only;
   prints counts only (E06).
+- ``sp-forecast-quality [--dates N] [--step W] [--out file]`` — the forecast quality report of
+  Supply Planner (SUP-16, D-50).
 
 A failing command exits with code 1 and logs through ``SafeFormatter``: exception text, which
 may carry a host or a URL, is never printed.
@@ -340,6 +342,26 @@ def erply_sample_check(rest: list[str]) -> int:
         return 1
 
 
+def sp_forecast_quality(rest: list[str]) -> int:
+    """SUP-16, D-50: the forecast quality report of Supply Planner."""
+    from app.modules.supply_planner.services import quality
+    from app.modules.supply_planner.services.run import business_today
+
+    configure_logging()
+    settings = get_settings()
+    engine = create_db_engine(settings, "worker")
+    try:
+        factory = create_session_factory(engine)
+        return quality.main(rest, factory, business_today())
+    except SystemExit:
+        raise
+    except Exception as exc:
+        logger.error("cli.command_failed", exc_info=exc)
+        return 1
+    finally:
+        engine.dispose()
+
+
 # The error codes and texts of modules and integrations (D-06: the core imports no module).
 logistics_audit.register()
 erply.register()
@@ -349,6 +371,7 @@ MODULE_COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "la-tariffs": lambda rest: tariff_cli.main(rest),
     "la-rates": lambda rest: rates_cli.main(rest),
     "erply-sample-check": erply_sample_check,
+    "sp-forecast-quality": sp_forecast_quality,
 }
 
 
@@ -376,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "erply-sample-check", help="compare stock and open orders with Erply, print counts (E06)"
     )
+    commands.add_parser("sp-forecast-quality", help="forecast quality report of Supply Planner")
     args = parser.parse_args(arguments)
 
     configure_logging()
