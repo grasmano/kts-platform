@@ -1,0 +1,228 @@
+"""Confirmed needs without double counting (ARCHITECTURE §9.2 e; SUP-08a, D-18, SP08).
+
+A confirmed need ``E`` (a chain launch, a project, a large order) is a quantity in a week. When it
+appears in Erply the user links it to a concrete line: a reserving line (``reserveGoods``) or a
+sale. A link holds quantities, not a state:
+
+- ``shipped`` — what shipping lines brought against the linked line. Every shipping line is
+  allocated ONCE among the reserving lines of the same product in ALL its base documents, each no
+  more than what is still open on it; shipping lines go by date, document id, stableRowID. When
+  there are several candidates and less was shipped than they hold, the allocation is ambiguous:
+  a draft order is used — unlinked lines first, then linked ones from the latest need week, then
+  document id and stableRowID — and the links are flagged "ambiguous shipment" until the user
+  allocates by hand (a manual allocation replaces the draft). A linked sale is shipped in full.
+- ``reserved`` = min(link - shipped, the line's current reserve) while the reserve is active.
+- ``dropped`` = link - shipped - reserved: it extinguishes nothing.
+
+Extinguished by a link depends on the stock basis (D-16): available — shipped + reserved (the
+reserve is already out of ``I_0``); physical — shipped (an open reserve did not lower ``I_0``).
+``E_rest = max(0, E - Σ extinguished)``. Quantities of shipping lines allocated to linked lines are
+one-off: they never enter ``H``. A need with no link while an unlinked active reserving line of
+the same product and warehouse holds at least half of it is flagged "possible double count".
+"""
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Final
+
+ZERO: Final = Decimal(0)
+SIMILAR_SHARE: Final = Decimal("0.5")
+
+LineRef = tuple[int, int]  # (document id, stableRowID)
+
+
+@dataclass(frozen=True)
+class ReserveLine:
+    ref: LineRef
+    product: int
+    warehouse: int
+    quantity: Decimal  # the line's amount
+    active: bool  # the document still reserves (Q-04)
+
+
+@dataclass(frozen=True)
+class Shipment:
+    ref: LineRef
+    product: int
+    day: date
+    quantity: Decimal
+    base_documents: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class Link:
+    need: int
+    line: LineRef
+    quantity: Decimal
+    is_sale: bool = False  # linked to the sale itself
+
+
+@dataclass(frozen=True)
+class Need:
+    id: int
+    product: int
+    warehouse: int
+    week: date
+    quantity: Decimal
+
+
+@dataclass(frozen=True)
+class LinkState:
+    link: Link
+    shipped: Decimal
+    reserved: Decimal
+    dropped: Decimal
+    ambiguous: bool
+
+    def extinguished(self, basis: str) -> Decimal:
+        if basis == "available":
+            return self.shipped + self.reserved
+        if basis == "physical":
+            return self.shipped
+        raise ValueError(basis)
+
+
+@dataclass(frozen=True)
+class NeedState:
+    need: Need
+    links: tuple[LinkState, ...]
+    rest: Decimal
+    ambiguous: bool
+    possible_double_count: bool
+
+
+@dataclass(frozen=True)
+class Result:
+    needs: tuple[NeedState, ...]
+    allocations: Mapping[LineRef, tuple[tuple[LineRef, Decimal], ...]]  # shipment -> lines
+    one_off: Mapping[LineRef, Decimal] = field(default_factory=dict)  # shipment -> not in H
+
+
+def allocate(
+    reserves: Sequence[ReserveLine],
+    shipments: Sequence[Shipment],
+    links: Sequence[Link],
+    need_weeks: Mapping[int, date],
+    manual: Mapping[LineRef, Sequence[tuple[LineRef, Decimal]]],
+) -> tuple[
+    dict[LineRef, Decimal], dict[LineRef, tuple[tuple[LineRef, Decimal], ...]], set[LineRef]
+]:
+    """(shipped per reserving line, allocation per shipment, reserving lines touched by an
+    ambiguous draft allocation)."""
+    by_doc: dict[int, list[ReserveLine]] = {}
+    for line in reserves:
+        by_doc.setdefault(line.ref[0], []).append(line)
+    linked_week = {link.line: need_weeks[link.need] for link in links}
+    shipped: dict[LineRef, Decimal] = {line.ref: ZERO for line in reserves}
+    allocations: dict[LineRef, tuple[tuple[LineRef, Decimal], ...]] = {}
+    ambiguous: set[LineRef] = set()
+    for ship in sorted(shipments, key=lambda s: (s.day, s.ref[0], s.ref[1])):
+        candidates = [
+            line
+            for doc in sorted(set(ship.base_documents))
+            for line in by_doc.get(doc, [])
+            if line.product == ship.product and shipped[line.ref] < line.quantity
+        ]
+        if not candidates:
+            continue
+        if ship.ref in manual:
+            given = [(ref, qty) for ref, qty in manual[ship.ref] if qty > 0]
+            allowed = {line.ref: line.quantity - shipped[line.ref] for line in candidates}
+            if sum((q for _, q in given), ZERO) > ship.quantity or any(
+                ref not in allowed or qty > allowed[ref] for ref, qty in given
+            ):
+                raise ValueError("manual allocation")
+            for ref, qty in given:
+                shipped[ref] += qty
+            allocations[ship.ref] = tuple(given)
+            continue
+        room = sum((line.quantity - shipped[line.ref] for line in candidates), ZERO)
+        unclear = len(candidates) > 1 and ship.quantity < room
+        if unclear:
+            # Draft: unlinked first, then linked from the latest need week, then document and row.
+            candidates.sort(
+                key=lambda line: (
+                    line.ref in linked_week,
+                    -(linked_week[line.ref].toordinal()) if line.ref in linked_week else 0,
+                    line.ref[0],
+                    line.ref[1],
+                )
+            )
+            ambiguous.update(line.ref for line in candidates)
+        left = ship.quantity
+        given_list: list[tuple[LineRef, Decimal]] = []
+        for line in candidates:
+            take = min(left, line.quantity - shipped[line.ref])
+            if take > 0:
+                shipped[line.ref] += take
+                given_list.append((line.ref, take))
+                left -= take
+            if left == 0:
+                break
+        allocations[ship.ref] = tuple(given_list)
+    return shipped, allocations, ambiguous
+
+
+def needs_state(
+    needs: Iterable[Need],
+    links: Sequence[Link],
+    reserves: Sequence[ReserveLine],
+    shipments: Sequence[Shipment],
+    basis: str,
+    manual: Mapping[LineRef, Sequence[tuple[LineRef, Decimal]]] | None = None,
+) -> Result:
+    all_needs = list(needs)
+    weeks = {n.id: n.week for n in all_needs}
+    shipped, allocations, ambiguous = allocate(reserves, shipments, links, weeks, manual or {})
+    reserve_by_ref = {line.ref: line for line in reserves}
+    linked_refs = {link.line for link in links}
+    states: list[NeedState] = []
+    for need in all_needs:
+        own: list[LinkState] = []
+        for link in (x for x in links if x.need == need.id):
+            if link.is_sale:
+                done = link.quantity
+                held = ZERO
+            else:
+                line = reserve_by_ref.get(link.line)
+                done = min(link.quantity, shipped.get(link.line, ZERO))
+                current = line.quantity - shipped[link.line] if line and line.active else ZERO
+                held = max(ZERO, min(link.quantity - done, current))
+            own.append(
+                LinkState(
+                    link,
+                    done,
+                    held,
+                    link.quantity - done - held,
+                    link.line in ambiguous and link.line in reserve_by_ref,
+                )
+            )
+        extinguished = sum((s.extinguished(basis) for s in own), ZERO)
+        similar = not own and any(
+            line.ref not in linked_refs
+            and line.active
+            and line.product == need.product
+            and line.warehouse == need.warehouse
+            and line.quantity - shipped[line.ref] >= need.quantity * SIMILAR_SHARE
+            for line in reserves
+        )
+        states.append(
+            NeedState(
+                need,
+                tuple(own),
+                max(ZERO, need.quantity - extinguished),
+                any(s.ambiguous for s in own),
+                similar,
+            )
+        )
+    one_off: dict[LineRef, Decimal] = {}
+    for ship_ref, given in allocations.items():
+        linked = sum((qty for ref, qty in given if ref in linked_refs), ZERO)
+        if linked:
+            one_off[ship_ref] = linked
+    for link in links:
+        if link.is_sale:
+            one_off[link.line] = one_off.get(link.line, ZERO) + link.quantity
+    return Result(tuple(states), allocations, one_off)

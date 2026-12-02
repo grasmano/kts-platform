@@ -3,11 +3,13 @@
 The raw layer stays private to the integration. Each function returns plain values, not models.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.integrations.erply.models import SalesLine, StockHistory, StockState
@@ -109,3 +111,70 @@ def stock_now(db: Session, product_id: int, warehouse_id: int) -> StockRow | Non
     if row is None:
         return None
     return StockRow(row.changed_at, None, row.physical, row.reserved)
+
+
+@dataclass(frozen=True)
+class DocumentLineRow:
+    """A sales line with what D-18 needs: no customer data."""
+
+    document_id: int
+    stable_row_id: int
+    product_external_id: int | None
+    warehouse_external_id: int | None
+    doc_date: date | None
+    amount: Decimal
+    reserve_goods: bool
+    base_documents: tuple[int, ...]
+
+
+def _rows(db: Session, *conditions: Any) -> list[DocumentLineRow]:
+    rows = db.execute(
+        select(
+            SalesLine.document_id,
+            SalesLine.stable_row_id,
+            SalesLine.product_external_id,
+            SalesLine.warehouse_external_id,
+            SalesLine.doc_date,
+            SalesLine.amount,
+            SalesLine.reserve_goods,
+            SalesLine.base_documents,
+        )
+        .where(SalesLine.removed_at.is_(None), *conditions)
+        .order_by(SalesLine.document_id, SalesLine.stable_row_id)
+    ).all()
+    return [
+        DocumentLineRow(d, r, p, w, day, amount, bool(reserve), tuple(int(x) for x in bases or ()))
+        for d, r, p, w, day, amount, reserve, bases in rows
+    ]
+
+
+def sales_row(db: Session, document_id: int, stable_row_id: int) -> DocumentLineRow | None:
+    found = _rows(
+        db, SalesLine.document_id == document_id, SalesLine.stable_row_id == stable_row_id
+    )
+    return found[0] if found else None
+
+
+def reserving_rows(db: Session, product_external_id: int) -> list[DocumentLineRow]:
+    """Lines of reserving documents of a product (``reserveGoods``), still in their documents."""
+    return _rows(
+        db,
+        SalesLine.product_external_id == product_external_id,
+        SalesLine.reserve_goods.is_(True),
+    )
+
+
+def shipping_rows(
+    db: Session, product_external_id: int, base_documents: Iterable[int]
+) -> list[DocumentLineRow]:
+    """Lines of the product that name one of ``base_documents`` as their base document and do not
+    reserve themselves: the shipments of those reservations."""
+    wanted = sorted(set(base_documents))
+    if not wanted:
+        return []
+    return _rows(
+        db,
+        SalesLine.product_external_id == product_external_id,
+        SalesLine.reserve_goods.is_(False),
+        or_(*(SalesLine.base_documents.contains([doc]) for doc in wanted)),
+    )

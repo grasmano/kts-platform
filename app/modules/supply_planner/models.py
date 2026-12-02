@@ -483,3 +483,93 @@ class ForecastOverrideVersion(_Version, Base):
     kind: Mapped[str] = mapped_column(String(8))
     amount: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
     active: Mapped[bool] = mapped_column(Boolean)
+
+
+class ConfirmedNeed(_Entity, Base):
+    __tablename__ = "confirmed_need"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class ConfirmedNeedVersion(_Version, Base):
+    """A confirmed large need ``E`` (SUP-08a, D-18): product, warehouse, week, quantity, source."""
+
+    __tablename__ = "confirmed_need_version"
+    __table_args__ = (
+        _current_index("confirmed_need_version", "confirmed_need_id"),
+        {"schema": SCHEMA},
+    )
+
+    confirmed_need_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.confirmed_need.id"), index=True
+    )
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    week: Mapped[date] = mapped_column(Date)
+    quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    source: Mapped[str] = mapped_column(String(128))
+    active: Mapped[bool] = mapped_column(Boolean)
+
+
+class NeedLink(_Entity, Base):
+    __tablename__ = "need_link"
+    __table_args__ = ({"schema": SCHEMA},)
+
+
+class NeedLinkVersion(_Version, Base):
+    """A link of a need to one Erply line (D-18): the line's document and ``stableRowID`` and the
+    linked quantity; a line is linked to at most one need at a time."""
+
+    __tablename__ = "need_link_version"
+    __table_args__ = (
+        _current_index("need_link_version", "need_link_id"),
+        Index(
+            "uq_need_link_version_line",
+            "document_id",
+            "stable_row_id",
+            unique=True,
+            postgresql_where=text("valid_to IS NULL AND active"),
+        ),
+        {"schema": SCHEMA},
+    )
+
+    need_link_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.need_link.id"), index=True
+    )
+    confirmed_need_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.confirmed_need.id")
+    )
+    document_id: Mapped[int] = mapped_column(BigInteger)
+    stable_row_id: Mapped[int] = mapped_column(BigInteger)
+    quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    is_sale: Mapped[bool] = mapped_column(Boolean)
+    active: Mapped[bool] = mapped_column(Boolean)
+
+
+class Allocation(_Entity, Base):
+    """A shipping line of Erply allocated by hand among reserving lines (D-18)."""
+
+    __tablename__ = "allocation"
+    __table_args__ = (UniqueConstraint("document_id", "stable_row_id"), {"schema": SCHEMA})
+
+    document_id: Mapped[int] = mapped_column(BigInteger)
+    stable_row_id: Mapped[int] = mapped_column(BigInteger)
+
+
+class AllocationVersion(_Version, Base):
+    """``parts``: ``[{"document_id", "stable_row_id", "quantity"}]``; inactive — the draft again."""
+
+    __tablename__ = "allocation_version"
+    __table_args__ = (
+        _current_index("allocation_version", "allocation_id"),
+        {"schema": SCHEMA},
+    )
+
+    allocation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.allocation.id"), index=True
+    )
+    parts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    active: Mapped[bool] = mapped_column(Boolean)

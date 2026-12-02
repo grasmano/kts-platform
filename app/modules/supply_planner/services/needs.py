@@ -1,0 +1,397 @@
+"""Confirmed needs, their links to Erply lines and manual allocations (WP6 slice 7; SUP-08a, D-18,
+D-62): ``supply_planner.edit``. Versions with origin class, reason and author, journalled; each
+change queues the recalculation of its pair.
+
+Rules kept here, before the pure ``domain.needs`` calculates:
+
+- a link names a line of the same product and warehouse as the need; a reserving line is linked
+  as a reservation, any other line as the sale itself;
+- a line is linked to at most one need at a time (a reservation turning into a sale never makes a
+  second link: the sale is reached through the allocation of shipments, D-18);
+- a manual allocation of a shipping line names reserving lines of its base documents and gives
+  no more than the shipping line holds; checked again by the calculation.
+"""
+
+from collections.abc import Sequence
+from datetime import date
+from decimal import Decimal
+from typing import Final
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.catalog import read as catalog_read
+from app.core.audit.journal import Actor
+from app.core.origin import Origin
+from app.integrations.erply import read as erply_read
+from app.modules.supply_planner.domain import needs as domain
+from app.modules.supply_planner.models import (
+    Allocation,
+    AllocationVersion,
+    ConfirmedNeed,
+    ConfirmedNeedVersion,
+    NeedLink,
+    NeedLinkVersion,
+)
+from app.modules.supply_planner.services import plan, recalc, sku
+from app.modules.supply_planner.services.versioning import Outcome, current_version, save_version
+
+MAX_QUANTITY: Final = Decimal("1000000000")
+
+DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
+    "supply_planner.need_saved": (
+        "product_id",
+        "warehouse_id",
+        "week",
+        "quantity",
+        "source",
+        "active",
+        "origin",
+        "reason",
+        "created",
+    ),
+    "supply_planner.need_linked": (
+        "need_id",
+        "document_id",
+        "stable_row_id",
+        "quantity",
+        "is_sale",
+        "active",
+        "origin",
+        "reason",
+        "created",
+    ),
+    "supply_planner.shipment_allocated": (
+        "document_id",
+        "stable_row_id",
+        "parts",
+        "active",
+        "origin",
+        "reason",
+        "created",
+    ),
+}
+
+
+class InvalidValue(ValueError):
+    """A refused value; the argument names it for the message."""
+
+
+def _queue(db: Session, actor: Actor, product_id: int, warehouse_id: int, cause: str) -> None:
+    row = sku.current(db, product_id)
+    scope = (
+        recalc.Scope.of_pairs([(row.factory_id, warehouse_id)])
+        if row is not None and row.factory_id is not None
+        else recalc.Scope.all()
+    )
+    recalc.request(db, actor, scope, cause)
+
+
+def save_need(
+    db: Session,
+    actor: Actor,
+    need_id: int | None,
+    product_id: int,
+    warehouse_id: int,
+    week: date,
+    quantity: Decimal,
+    source: str,
+    active: bool,
+    origin: Origin,
+    reason: str,
+) -> Outcome:
+    if week.weekday():
+        raise InvalidValue("week")
+    if not quantity.is_finite() or not Decimal(0) < quantity <= MAX_QUANTITY:
+        raise InvalidValue("quantity")
+    if not source.strip():
+        raise InvalidValue("source")
+    if not plan.known_pair(db, product_id, warehouse_id):
+        return "missing"
+    if need_id is not None:
+        before = current_version(db, ConfirmedNeedVersion, "confirmed_need_id", need_id)
+        if before is None or (before.product_id, before.warehouse_id) != (product_id, warehouse_id):
+            return "missing"
+    outcome, _saved, _previous = save_version(
+        db,
+        actor,
+        entity_model=ConfirmedNeed,
+        version_model=ConfirmedNeedVersion,
+        link="confirmed_need_id",
+        entity_id=need_id,
+        values={
+            "product_id": product_id,
+            "warehouse_id": warehouse_id,
+            "week": week,
+            "quantity": quantity,
+            "source": source.strip()[:128],
+            "active": active,
+        },
+        origin=origin,
+        reason=reason,
+        action="supply_planner.need_saved",
+        object_type="confirmed_need",
+        details={
+            "product_id": product_id,
+            "warehouse_id": warehouse_id,
+            "week": week.isoformat(),
+            "quantity": format(quantity.normalize(), "f"),
+            "source": source.strip()[:128],
+            "active": active,
+        },
+    )
+    if outcome == "saved":
+        _queue(db, actor, product_id, warehouse_id, "need")
+    return outcome
+
+
+def current_needs(db: Session, product_id: int, warehouse_id: int) -> list[ConfirmedNeedVersion]:
+    return list(
+        db.scalars(
+            select(ConfirmedNeedVersion)
+            .where(
+                ConfirmedNeedVersion.valid_to.is_(None),
+                ConfirmedNeedVersion.product_id == product_id,
+                ConfirmedNeedVersion.warehouse_id == warehouse_id,
+            )
+            .order_by(ConfirmedNeedVersion.week, ConfirmedNeedVersion.confirmed_need_id)
+        ).all()
+    )
+
+
+def current_links(db: Session, need_ids: Sequence[int]) -> list[NeedLinkVersion]:
+    if not need_ids:
+        return []
+    return list(
+        db.scalars(
+            select(NeedLinkVersion)
+            .where(
+                NeedLinkVersion.valid_to.is_(None),
+                NeedLinkVersion.confirmed_need_id.in_(list(need_ids)),
+            )
+            .order_by(NeedLinkVersion.need_link_id)
+        ).all()
+    )
+
+
+def save_link(
+    db: Session,
+    actor: Actor,
+    link_id: int | None,
+    need_id: int,
+    document_id: int,
+    stable_row_id: int,
+    quantity: Decimal,
+    active: bool,
+    origin: Origin,
+    reason: str,
+) -> Outcome:
+    if not quantity.is_finite() or not Decimal(0) < quantity <= MAX_QUANTITY:
+        raise InvalidValue("quantity")
+    need = current_version(db, ConfirmedNeedVersion, "confirmed_need_id", need_id)
+    if need is None or not need.active:
+        return "missing"
+    line = erply_read.sales_row(db, document_id, stable_row_id)
+    product = next((p for p in sku.module_products(db) if p.id == need.product_id), None)
+    warehouse = next((w for w in catalog_read.warehouses(db) if w.id == need.warehouse_id), None)
+    if line is None or product is None or warehouse is None:
+        return "missing"
+    if line.product_external_id != product.external_id or (
+        warehouse.source_system != "erply" or line.warehouse_external_id != warehouse.external_id
+    ):
+        raise InvalidValue("other_line")
+    if quantity > line.amount:
+        raise InvalidValue("more_than_line")
+    if link_id is not None:
+        before = current_version(db, NeedLinkVersion, "need_link_id", link_id)
+        if before is None or (before.document_id, before.stable_row_id) != (
+            document_id,
+            stable_row_id,
+        ):
+            return "missing"
+    if active:
+        taken = db.scalars(
+            select(NeedLinkVersion).where(
+                NeedLinkVersion.valid_to.is_(None),
+                NeedLinkVersion.active.is_(True),
+                NeedLinkVersion.document_id == document_id,
+                NeedLinkVersion.stable_row_id == stable_row_id,
+            )
+        ).first()
+        if taken is not None and taken.need_link_id != link_id:
+            raise InvalidValue("line_taken")
+    outcome, _saved, _previous = save_version(
+        db,
+        actor,
+        entity_model=NeedLink,
+        version_model=NeedLinkVersion,
+        link="need_link_id",
+        entity_id=link_id,
+        values={
+            "confirmed_need_id": need_id,
+            "document_id": document_id,
+            "stable_row_id": stable_row_id,
+            "quantity": quantity,
+            "is_sale": not line.reserve_goods,
+            "active": active,
+        },
+        origin=origin,
+        reason=reason,
+        action="supply_planner.need_linked",
+        object_type="confirmed_need",
+        details={
+            "need_id": need_id,
+            "document_id": document_id,
+            "stable_row_id": stable_row_id,
+            "quantity": format(quantity.normalize(), "f"),
+            "is_sale": not line.reserve_goods,
+            "active": active,
+        },
+    )
+    if outcome == "saved":
+        _queue(db, actor, need.product_id, need.warehouse_id, "need_link")
+    return outcome
+
+
+def manual_allocations(db: Session) -> dict[domain.LineRef, list[tuple[domain.LineRef, Decimal]]]:
+    rows = db.execute(
+        select(Allocation.document_id, Allocation.stable_row_id, AllocationVersion)
+        .join(AllocationVersion, AllocationVersion.allocation_id == Allocation.id)
+        .where(AllocationVersion.valid_to.is_(None), AllocationVersion.active.is_(True))
+    ).all()
+    return {
+        (d, r): [
+            ((int(p["document_id"]), int(p["stable_row_id"])), Decimal(p["quantity"]))
+            for p in version.parts
+        ]
+        for d, r, version in rows
+    }
+
+
+def allocate(
+    db: Session,
+    actor: Actor,
+    document_id: int,
+    stable_row_id: int,
+    parts: Sequence[tuple[domain.LineRef, Decimal]],
+    active: bool,
+    origin: Origin,
+    reason: str,
+) -> Outcome:
+    """Allocate a shipping line by hand among reserving lines of its base documents (D-18)."""
+    shipment = erply_read.sales_row(db, document_id, stable_row_id)
+    if shipment is None or shipment.reserve_goods or shipment.product_external_id is None:
+        return "missing"
+    candidates = {
+        (r.document_id, r.stable_row_id): r
+        for r in erply_read.reserving_rows(db, shipment.product_external_id)
+        if r.document_id in shipment.base_documents
+    }
+    total = Decimal(0)
+    for ref, quantity in parts:
+        if ref not in candidates or not quantity.is_finite() or quantity <= 0:
+            raise InvalidValue("allocation")
+        if quantity > candidates[ref].amount:
+            raise InvalidValue("allocation")
+        total += quantity
+    if total > shipment.amount:
+        raise InvalidValue("allocation")
+    entity = db.scalars(
+        select(Allocation).where(
+            Allocation.document_id == document_id, Allocation.stable_row_id == stable_row_id
+        )
+    ).first()
+    if entity is None:
+        entity = Allocation(document_id=document_id, stable_row_id=stable_row_id)
+        db.add(entity)
+        db.flush()
+    stored = [
+        {"document_id": ref[0], "stable_row_id": ref[1], "quantity": format(q.normalize(), "f")}
+        for ref, q in parts
+    ]
+    outcome, _saved, _previous = save_version(
+        db,
+        actor,
+        entity_model=Allocation,
+        version_model=AllocationVersion,
+        link="allocation_id",
+        entity_id=entity.id,
+        values={"parts": stored, "active": active},
+        origin=origin,
+        reason=reason,
+        action="supply_planner.shipment_allocated",
+        object_type="sales_line",
+        details={
+            "document_id": document_id,
+            "stable_row_id": stable_row_id,
+            "parts": stored,
+            "active": active,
+        },
+    )
+    if outcome == "saved":
+        recalc.request(db, actor, recalc.Scope.all(), "allocation")
+    return outcome
+
+
+def state(
+    db: Session,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    basis: str,
+) -> domain.Result:
+    """Every active need of the pair with its links, from the Erply lines of the product."""
+    needs = [n for n in current_needs(db, product.id, warehouse.id) if n.active]
+    links = [
+        link for link in current_links(db, [n.confirmed_need_id for n in needs]) if link.active
+    ]
+    # Reserving lines of the product, and every linked line even if its document no longer
+    # reserves (an order turned into an invoice): its shipments must still reach it, or a
+    # shipped need would count again (D-18). Only the reserve flag says whether it still holds.
+    rows: dict[domain.LineRef, erply_read.DocumentLineRow] = {}
+    if warehouse.source_system == "erply":
+        for row in erply_read.reserving_rows(db, product.external_id):
+            rows[(row.document_id, row.stable_row_id)] = row
+        for link in links:
+            if not link.is_sale:
+                found = erply_read.sales_row(db, link.document_id, link.stable_row_id)
+                if found is not None:
+                    rows[(found.document_id, found.stable_row_id)] = found
+    shipments = erply_read.shipping_rows(db, product.external_id, {ref[0] for ref in rows})
+    shipments = [s for s in shipments if (s.document_id, s.stable_row_id) not in rows]
+    return domain.needs_state(
+        [
+            domain.Need(n.confirmed_need_id, product.id, warehouse.id, n.week, n.quantity)
+            for n in needs
+        ],
+        [
+            domain.Link(
+                link.confirmed_need_id,
+                (link.document_id, link.stable_row_id),
+                link.quantity,
+                link.is_sale,
+            )
+            for link in links
+        ],
+        [
+            domain.ReserveLine(
+                ref,
+                product.id,
+                warehouse.id if r.warehouse_external_id == warehouse.external_id else -1,
+                r.amount,
+                r.reserve_goods,
+            )
+            for ref, r in rows.items()
+        ],
+        [
+            domain.Shipment(
+                (s.document_id, s.stable_row_id),
+                product.id,
+                s.doc_date or date.min,
+                s.amount,
+                s.base_documents,
+            )
+            for s in shipments
+        ],
+        basis,
+        manual_allocations(db),
+    )
