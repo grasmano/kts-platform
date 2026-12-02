@@ -89,10 +89,14 @@ def current_rates(db: Session) -> list[FreightRateVersion]:
 
 def domain_rates(db: Session) -> list[Rate]:
     """Current active rates as the calculation reads them."""
+    return domain_rates_of([r for r in current_rates(db) if r.active])
+
+
+def domain_rates_of(rows: list[FreightRateVersion]) -> list[Rate]:
+    """The calculation's rates from versions already read: the snapshot names those versions."""
     return [
         Rate(r.route_id, r.container_type_id, r.period_start, r.period_end, r.amount, r.currency)
-        for r in current_rates(db)
-        if r.active
+        for r in rows
     ]
 
 

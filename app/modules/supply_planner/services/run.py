@@ -148,6 +148,7 @@ def context(db: Session, as_of: date, now: datetime | None = None) -> Context:
         if moment is None or now - moment > limit:
             documents_stale = True
     known = [times[d] for d in DATASETS if times.get(d) is not None]
+    # The rates and the versions named in the snapshot come from one read (review WP6 verify).
     active_rates = [r for r in rates.current_rates(db) if r.active]
     exchange = rates.exchange_rates(db)
     found = Context(
@@ -155,7 +156,7 @@ def context(db: Session, as_of: date, now: datetime | None = None) -> Context:
         first_week=week_of(as_of),
         settings=settings,
         rules=rules.current(db),
-        freight_rates=rates.domain_rates(db),
+        freight_rates=rates.domain_rates_of(active_rates),
         eur_rates={c: v.eur_per_unit for c, v in exchange.items()},
         container_type_id=container_id if container is not None and container.active else None,
         container_volume=container.volume_m3
@@ -408,13 +409,14 @@ def _store_pair(
     run_id: int,
     product: catalog_read.ProductFacts,
     warehouse: catalog_read.WarehouseFacts,
-    previous: PlanningResult | None,
 ) -> PlanningResult:
-    """Calculate one pair and store its snapshot and result. All of it — reading, calculating,
-    storing — runs inside a savepoint: a failure anywhere rolls the pair back, the transaction
-    stays usable, and the pair is stored as "calc_error"; the run goes on (D-70)."""
+    """Calculate one pair and store its snapshot and result. All of it — reading the previous
+    result, the inputs, calculating, storing — runs inside a savepoint: a failure anywhere rolls
+    the pair back, the transaction stays usable, and the pair is stored as "calc_error"; the run
+    goes on (D-70)."""
     try:
         with db.begin_nested():
+            previous = previous_result(db, product.id, warehouse.id, run_id)
             return _calculate(db, ctx, run_id, product, warehouse, previous)
     except Exception as exc:
         logger.error("supply_planner.pair_failed", exc_info=exc)
@@ -451,7 +453,7 @@ def previous_result(
             PlanningResult.warehouse_id == warehouse_id,
             ~PlanningResult.flags.contains(["calc_error"]),
         )
-        .order_by(PlanningResult.id.desc())
+        .order_by(PlanningRun.started_at.desc(), PlanningResult.id.desc())
         .limit(1)
     ).first()
 
@@ -482,6 +484,9 @@ def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None =
     started = now or utc_now()
     as_of = business_today(started)
     with session_scope(factory) as db:
+        # The queue's lock first: a change saved with its request is either seen by the context
+        # read below and taken with it, or saved after it and asked anew (review WP6 verify).
+        recalc.lock(db)
         ctx = context(db, as_of, started)
         run_id = _new_run(db, ctx, trigger, started, 0).id
         recalc.take(db, run_id)
@@ -496,10 +501,23 @@ def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None =
     try:
         for product, warehouse in pairs:
             with session_scope(factory) as db:
-                previous = previous_result(db, product.id, warehouse.id, run_id)
-                row = _store_pair(db, ctx, run_id, product, warehouse, previous)
+                row = _store_pair(db, ctx, run_id, product, warehouse)
                 input_hashes.append(row.inputs_hash)
                 result_hashes.append(row.result_hash)
+        # Closing is part of the run: if it fails, the run is failed and its requests go back.
+        with session_scope(factory) as db:
+            db.execute(
+                update(PlanningRun)
+                .where(PlanningRun.id == run_id)
+                .values(
+                    status="done",
+                    finished_at=utc_now(),
+                    pairs=len(pairs),
+                    inputs_hash=pipeline.digest(input_hashes),
+                    results_hash=pipeline.digest(result_hashes),
+                )
+            )
+            recalc.close(db, run_id)
     except Exception:
         with session_scope(factory) as db:
             db.execute(
@@ -509,19 +527,6 @@ def run_all(factory: sessionmaker[Session], trigger: str, now: datetime | None =
             )
             recalc.release(db, run_id)
         raise
-    with session_scope(factory) as db:
-        db.execute(
-            update(PlanningRun)
-            .where(PlanningRun.id == run_id)
-            .values(
-                status="done",
-                finished_at=utc_now(),
-                pairs=len(pairs),
-                inputs_hash=pipeline.digest(input_hashes),
-                results_hash=pipeline.digest(result_hashes),
-            )
-        )
-        recalc.close(db, run_id)
     return run_id
 
 
@@ -583,7 +588,8 @@ def _current_ids(db: Session) -> Any:
     """Ids of each pair's current result: the latest full run, overlaid by immediate
     recalculations made after it (D-41); with no full run yet, the immediate results alone — a
     planner's change before the first full run is shown at once (SP01). Of two results of a pair
-    the later one wins."""
+    the one of the run that started later wins — the newer data: a full run that reaches the
+    pair after an immediate recalculation made meanwhile still started earlier."""
     full = latest(db)
     taken: Any = PlanningRun.trigger == "immediate"
     if full is not None:
@@ -596,7 +602,12 @@ def _current_ids(db: Session) -> Any:
         .join(PlanningRun, PlanningRun.id == PlanningResult.run_id)
         .where(PlanningRun.status == "done", taken)
         .distinct(PlanningResult.product_id, PlanningResult.warehouse_id)
-        .order_by(PlanningResult.product_id, PlanningResult.warehouse_id, PlanningResult.id.desc())
+        .order_by(
+            PlanningResult.product_id,
+            PlanningResult.warehouse_id,
+            PlanningRun.started_at.desc(),
+            PlanningResult.id.desc(),
+        )
     )
 
 
@@ -739,8 +750,7 @@ def recalculate_pair(
     started = now or utc_now()
     ctx = context(db, business_today(started), started)
     run = _new_run(db, ctx, "immediate", started, 1)
-    previous = previous_result(db, product.id, warehouse.id, run.id)
-    row = _store_pair(db, ctx, run.id, product, warehouse, previous)
+    row = _store_pair(db, ctx, run.id, product, warehouse)
     run.status = "done"
     run.finished_at = utc_now()
     run.inputs_hash = pipeline.digest([row.inputs_hash])

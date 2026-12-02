@@ -54,13 +54,19 @@ def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
                 db, product, warehouse, first, week_of(today) - timedelta(weeks=1), linked
             )
             arrival = supply.earliest_arrival(db, product.id, warehouse.id, today)
-            # The same "from the next Monday" rule as a_min of the working run (D-70).
+            # The same "from the next Monday" rule as a_min of the working run (D-70): an
+            # arrival on the very Monday is week 0, as in the run.
             lead = (
-                max(1, arrival_week(arrival.day, week_of(today)))
+                arrival_week(arrival.day, week_of(today))
                 if arrival.day is not None
                 else DEFAULT_LEAD_WEEKS
             )
             params = sku.current_in_warehouses(db, product.id).get(warehouse.id)
+            # Where the history really begins: the sales start, else the first sale ever — not
+            # the first week of the window read (review WP6 verify).
+            start = (params.sales_start if params else None) or demand.first_demand_day(
+                db, product, warehouse
+            )
             for ref in references:
                 one = domain.case(
                     f"{product.code or product.external_id} / {warehouse.name}",
@@ -69,7 +75,7 @@ def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
                     ref,
                     n,
                     lead,
-                    params.sales_start if params else None,
+                    start,
                 )
                 if one is not None:
                     found.append(one)

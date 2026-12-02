@@ -93,6 +93,7 @@ def table(
     return render(
         request,
         "planning_table.html",
+        db=db,
         run=run,
         rows=rows,
         total=total,

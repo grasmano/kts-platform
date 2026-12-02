@@ -81,9 +81,9 @@ class WeekRow:
     forecast: Decimal
     need: Decimal
     receipt: Decimal
-    balance: Decimal
+    balance: Decimal | None  # None — the stock was never read: no balance to show (D-61)
     reserve: Decimal
-    lost: Decimal
+    lost: Decimal | None
     # The components of the week's forecast (SUP-14): the plan P_t, the seasonal coefficient S_t,
     # the growth factor G_t, and the forecast before overrides.
     plan: Decimal = ZERO
@@ -226,7 +226,8 @@ def compute(inputs: PairInputs) -> PairResult:
     balances = pj.project(
         opening, weeks, pj.Shortfall(inputs.rule_need), pj.Shortfall(inputs.rule_forecast)
     )
-    for t, b in enumerate(balances):
+    known_stock = inputs.physical is not None
+    for t, b in enumerate(balances if known_stock else []):
         if b.unserved_need > 0:
             rules.add("q32_e")
         if b.unserved_forecast > 0:
@@ -286,6 +287,11 @@ def compute(inputs: PairInputs) -> PairResult:
     if result.quantity > 0:
         rules.add("moq_multiple")
     incomplete.extend(x for x in result.incomplete if x not in incomplete)
+    # SP07: a missing MOQ or multiple is named whatever the quantity — also when no order is
+    # calculated at all (no stock, a product phased out).
+    for missing, value in (("no_moq", inputs.moq), ("no_multiple", inputs.multiple)):
+        if value is None and missing not in incomplete:
+            incomplete.append(missing)
     deadline = None
     cost_view: dict[str, Any] | None = None
     if result.order_week is not None and inputs.lead is not None and inputs.calendar is not None:
@@ -328,9 +334,9 @@ def compute(inputs: PairInputs) -> PairResult:
                 forecast.weeks[t].forecast,
                 need_by_week[t],
                 receipts[t],
-                balances[t].balance,
+                balances[t].balance if known_stock else None,
                 weeks[t].reserve,
-                balances[t].lost,
+                balances[t].lost if known_stock else None,
                 forecast.weeks[t].plan,
                 forecast.weeks[t].seasonality,
                 forecast.weeks[t].growth,

@@ -182,5 +182,7 @@ def test_a_manual_allocation_and_its_checks(engine: Engine, world: dict[str, int
         )  # a reserving line
         db.commit()
         physical = result(db, world, "physical")
-    # 60 shipped against the need: E_rest = 300 - 60 = 240 (physical); no draft, not ambiguous.
-    assert physical.needs[0].rest == D(240) and not physical.needs[0].ambiguous
+    # 60 shipped against the need: E_rest = 300 - 60 = 240 (physical). The shipment holds 100 and
+    # its one candidate line has room for all of it: 60 of 100 is an incomplete allocation, so the
+    # mark stays (review WP6 verify: one line settles where, not how much).
+    assert physical.needs[0].rest == D(240) and physical.needs[0].ambiguous

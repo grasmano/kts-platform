@@ -57,6 +57,7 @@ def data_quality_page(
     return render(
         request,
         "data_quality.html",
+        db=db,
         report=report,
         products=products,
         products_page=products_page,

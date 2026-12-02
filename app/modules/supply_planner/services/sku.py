@@ -231,17 +231,20 @@ def _lock_sku(db: Session, product_id: int) -> int:
 
 def manufacturers_of(db: Session, product_id: int) -> set[int]:
     """The module's manufacturers a product belongs to, by brand or supplier (D-65)."""
-    product = next((p for p in module_products(db) if p.id == product_id), None)
-    if product is None:
-        return set()
+    return owners_of(db).get(product_id, set())
+
+
+def owners_of(db: Session) -> dict[int, set[int]]:
+    """Product id -> the module's manufacturers it belongs to: read once for a whole import."""
+    manufacturers = [m for m in reference.current_manufacturers(db) if m.in_module]
     return {
-        m.manufacturer_id
-        for m in reference.current_manufacturers(db)
-        if m.in_module
-        and (
-            product.brand_external_id in m.brand_external_ids
+        product.id: {
+            m.manufacturer_id
+            for m in manufacturers
+            if product.brand_external_id in m.brand_external_ids
             or product.supplier_external_id in m.supplier_external_ids
-        )
+        }
+        for product in module_products(db)
     }
 
 
@@ -423,6 +426,19 @@ def save_in_warehouse(
     seasonality = (
         None if values.seasonality is None else [_canonical(c) for c in values.seasonality]
     )
+    # A version stored before the canonical form ("1.00") holds the same coefficients: kept as
+    # stored, so the same values add no version (review WP6 verify).
+    before = current_in_warehouses(db, product_id).get(warehouse_id)
+    if (
+        seasonality is not None
+        and before is not None
+        and before.seasonality is not None
+        and len(before.seasonality) == len(seasonality)
+        and all(
+            Decimal(a) == Decimal(b) for a, b in zip(before.seasonality, seasonality, strict=True)
+        )
+    ):
+        seasonality = list(before.seasonality)
     outcome, _entity, _previous = save_version(
         db,
         actor,
@@ -515,6 +531,7 @@ def import_bindings(
     for p in module_products(db):
         if p.code:
             products.setdefault(p.code.strip(), []).append(p.id)
+    owners = owners_of(db)
     factories: dict[str, list[int]] = {}
     owner_of: dict[int, int] = {}
     for f in db.scalars(select(FactoryVersion).where(FactoryVersion.valid_to.is_(None))):
@@ -535,7 +552,7 @@ def import_bindings(
             errors.append((number, "ambiguous_factory"))
         elif product_ids[0] in wanted and wanted[product_ids[0]] != factory_ids[0]:
             errors.append((number, "conflicting_rows"))
-        elif owner_of.get(factory_ids[0]) not in manufacturers_of(db, product_ids[0]):
+        elif owner_of.get(factory_ids[0]) not in owners.get(product_ids[0], set()):
             # The rule of a single save (D-65): the factory's manufacturer owns the product.
             errors.append((number, "foreign_factory"))
         else:

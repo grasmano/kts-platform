@@ -92,6 +92,7 @@ def page(
         request,
         "planner_rates.html",
         status_code,
+        db=db,
         rates=rates.current_rates(db),
         routes=routes,
         route_names={r.route_id: r.name for r in routes},

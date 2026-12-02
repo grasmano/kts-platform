@@ -127,8 +127,8 @@ def allocate(
             for line in by_doc.get(doc, [])
             if line.product == ship.product and shipped[line.ref] < line.quantity
         ]
-        if not candidates:
-            continue
+        if not candidates or ship.quantity <= 0:
+            continue  # nothing to allocate: never ambiguous (review WP6 verify)
         room = sum((line.quantity - shipped[line.ref] for line in candidates), ZERO)
         if ship.ref in manual:
             per_line: dict[LineRef, Decimal] = {}
@@ -145,8 +145,9 @@ def allocate(
                 shipped[ref] += qty
             allocations[ship.ref] = tuple(sorted(per_line.items()))
             # A manual allocation that leaves part of what could be allocated unassigned is
-            # incomplete: the mark stays (D-18).
-            if sum(per_line.values(), ZERO) < min(ship.quantity, room) and len(candidates) > 1:
+            # incomplete: the mark stays (D-18), with one candidate line too — one line settles
+            # where the shipment goes, not how much of it.
+            if sum(per_line.values(), ZERO) < min(ship.quantity, room):
                 ambiguous.update(line.ref for line in candidates)
             continue
         unclear = len(candidates) > 1 and ship.quantity < room
@@ -188,21 +189,30 @@ def needs_state(
     quantity differs from the need by at most this share of the need (D-18 p. 5, a setting)."""
     all_needs = list(needs)
     weeks = {n.id: n.week for n in all_needs}
-    # A shipping line linked directly as a sale is spent on that link first: the rest of it only
-    # can reach reserving lines, so one shipment never extinguishes two needs (D-18).
+    # The physical allocation: every shipping line in full among the reserving lines of its base
+    # documents — it says what is still open on each line.
+    shipped, allocations, ambiguous = allocate(reserves, shipments, links, weeks, manual or {})
+    # What a shipping line extinguishes: a line linked directly as a sale is spent on that link
+    # first, only the rest goes to the reserving lines it was allocated to, in allocation order —
+    # so one shipment never extinguishes two needs, and a reserve shipped in full is never taken
+    # for an open one (D-18, review WP6).
     sold: dict[LineRef, Decimal] = {}
     for link in links:
         if link.is_sale:
             sold[link.line] = sold.get(link.line, ZERO) + link.quantity
-    left_to_allocate = [
-        Shipment(
-            s.ref, s.product, s.day, max(ZERO, s.quantity - sold.get(s.ref, ZERO)), s.base_documents
-        )
-        for s in shipments
-    ]
-    shipped, allocations, ambiguous = allocate(
-        reserves, left_to_allocate, links, weeks, manual or {}
-    )
+    quantity_of = {s.ref: s.quantity for s in shipments}
+    credited: dict[LineRef, Decimal] = {}
+    credit_parts: dict[LineRef, tuple[tuple[LineRef, Decimal], ...]] = {}
+    for ship_ref, parts in allocations.items():
+        rest = max(ZERO, quantity_of.get(ship_ref, ZERO) - sold.get(ship_ref, ZERO))
+        given: list[tuple[LineRef, Decimal]] = []
+        for ref, qty in parts:
+            take = min(qty, rest)
+            if take > 0:
+                credited[ref] = credited.get(ref, ZERO) + take
+                given.append((ref, take))
+                rest -= take
+        credit_parts[ship_ref] = tuple(given)
     reserve_by_ref = {line.ref: line for line in reserves}
     linked_refs = {link.line for link in links}
     states: list[NeedState] = []
@@ -214,7 +224,7 @@ def needs_state(
                 held = ZERO
             else:
                 line = reserve_by_ref.get(link.line)
-                done = min(link.quantity, shipped.get(link.line, ZERO))
+                done = min(link.quantity, credited.get(link.line, ZERO))
                 current = line.quantity - shipped[link.line] if line and line.active else ZERO
                 held = max(ZERO, min(link.quantity - done, current))
             own.append(
@@ -230,6 +240,7 @@ def needs_state(
         similar = not own and any(
             line.ref not in linked_refs
             and line.active
+            and line.quantity - shipped[line.ref] > 0  # a reserve shipped in full holds nothing
             and line.product == need.product
             and line.warehouse == need.warehouse
             and abs(line.quantity - shipped[line.ref] - need.quantity)
@@ -250,8 +261,8 @@ def needs_state(
     one_off: dict[LineRef, Decimal] = {}
     budget = {link.line: link.quantity for link in links if not link.is_sale}
     order = {s.ref: (s.day, s.ref) for s in shipments}
-    for ship_ref in sorted(allocations, key=lambda r: order.get(r, (date.min, r))):
-        for ref, qty in allocations[ship_ref]:
+    for ship_ref in sorted(credit_parts, key=lambda r: order.get(r, (date.min, r))):
+        for ref, qty in credit_parts[ship_ref]:
             take = min(qty, budget.get(ref, ZERO))
             if take > 0:
                 budget[ref] -= take

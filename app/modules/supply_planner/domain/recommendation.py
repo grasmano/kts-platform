@@ -18,7 +18,8 @@ fully". A product being phased out gets no new recommendation (SUP-01).
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from typing import Any, Final
 
 ZERO: Final = Decimal(0)
@@ -43,14 +44,15 @@ class Recommendation:
 
 
 def ceil_to(value: Decimal, multiple: Decimal) -> Decimal:
-    """The least multiple of ``multiple`` not below ``value``. The quotient is rounded by the
-    context before ``ROUND_CEILING``, so the result is checked and corrected both ways."""
-    count = (value / multiple).to_integral_value(rounding=ROUND_CEILING)
-    while count * multiple < value:
-        count += 1
-    while count > 0 and (count - 1) * multiple >= value:
-        count -= 1
-    return count * multiple
+    """The least multiple of ``multiple`` not below ``value``, exactly: the number of multiples
+    is found in whole numbers (no rounded quotient, no correcting loop), and the product is
+    taken with enough digits to be exact (review WP6 verify)."""
+    quotient = Fraction(value) / Fraction(multiple)
+    count = -((-quotient.numerator) // quotient.denominator)
+    digits = len(str(abs(count))) + len(multiple.as_tuple().digits) + 2
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, digits)
+        return Decimal(count) * multiple
 
 
 def recommend(

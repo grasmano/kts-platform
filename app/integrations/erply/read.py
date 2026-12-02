@@ -75,6 +75,26 @@ def sales_rows(
     return [SalesRow(*row) for row in rows]
 
 
+def first_sale_date(
+    db: Session, product_external_id: int, warehouse_external_id: int, doc_types: Iterable[str]
+) -> date | None:
+    """The date of the first line of ``doc_types`` with a quantity, still in its document: where
+    a product's history really begins, whatever window of it is read."""
+    wanted = sorted(set(doc_types))
+    if not wanted:
+        return None
+    found: date | None = db.scalar(
+        select(func.min(SalesLine.doc_date)).where(
+            SalesLine.removed_at.is_(None),
+            SalesLine.product_external_id == product_external_id,
+            SalesLine.warehouse_external_id == warehouse_external_id,
+            SalesLine.doc_type.in_(wanted),
+            SalesLine.amount > Decimal(0),
+        )
+    )
+    return found
+
+
 def sales_row_exists(db: Session, document_id: int, stable_row_id: int) -> bool:
     found = db.scalar(
         select(SalesLine.id).where(

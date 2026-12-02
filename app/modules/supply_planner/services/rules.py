@@ -89,10 +89,21 @@ def current(db: Session) -> dict[str, RuleState]:
         found[rule.code] = RuleState(
             rule,
             version.value if version is not None else rule.values[0],
-            version.status if version is not None else ASSUMPTION,
+            status_of(version),
             version,
         )
     return found
+
+
+def status_of(version: BusinessRuleVersion | None) -> str:
+    """The class of a stored rule (D-61). A version saved before the manual class existed holds
+    "assumption" with the origin "manual": it was chosen by hand all the same, so it is read as a
+    manual setting — stored history is not rewritten (review WP6 verify)."""
+    if version is None:
+        return ASSUMPTION
+    if version.status == CONFIRMED:
+        return CONFIRMED
+    return MANUAL if version.origin == "manual" else version.status
 
 
 def assumptions(states: dict[str, RuleState], used: list[str]) -> list[str]:

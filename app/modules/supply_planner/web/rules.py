@@ -47,6 +47,7 @@ def page(
         request,
         "planner_rules.html",
         status_code,
+        db=db,
         states=list(rules.current(db).values()),
         origins=ORIGINS,
         today=business_today().isoformat(),

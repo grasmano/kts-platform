@@ -156,7 +156,7 @@ def card(
 ) -> Response:
     pair = _pair(db, product_id, warehouse_id)
     if pair is None:
-        return render(request, "sp_card_missing.html", 404, nav=navigation(auth))
+        return render(request, "sp_card_missing.html", 404, db=db, nav=navigation(auth))
     product, warehouse = pair
     current = planning_run.current_result(db, product_id, warehouse_id)
     history: list[Any] = []
@@ -173,6 +173,7 @@ def card(
         request,
         "sp_card.html",
         status_code,
+        db=db,
         product=product,
         warehouse=warehouse,
         current=current,
@@ -233,7 +234,7 @@ def _change(
     handled changes nothing again."""
     pair = _pair(db, product_id, warehouse_id)
     if pair is None:
-        return render(request, "sp_card_missing.html", 404, nav=navigation(auth))
+        return render(request, "sp_card_missing.html", 404, db=db, nav=navigation(auth))
     origin: Origin | None = origin_of(data)
     if origin is None:
         return card(
@@ -245,13 +246,19 @@ def _change(
             422,
             error="supply_planner.ui.source_required",
         )
+    # The token and the change share a savepoint: a refused change gives the token back, so the
+    # corrected form can be sent again; two sends at once still meet on the token.
+    savepoint = db.begin_nested()
     if not submission.claim(db, data.submission):
+        savepoint.rollback()
         return card(
             request, db, auth, product_id, warehouse_id, notice="supply_planner.ui.already_saved"
         )
     try:
         outcome = save(origin)
+        savepoint.commit()
     except ValueError as exc:
+        savepoint.rollback()
         name = str(exc.args[0]) if exc.args else "form"
         return card(
             request,
@@ -447,16 +454,25 @@ def allocate_shipment(
     def save(origin: Origin) -> str:
         pair = _pair(db, product_id, warehouse_id)
         line = erply_read.sales_row(db, data.document_id, data.stable_row_id)
-        # Only a shipping line of this product in this warehouse, from its own card.
+        # A shipping line of this product that this card offers: shipped from this warehouse,
+        # or ambiguous for a need of this warehouse — the form is accepted where it is shown,
+        # whichever warehouse the goods left from (review WP6 verify).
         if (
             pair is None
             or line is None
             or line.reserve_goods
             or line.product_external_id != pair[0].external_id
             or pair[1].source_system != "erply"
-            or line.warehouse_external_id != pair[1].external_id
         ):
             return "missing"
+        if line.warehouse_external_id != pair[1].external_id:
+            basis = str(settings_store.current(db, "supply_planner.stock_basis"))
+            offered = {
+                a.ref
+                for a in needs.ambiguous_shipments(db, pair[0], pair[1], basis, business_today())
+            }
+            if (data.document_id, data.stable_row_id) not in offered:
+                return "missing"
         return needs.allocate(
             db,
             auth.actor(request),

@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.catalog import read as catalog_read
 from app.core.audit.journal import Actor
 from app.core.origin import Origin
+from app.core.types import utc_now
 from app.integrations.erply import read as erply_read
 from app.modules.supply_planner.domain import needs as domain
 from app.modules.supply_planner.models import (
@@ -297,6 +298,8 @@ def allocate(
         total += quantity
     if total > shipment.amount:
         raise InvalidValue("allocation")
+    if active:
+        _check_allocation(db, shipment, (document_id, stable_row_id), parts)
     entity = db.scalars(
         select(Allocation).where(
             Allocation.document_id == document_id, Allocation.stable_row_id == stable_row_id
@@ -332,6 +335,36 @@ def allocate(
     if outcome == "saved":
         recalc.request(db, actor, recalc.Scope.all(), "allocation")
     return outcome
+
+
+def _check_allocation(
+    db: Session,
+    shipment: erply_read.DocumentLineRow,
+    ref: domain.LineRef,
+    parts: Sequence[tuple[domain.LineRef, Decimal]],
+) -> None:
+    """The allocation as the calculation will apply it, before it is saved: the sum per line
+    against what is still open on it after earlier shipments (D-18). A refused allocation never
+    becomes a version that only fails the calculation later (review WP6 verify)."""
+    product = next(
+        (p for p in sku.module_products(db) if p.external_id == shipment.product_external_id),
+        None,
+    )
+    if product is None:
+        raise InvalidValue("allocation")
+    found = product_inputs(db, product, utc_now().date())
+    manual = parse_manual(found.manual)
+    manual[ref] = list(parts)
+    try:
+        domain.allocate(
+            found.reserves,
+            found.shipments,
+            found.links,
+            {n.id: n.week for n in found.needs},
+            manual,
+        )
+    except ValueError:
+        raise InvalidValue("allocation") from None
 
 
 @dataclass(frozen=True)
@@ -431,6 +464,12 @@ def inputs(
             [],
             {},
         )
+    return product_inputs(db, product, as_of)
+
+
+def product_inputs(db: Session, product: catalog_read.ProductFacts, as_of: date) -> Inputs:
+    """Every need of the product in the warehouses of Erply, their links and the Erply lines
+    they reach: one allocation of shipments for the whole product (see ``inputs``)."""
     needs = _product_needs(db, product.id)
     links = [
         link for link in current_links(db, [n.confirmed_need_id for n in needs]) if link.active

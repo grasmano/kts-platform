@@ -87,9 +87,15 @@ def pending(db: Session) -> list[RecalcRequest]:
     )
 
 
-def take(db: Session, run_id: int) -> None:
-    """The run ``run_id`` takes every request waiting now; later ones stay for the next run."""
+def lock(db: Session) -> None:
+    """The queue's lock for the transaction (the same one ``request`` takes)."""
     db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK})
+
+
+def take(db: Session, run_id: int) -> None:
+    """The run ``run_id`` takes every request waiting now; later ones stay for the next run. The
+    run takes the lock before it reads its context (``lock``)."""
+    lock(db)
     db.execute(
         update(RecalcRequest)
         .where(RecalcRequest.done_at.is_(None), RecalcRequest.run_id.is_(None))

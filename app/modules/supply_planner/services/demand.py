@@ -237,6 +237,17 @@ def history(
     )
 
 
+def first_demand_day(
+    db: Session, product: catalog_read.ProductFacts, warehouse: catalog_read.WarehouseFacts
+) -> date | None:
+    """The first day the pair sold anything of the class "demand" (CAT-05): the start of its
+    history when no sales start is set (D-70), however short the window read."""
+    if warehouse.source_system != "erply":
+        return None
+    types = [t for t, c in catalog_read.document_classes(db).items() if c == "demand"]
+    return erply_read.first_sale_date(db, product.external_id, warehouse.external_id, types)
+
+
 def sales_lines(
     db: Session,
     product: catalog_read.ProductFacts,

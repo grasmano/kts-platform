@@ -1,0 +1,420 @@
+"""Findings of the WP6 verify review on Astra (docs/reviews/2026-12-02-wp6-verify.md): the run, the
+card, the quality report, rules and parameters. Synthetic data on the world of the run tests
+(SKU-1 in Main, sales of 20 a week, stock 50, run on Monday 1 March 2027); every expected value
+is worked out by hand in the test's docstring."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+from unittest import mock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, delete, select, text, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core import settings_store
+from app.integrations.erply.models import SalesLine
+from app.modules.supply_planner.models import (
+    AllocationVersion,
+    BusinessRule,
+    BusinessRuleVersion,
+    ConfirmedNeedVersion,
+    FactoryVersion,
+    PlanningRun,
+    RecalcRequest,
+    SkuWarehouseVersion,
+)
+from app.modules.supply_planner.services import logistics, needs, quality, rates, recalc, rules, sku
+from app.modules.supply_planner.services import run as planning_run
+from app.modules.supply_planner.web import reference as reference_web
+from tests.integration.conftest import make_person, post_form, sign_in
+from tests.integration.test_supply_planner_review_data import (
+    AS_OF,
+    W10,
+    facts,
+    form,
+    line,
+    second_product,
+)
+from tests.integration.test_supply_planner_run import ACTOR, MANUAL, NOW, factory, results, world
+
+pytestmark = pytest.mark.db
+
+__all__ = ["factory", "world"]
+
+D = Decimal
+REFERENCE = AS_OF - timedelta(weeks=26)  # the report's one reference week: 30 August 2026
+
+
+@pytest.fixture
+def card(world: dict[str, int]) -> str:
+    return f"/supply-planner/sku/{world['product']}/{world['main']}"
+
+
+def weekly_sales(db: Session, first: date, weeks: int, skip: tuple[int, ...] = ()) -> None:
+    """20 a week on Tuesdays from the week of ``first``; weeks numbered from 0 in ``skip`` sell
+    nothing."""
+    db.execute(delete(SalesLine))
+    for i in range(weeks):
+        if i in skip:
+            continue
+        db.add(
+            SalesLine(
+                document_id=7000 + i,
+                stable_row_id=1,
+                doc_type="INVWAYBILL",
+                doc_date=first + timedelta(weeks=i, days=1),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=D(20),
+            )
+        )
+
+
+# --- the manual allocation
+
+
+def ambiguous_world(db: Session, world: dict[str, int], shipped_from: int = 1) -> None:
+    """Orders 10 and 11 reserve 60 each in Main; need 60 linked to 10/1; shipment 30/1 of 100
+    from warehouse ``shipped_from`` based on both: room 120 > 100 — ambiguous."""
+    db.add_all(
+        [
+            line(10, 1, 60, reserve=True),
+            line(11, 1, 60, reserve=True),
+            SalesLine(
+                document_id=30,
+                stable_row_id=1,
+                doc_type="INVWAYBILL",
+                doc_date=date(2027, 2, 10),
+                warehouse_external_id=shipped_from,
+                product_external_id=1,
+                amount=D(100),
+                base_documents=[10, 11],
+            ),
+        ]
+    )
+    needs.save_need(
+        db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+    )
+    (need,) = needs.current_needs(db, world["product"], world["main"])
+    needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+
+
+def test_an_allocation_over_a_line_is_refused_before_it_is_saved(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """50 + 50 on line 10/1, which holds 60: refused by the form (422), no version saved (it was
+    saved and the calculation failed with calc_error)."""
+    with Session(engine) as db:
+        ambiguous_world(db, world)
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW):
+        answer = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="30", stable_row_id="1", parts="10/1=50; 10/1=50"),
+        )
+    assert answer.status_code == 422
+    with Session(engine) as db:
+        assert db.scalars(select(AllocationVersion)).first() is None
+
+
+def test_a_shipment_from_another_warehouse_is_allocated_on_the_card_that_shows_it(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """The shipment left from warehouse 2 but was based on Main's orders: Main's card shows the
+    form and accepts it — 10/1=60; 11/1=40 is saved (it was 404)."""
+    with Session(engine) as db:
+        ambiguous_world(db, world, shipped_from=2)
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    assert f'action="{card}/allocations"' in client.get(card).text
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW):
+        answer = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="30", stable_row_id="1", parts="10/1=60; 11/1=40"),
+        )
+    assert answer.status_code == 200
+    with Session(engine) as db:
+        assert len(db.scalars(select(AllocationVersion)).all()) == 1
+
+
+def test_a_refused_form_can_be_corrected_and_sent_again(
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int], card: str
+) -> None:
+    """A need of -1 is refused (422); the same form corrected to 10 is then saved — the token
+    was given back with the refusal (it answered "sent already")."""
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    data = form(day="2027-03-08", quantity="-1", source="Chain")
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW):
+        assert post_form(client, card, f"{card}/needs", data).status_code == 422
+        again = post_form(client, card, f"{card}/needs", {**data, "quantity": "10"})
+    assert again.status_code == 200 and "уже была отправлена" not in again.text
+    with Session(engine) as db:
+        assert len(db.scalars(select(ConfirmedNeedVersion)).all()) == 1
+
+
+# --- the quality report
+
+
+def test_the_report_starts_the_history_at_the_first_sale_not_at_the_window(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """N = 156. Sales from 160 weeks before the reference, none in the first week of the window
+    read (156 weeks before it). The history began 160 weeks before: 156 weeks count — one case
+    (the window's second week was taken for the start: 155 weeks, none)."""
+    first = REFERENCE - timedelta(weeks=160)
+    with Session(engine) as db:
+        weekly_sales(db, first, 160 + 26, skip=(1, 2, 3, 4))  # week 4 = 156 weeks before
+        settings_store.change(db, ACTOR, "supply_planner.history_weeks", "156", None)
+        db.flush()
+        assert len(quality.cases(db, AS_OF, 1, 4)) == 1
+
+
+def test_the_report_leaves_out_sales_of_confirmed_needs(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """20 a week; in the week after the reference 100 were sold, 80 of them for a confirmed need:
+    the actual demand of the first 4 weeks is 4 x 20 = 80, not 160."""
+    first = REFERENCE - timedelta(weeks=20)
+    with Session(engine) as db:
+        weekly_sales(db, first, 46)
+        db.execute(update(SalesLine).where(SalesLine.document_id == 7021).values(amount=D(100)))
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(80), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        needs.save_link(db, ACTOR, None, need.confirmed_need_id, 7021, 1, D(80), True, MANUAL, "x")
+        db.flush()
+        (case,) = quality.cases(db, AS_OF, 1, 4)
+    assert case.actual[4] == D(80)
+
+
+def test_an_arrival_on_the_same_monday_is_a_lead_of_week_0(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """A default route with every stage 0 days: ordering on Monday 1 March arrives the same day —
+    a_min is week 0 in the run, and in the report the lead time is 0 weeks too (it was 1)."""
+    with Session(engine) as db:
+        (route,) = logistics.current_routes(db)
+        logistics.save_route(
+            db,
+            ACTOR,
+            route.route_id,
+            logistics.RouteValues(
+                route.factory_id,
+                route.port_from_id,
+                route.port_to_id,
+                route.warehouse_id,
+                "Sea",
+                True,
+                True,
+                (0, 0, 0, 0, 0, 0, 0),
+            ),
+            MANUAL,
+            "no stages",
+        )
+        weekly_sales(db, REFERENCE - timedelta(weeks=20), 46)
+        db.flush()
+        (case,) = quality.cases(db, AS_OF, 1, 4)
+    assert case.lead_weeks == 0
+
+
+# --- the run
+
+
+def test_the_run_holds_the_queue_lock_while_it_reads_its_context(
+    engine: Engine, factory: sessionmaker[Session], world: dict[str, int]
+) -> None:
+    """While the run reads its context, another connection cannot take the queue's lock: a
+    change saved then waits and is either taken whole or asked anew."""
+    real = planning_run.context
+    free: list[bool] = []
+
+    def watched(db: Session, *args: object) -> object:
+        with engine.connect() as other:
+            free.append(
+                bool(other.scalar(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": recalc.LOCK}))
+            )
+            other.rollback()
+        return real(db, *args)  # type: ignore[arg-type]
+
+    with mock.patch.object(planning_run, "context", watched):
+        planning_run.run_all(factory, "test", NOW)
+    assert free == [False]
+
+
+def test_a_failed_read_of_the_previous_result_fails_only_its_pair(
+    engine: Engine, factory: sessionmaker[Session], world: dict[str, int]
+) -> None:
+    """Reading SKU-1's previous result fails with an SQL error: SKU-1 is calc_error, SKU-2 is
+    calculated, the run is done (the whole run failed)."""
+    second = second_product(engine)
+    real = planning_run.previous_result
+
+    def failing(db: Session, product_id: int, *args: object) -> object:
+        if product_id == world["product"]:
+            db.execute(text("SELECT 1 / 0"))
+        return real(db, product_id, *args)  # type: ignore[arg-type]
+
+    with mock.patch.object(planning_run, "previous_result", failing):
+        run = planning_run.run_all(factory, "test", NOW)
+    found = {r.product_id: r for r in results(engine, run)}
+    assert found[world["product"]].flags == ["calc_error"] and found[second].quantity == D(168)
+    with Session(engine) as db:
+        assert db.get(PlanningRun, run).status == "done"  # type: ignore[union-attr]
+
+
+def test_a_failure_while_closing_the_run_gives_the_requests_back(
+    engine: Engine, factory: sessionmaker[Session], world: dict[str, int]
+) -> None:
+    """Closing the taken requests fails: the run is "failed" and the request waits again for the
+    next run — out of date: "requested" (it stayed taken by a run left "running")."""
+    with Session(engine) as db:
+        db.execute(delete(RecalcRequest))
+        recalc.request(db, ACTOR, recalc.Scope.all(), "before")
+        db.commit()
+    with (
+        mock.patch.object(recalc, "close", side_effect=RuntimeError("close")),
+        pytest.raises(RuntimeError),
+    ):
+        planning_run.run_all(factory, "test", NOW)
+    with Session(engine) as db:
+        (run,) = db.scalars(select(PlanningRun)).all()
+        (request,) = db.scalars(select(RecalcRequest)).all()
+        assert run.status == "failed"
+        assert (request.run_id, request.done_at) == (None, None)
+        assert recalc.waiting(db)
+
+
+def test_an_immediate_result_made_during_a_full_run_stays_current(
+    engine: Engine, factory: sessionmaker[Session], world: dict[str, int]
+) -> None:
+    """A full run starts at 10:00; before it reaches SKU-1 a planner's change recalculates SKU-1
+    at once at 10:01. The full run then stores SKU-1 later, but from older data: the current
+    result is the immediate one (it was the full run's row, inserted last)."""
+    real = planning_run._calculate
+    done: list[int] = []
+
+    def meanwhile(*args: object, **kwargs: object) -> object:
+        if not done:
+            done.append(1)
+            with Session(engine) as other:
+                product, warehouse = facts(other, world["product"], world["main"])
+                planning_run.recalculate_pair(other, product, warehouse, NOW + timedelta(minutes=1))  # type: ignore[arg-type]
+                other.commit()
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    with mock.patch.object(planning_run, "_calculate", meanwhile):
+        planning_run.run_all(factory, "test", NOW)
+    with Session(engine) as db:
+        current = planning_run.current_result(db, world["product"], world["main"])
+        assert current is not None
+        assert db.get(PlanningRun, current.run_id).trigger == "immediate"  # type: ignore[union-attr]
+
+
+def test_the_rates_and_their_versions_come_from_one_read(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """The context reads the current freight rates once: the calculation's rates and the
+    versions named in the snapshot are the same rows."""
+    real = rates.current_rates
+    calls: list[int] = []
+
+    def counted(db: Session) -> object:
+        calls.append(1)
+        return real(db)
+
+    with Session(engine) as db, mock.patch.object(rates, "current_rates", counted):
+        planning_run.context(db, AS_OF, NOW)
+    assert len(calls) == 1
+
+
+# --- rules and parameters
+
+
+def test_a_rule_chosen_by_hand_before_the_manual_class_is_read_as_manual(
+    engine: Engine, factory: sessionmaker[Session], world: dict[str, int]
+) -> None:
+    """A version stored by the earlier code: origin "manual", status "assumption". It is read as
+    a manual setting, and the result lists it so — not as an assumption."""
+    with Session(engine) as db:
+        rule = BusinessRule(code="q32_f")
+        db.add(rule)
+        db.flush()
+        db.add(
+            BusinessRuleVersion(
+                business_rule_id=rule.id,
+                value="deferred",
+                status="assumption",
+                origin="manual",
+                reason="chosen before 0025",
+                created_by_login="test",
+            )
+        )
+        db.commit()
+        assert rules.current(db)["q32_f"].status == "manual"
+    (only,) = results(engine, planning_run.run_all(factory, "test", NOW))
+    assert "q32_f" in only.result["manual_rules"] and "q32_f" not in only.result["assumptions"]
+
+
+def test_an_import_reads_the_owners_once(engine: Engine, world: dict[str, int]) -> None:
+    """Two rows of a binding import: the module's products are read twice in all — once for the
+    codes, once for the owners — not once more for every row."""
+    second_product(engine)
+    real = sku.module_products
+    calls: list[int] = []
+
+    def counted(db: Session) -> object:
+        calls.append(1)
+        return real(db)
+
+    with Session(engine) as db:
+        plant = db.scalars(select(FactoryVersion)).one()
+        rows = [(2, "SKU-1", plant.name), (3, "SKU-2", plant.name)]
+        with mock.patch.object(sku, "module_products", counted):
+            found = sku.import_bindings(db, ACTOR, rows, MANUAL, "file")
+    assert found.errors == () and len(calls) == 2
+
+
+def test_a_screen_reads_the_freshness_in_its_own_session(
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int], card: str
+) -> None:
+    """The card renders its freshness without asking the pool for a second connection."""
+    sign_in(client, make_person(engine, app, "viewer", ("supply_planner.viewer",)))
+    with mock.patch.object(reference_web, "_freshness", side_effect=AssertionError("second")):
+        page = client.get(card)
+    assert page.status_code == 200 and "Свежесть данных" in page.text
+
+
+def test_coefficients_stored_as_1_00_equal_the_same_typed_as_1(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """A version stored before the canonical form holds "1.00" twelve times: saving 1 twelve
+    times again adds no version."""
+    with Session(engine) as db:
+        values = sku.WarehouseValues(None, "units", D(0), None, tuple([D(1)] * 12), None)
+        sku.save_in_warehouse(db, ACTOR, world["product"], world["main"], values, MANUAL, "x")
+        db.execute(update(SkuWarehouseVersion).values(seasonality=["1.00"] * 12))
+        db.flush()
+        outcome = sku.save_in_warehouse(
+            db, ACTOR, world["product"], world["main"], values, MANUAL, "x"
+        )
+        assert outcome == "unchanged"

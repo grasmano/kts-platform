@@ -39,7 +39,7 @@
   <p class="small muted">{{ t("supply_planner.ui.card.week_components") }}</p>
   <div class="table-responsive"><table class="table table-sm small">
     <thead><tr><th>{{ t("supply_planner.ui.card.week") }}</th><th>P</th><th>S</th><th>G</th><th>F</th><th>E</th><th>R</th><th>J</th><th>{{ t("supply_planner.ui.reserve") }}</th><th>X</th></tr></thead>
-    <tbody>{% for w in r.weeks %}<tr{% if w.balance.startswith("-") %} class="table-danger"{% endif %}><td>{{ w.week }}</td><td>{{ w.plan }}</td><td>{{ w.seasonality }}</td><td>{{ w.growth }}</td><td>{{ w.forecast }}{% if w.base is defined and w.base != w.forecast %} <span class="muted">({{ w.base }})</span>{% endif %}</td><td>{{ w.need }}</td><td>{{ w.receipt }}</td><td>{{ w.balance }}</td><td>{{ w.reserve }}</td><td>{{ w.lost }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for w in r.weeks %}<tr{% if w.balance and w.balance.startswith("-") %} class="table-danger"{% endif %}><td>{{ w.week }}</td><td>{{ w.plan }}</td><td>{{ w.seasonality }}</td><td>{{ w.growth }}</td><td>{{ w.forecast }}{% if w.base is defined and w.base != w.forecast %} <span class="muted">({{ w.base }})</span>{% endif %}</td><td>{{ w.need }}</td><td>{{ w.receipt }}</td><td>{{ w.balance if w.balance is not none else "—" }}</td><td>{{ w.reserve }}</td><td>{{ w.lost if w.lost is not none else "—" }}</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 

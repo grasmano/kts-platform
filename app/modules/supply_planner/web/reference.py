@@ -103,9 +103,18 @@ def _freshness(request: Request) -> list[Any]:
         return data_freshness(request, db)
 
 
-def render(request: Request, name: str, status_code: int = 200, **extra: Any) -> Response:
+def render(
+    request: Request,
+    name: str,
+    status_code: int = 200,
+    *,
+    db: Session | None = None,
+    **extra: Any,
+) -> Response:
+    """A screen of the module, with the data freshness (E03) read in the request's own session
+    ``db`` — no second connection from the pool (review WP6 verify)."""
     if "freshness" not in extra:
-        extra["freshness"] = _freshness(request)
+        extra["freshness"] = data_freshness(request, db) if db is not None else _freshness(request)
     return TEMPLATES.TemplateResponse(
         request,
         name,
@@ -133,6 +142,7 @@ def reference_page(
         request,
         "planner_reference.html",
         status_code,
+        db=db,
         manufacturers=service.current_manufacturers(db),
         manufacturer_history=service.manufacturer_history(db),
         containers=service.current_container_types(db),

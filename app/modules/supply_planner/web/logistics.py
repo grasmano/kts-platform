@@ -122,6 +122,7 @@ def page(
         request,
         "planner_logistics.html",
         status_code,
+        db=db,
         manufacturers=reference_service.current_manufacturers(db),
         factories=factories,
         factory_names={f.factory_id: f.name for f in factories},
