@@ -5,6 +5,11 @@ Every rule the calculation leans on is listed here with its question. Until the 
 confirms it — naming who in KTS confirmed it and when — it is an assumption, and every result
 using it carries the mark "assumption" (D-49). A rule with values (Q-32) can be changed; the value
 and the status are versions, journalled, and queue a recalculation of everything.
+
+Three classes (D-61): "confirmed" — confirmed by KTS (who and when); "manual" — chosen on purpose
+by the administrator with a reason, never shown as KTS's confirmation; "assumption" — the
+program's default nobody chose. Only an assumption marks results "assumption" and blocks
+approval; a manual choice is shown as a manual setting (review WP6).
 """
 
 from dataclasses import dataclass
@@ -21,6 +26,7 @@ from app.modules.supply_planner.services.versioning import Outcome, current_vers
 
 ASSUMPTION: Final = "assumption"
 CONFIRMED: Final = "confirmed"
+MANUAL: Final = "manual"
 
 
 @dataclass(frozen=True)
@@ -90,13 +96,19 @@ def current(db: Session) -> dict[str, RuleState]:
 
 
 def assumptions(states: dict[str, RuleState], used: list[str]) -> list[str]:
-    """The rules a result used that are still assumptions."""
-    return [code for code in used if code in states and states[code].status != CONFIRMED]
+    """The rules a result used that are still assumptions: nobody confirmed or chose them."""
+    return [code for code in used if code in states and states[code].status == ASSUMPTION]
+
+
+def manual_choices(states: dict[str, RuleState], used: list[str]) -> list[str]:
+    """The rules a result used that the administrator chose by hand (D-61: a manual setting)."""
+    return [code for code in used if code in states and states[code].status == MANUAL]
 
 
 def save(db: Session, actor: Actor, code: str, value: str, origin: Origin, reason: str) -> Outcome:
     """Set a rule's value; "confirmed KTS" as origin confirms it (with who and when), "manual"
-    keeps it an assumption (D-49: only KTS's confirmation lifts the mark)."""
+    makes it a manual setting (D-61): no longer the program's assumption, never KTS's
+    confirmation."""
     rule = BY_CODE.get(code)
     if rule is None:
         return "missing"
@@ -107,7 +119,7 @@ def save(db: Session, actor: Actor, code: str, value: str, origin: Origin, reaso
         entity = BusinessRule(code=code)
         db.add(entity)
         db.flush()
-    status = CONFIRMED if origin.kind == "confirmed" else ASSUMPTION
+    status = CONFIRMED if origin.kind == "confirmed" else MANUAL
     outcome, _saved, _previous = save_version(
         db,
         actor,

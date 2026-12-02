@@ -131,6 +131,17 @@ class DocumentLineRow:
     amount: Decimal
     reserve_goods: bool
     base_documents: tuple[int, ...]
+    invoice_state: str | None = None
+    reserve_until: date | None = None
+
+    def reserves_on(self, day: date) -> bool:
+        """The line holds a reserve on ``day``: its document reserves goods, is not cancelled and
+        the reservation has not expired — the rule of the reserve check E12 (D-18, Q-04)."""
+        return (
+            self.reserve_goods
+            and self.invoice_state != "CANCELLED"
+            and (self.reserve_until is None or self.reserve_until >= day)
+        )
 
 
 def _rows(db: Session, *conditions: Any) -> list[DocumentLineRow]:
@@ -144,13 +155,26 @@ def _rows(db: Session, *conditions: Any) -> list[DocumentLineRow]:
             SalesLine.amount,
             SalesLine.reserve_goods,
             SalesLine.base_documents,
+            SalesLine.invoice_state,
+            SalesLine.reserve_until,
         )
         .where(SalesLine.removed_at.is_(None), *conditions)
         .order_by(SalesLine.document_id, SalesLine.stable_row_id)
     ).all()
     return [
-        DocumentLineRow(d, r, p, w, day, amount, bool(reserve), tuple(int(x) for x in bases or ()))
-        for d, r, p, w, day, amount, reserve, bases in rows
+        DocumentLineRow(
+            d,
+            r,
+            p,
+            w,
+            day,
+            amount,
+            bool(reserve),
+            tuple(int(x) for x in bases or ()),
+            state,
+            until,
+        )
+        for d, r, p, w, day, amount, reserve, bases, state, until in rows
     ]
 
 
@@ -229,16 +253,18 @@ def _purchase_rows(db: Session, *conditions: Any) -> list[PurchaseRow]:
 
 
 def open_order_rows(
-    db: Session, product_external_id: int, warehouse_external_id: int
+    db: Session, product_external_id: int, warehouse_external_id: int | None = None
 ) -> list[PurchaseRow]:
-    """Lines of purchase orders in an open status for a product and warehouse (ERP-05)."""
-    return _purchase_rows(
-        db,
+    """Lines of purchase orders in an open status for a product (ERP-05), in one warehouse or,
+    without ``warehouse_external_id``, in all of them."""
+    conditions = [
         PurchaseLine.doc_type == "PRCORDER",
         PurchaseLine.status.in_(OPEN_ORDER_STATUSES),
         PurchaseLine.product_external_id == product_external_id,
-        PurchaseLine.warehouse_external_id == warehouse_external_id,
-    )
+    ]
+    if warehouse_external_id is not None:
+        conditions.append(PurchaseLine.warehouse_external_id == warehouse_external_id)
+    return _purchase_rows(db, *conditions)
 
 
 def receiving_rows(
@@ -253,6 +279,14 @@ def receiving_rows(
         PurchaseLine.product_external_id == product_external_id,
         or_(*(PurchaseLine.base_documents.contains([doc]) for doc in wanted)),
     )
+
+
+def warehouse_stock_times(db: Session) -> dict[int, datetime | None]:
+    """Warehouse external id -> when its stock was last read in full; None — not yet in full
+    (review WP4): stock freshness is judged per warehouse (D-61, D-66)."""
+    from app.integrations.erply.sync.stock import warehouse_freshness
+
+    return dict(warehouse_freshness(db))
 
 
 def data_times(db: Session) -> dict[str, datetime | None]:

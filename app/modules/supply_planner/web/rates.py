@@ -7,7 +7,7 @@ refusal is journalled like any other.
 from datetime import date
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import Field, StringConstraints
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from app.modules.supply_planner.web.reference import (
     EntityId,
     _OriginFields,
     business_today,
+    form_of,
     notice_of,
     origin_of,
     render,
@@ -34,15 +35,21 @@ Financials = Annotated[AuthContext, Depends(require(SUPPLY_PLANNER_FINANCIALS))]
 
 
 def financial_administrator(request: Request, auth: Financials) -> AuthContext:
-    """The module administrator's permission on top of the route's access rule (financials),
-    checked as a dependency: before the form is read, so a refusal never depends on the form."""
+    """The module administrator's permission on top of the route's access rule (financials).
+    The routes read their form with ``form_of`` declared after this dependency: the body is
+    parsed only once both permissions are checked, so a refusal never depends on the form,
+    a malformed one included (review WP6)."""
     if not auth.has(SUPPLY_PLANNER_ADMIN):
         raise Forbidden(SUPPLY_PLANNER_ADMIN, auth.actor(request))
     return auth
 
 
 FinancialAdmin = Annotated[AuthContext, Depends(financial_administrator)]
-Amount = Annotated[str, Field(max_length=24, pattern=r"^\d{1,12}([.,]\d{1,8})?$")]
+# No more places than the column keeps (SECURITY_BASELINE §8): a value is refused with 422 by the
+# form, never cut or failed by the database.
+FreightAmount = Annotated[str, Field(max_length=24, pattern=r"^\d{1,12}([.,]\d{1,2})?$")]  # 18,2
+Percent = Annotated[str, Field(max_length=12, pattern=r"^\d{1,4}([.,]\d{1,3})?$")]  # 7,3
+EurRate = Annotated[str, Field(max_length=24, pattern=r"^\d{1,10}([.,]\d{1,8})?$")]  # 18,8
 Day = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 OptionalDay = Annotated[str, Field(pattern=r"^(|\d{4}-\d{2}-\d{2})$")]
 Currency = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=3)]
@@ -56,19 +63,19 @@ class RateForm(_OriginFields):
     container_type_id: PositiveId
     period_start: Day
     period_end: OptionalDay = ""
-    amount: Amount
+    amount: FreightAmount
     currency: Currency
     includes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=256)] = ""
     active: bool = False
 
 
 class HoldingForm(_OriginFields):
-    percent_a_year: Amount
+    percent_a_year: Percent
 
 
 class ExchangeForm(_OriginFields):
     currency: Currency
-    eur_per_unit: Amount
+    eur_per_unit: EurRate
 
 
 def page(
@@ -109,7 +116,11 @@ def rates_page(
 
 @router.post("/rates/freight")
 def save_freight_rate(
-    request: Request, db: DB, _w: Write, auth: FinancialAdmin, data: Annotated[RateForm, Form()]
+    request: Request,
+    db: DB,
+    auth: FinancialAdmin,
+    _w: Write,
+    data: Annotated[RateForm, Depends(form_of(RateForm))],
 ) -> Response:
     origin = origin_of(data)
     if origin is None:
@@ -147,7 +158,11 @@ def save_freight_rate(
 
 @router.post("/rates/holding")
 def save_holding_rate(
-    request: Request, db: DB, _w: Write, auth: FinancialAdmin, data: Annotated[HoldingForm, Form()]
+    request: Request,
+    db: DB,
+    auth: FinancialAdmin,
+    _w: Write,
+    data: Annotated[HoldingForm, Depends(form_of(HoldingForm))],
 ) -> Response:
     origin = origin_of(data)
     if origin is None:
@@ -163,7 +178,11 @@ def save_holding_rate(
 
 @router.post("/rates/exchange")
 def save_exchange_rate(
-    request: Request, db: DB, _w: Write, auth: FinancialAdmin, data: Annotated[ExchangeForm, Form()]
+    request: Request,
+    db: DB,
+    auth: FinancialAdmin,
+    _w: Write,
+    data: Annotated[ExchangeForm, Depends(form_of(ExchangeForm))],
 ) -> Response:
     origin = origin_of(data)
     if origin is None:

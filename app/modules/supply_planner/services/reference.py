@@ -3,7 +3,8 @@ its author, reason and origin class (D-61), journalled in the same transaction.
 
 The entity row is locked while its version changes, so two administrators saving the same
 manufacturer or container type at once get one after the other. Saving the current value again
-adds no version.
+adds no version. A saved change queues the recalculation of everything (D-62): a manufacturer
+brings or takes its products, a container type its volume for the freight per unit.
 """
 
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from app.modules.supply_planner.models import (
     Manufacturer,
     ManufacturerVersion,
 )
+from app.modules.supply_planner.services import recalc
 
 MODULE: Final = "supply_planner"
 
@@ -197,6 +199,7 @@ def save_manufacturer(
             "created": created,
         },
     )
+    recalc.request(db, actor, recalc.Scope.all(), "manufacturer")
     return "saved", entity.id
 
 
@@ -279,4 +282,5 @@ def save_container_type(
             "created": created,
         },
     )
+    recalc.request(db, actor, recalc.Scope.all(), "container_type")
     return "saved", entity.id

@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from pydantic import Field, ValidationError
 from sqlalchemy.orm import Session
 
+from app.core import settings_store
 from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import SUPPLY_PLANNER_EDIT
 from app.core.errors import AppError
@@ -23,8 +24,14 @@ from app.core.origin import ORIGINS, Origin
 from app.core.web import pages
 from app.modules.supply_planner.domain import plan as domain
 from app.modules.supply_planner.domain.demand import week_of
-from app.modules.supply_planner.services import demand, plan, sku
-from app.modules.supply_planner.web.reference import _OriginFields, notice_of, origin_of, render
+from app.modules.supply_planner.services import demand, needs, plan, sku
+from app.modules.supply_planner.web.reference import (
+    _OriginFields,
+    notice_of,
+    only_fields,
+    origin_of,
+    render,
+)
 
 PLANS_PATH: Final = "/supply-planner/plans"
 router = APIRouter(prefix=PLANS_PATH)
@@ -197,6 +204,10 @@ def import_plans(
     db: DB,
     _w: Write,
     auth: Planner,
+    _fields: Annotated[
+        None,
+        Depends(only_fields("workbook", "origin", "reason", "confirmed_by", "confirmed_on")),
+    ],
     workbook: Annotated[UploadFile, File()],
     origin_kind: Annotated[str, Form(alias="origin", max_length=16)],
     reason: Annotated[str, Form(max_length=256)],
@@ -292,8 +303,12 @@ def analog(
             profile = plan.current_plan(db, source.id, warehouse_id)
         else:
             last = week_of(today()) - timedelta(weeks=1)
+            basis = str(settings_store.current(db, "supply_planner.stock_basis"))
+            # Regular demand only, as in the working forecast: sales that belong to confirmed
+            # needs are one-off (D-18, B13).
+            linked = needs.one_off(db, source, warehouses[warehouse_id], basis, today())
             weeks = demand.history(
-                db, source, warehouses[warehouse_id], last - timedelta(weeks=51), last
+                db, source, warehouses[warehouse_id], last - timedelta(weeks=51), last, linked
             )
             profile = {w.week: w.regular for w in weeks}
         return domain.scaled(profile, number(data.coefficient), data.shift_weeks)

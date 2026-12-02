@@ -6,17 +6,19 @@ interface, D-06). Every write needs the CSRF token and is journalled. A creation
 redirect, so reloading the page does not create a second record.
 """
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, Form, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader
-from pydantic import Field, StringConstraints
-from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.catalog import read as catalog_read
 from app.core.auth.deps import DB, AuthContext, Write, require
@@ -26,6 +28,7 @@ from app.core.web import pages
 from app.core.web.forms import ConfirmedBy, FormModel, IsoDate, OriginKind, TrimmedReason
 from app.modules.supply_planner import REFERENCE_PATH as REFERENCE_PATH
 from app.modules.supply_planner.services import reference as service
+from app.modules.supply_planner.web.freshness import data_freshness
 
 WEB_DIR: Final = Path(__file__).resolve().parent
 NOTICES: Final = {
@@ -90,7 +93,19 @@ class ContainerTypeForm(_OriginFields):
     active: bool = False
 
 
+def _freshness(request: Request) -> list[Any]:
+    """The data freshness every screen of the module shows (E03): read in a short session of
+    its own, so no screen can forget it."""
+    factory: sessionmaker[Session] | None = getattr(request.app.state, "sessions", None)
+    if factory is None:
+        return []
+    with factory() as db:
+        return data_freshness(request, db)
+
+
 def render(request: Request, name: str, status_code: int = 200, **extra: Any) -> Response:
+    if "freshness" not in extra:
+        extra["freshness"] = _freshness(request)
     return TEMPLATES.TemplateResponse(
         request,
         name,
@@ -213,3 +228,49 @@ def save_container_type(
     if data.container_type_id == 0:
         return RedirectResponse(f"{REFERENCE_PATH}?notice=container_type_added", status_code=303)
     return reference_page(request, db, notice=notice_of(outcome))
+
+
+def _refused(field: str, kind: str) -> RequestValidationError:
+    # Field values are never echoed back (core/errors.py): only the place and the kind.
+    return RequestValidationError([{"type": kind, "loc": ("body", field), "msg": kind}])
+
+
+def form_of[M: BaseModel](model: type[M]) -> Callable[[Request], Awaitable[M]]:
+    """A form read by a dependency, not by FastAPI before the route's dependencies: declared
+    after the access dependency, it is parsed only once the permission is checked — a user
+    without the permission gets 403 whatever the body is, a malformed one included (D-70,
+    SECURITY_BASELINE §7). Single-valued fields; unknown fields refused by the model."""
+
+    async def dependency(request: Request) -> M:
+        try:
+            form = await request.form()
+        except Exception:
+            raise _refused("form", "body_unreadable") from None
+        values: dict[str, Any] = {}
+        for key in form.keys():
+            items = form.getlist(key)
+            if len(items) != 1 or not isinstance(items[0], str):
+                raise _refused(key, "not_one_text")
+            values[key] = items[0]
+        try:
+            return model.model_validate(values)
+        except ValidationError as exc:
+            raise RequestValidationError(exc.errors(include_input=False)) from None
+
+    return dependency
+
+
+def only_fields(*names: str) -> Callable[[Request], Awaitable[None]]:
+    """The whole set of fields of an upload form: a field the route does not take, or a field
+    sent twice, is refused with 422 instead of being dropped unread (SECURITY_BASELINE §8)."""
+    allowed = frozenset(names) | {"csrf_token"}
+
+    async def dependency(request: Request) -> None:
+        form = await request.form()
+        for key in form.keys():
+            if key not in allowed:
+                raise _refused(key, "extra_forbidden")
+            if len(form.getlist(key)) != 1:
+                raise _refused(key, "not_one_value")
+
+    return dependency

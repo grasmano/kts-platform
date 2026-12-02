@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields, stamp with context %}
+{% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
 {% set active = "/supply-planner/" %}
 {% block content %}
 <p><a href="/supply-planner/">← {{ t("supply_planner.ui.table.title") }}</a></p>
 <h1 class="content__title">{{ t("supply_planner.ui.rules.title") }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("supply_planner.ui.rules.intro") }}</p>
 <table class="table table-sm align-middle">
@@ -15,7 +16,7 @@
       <td>{{ t("supply_planner.ui.rule." ~ s.definition.code) }}</td>
       <td>{{ s.definition.question }}</td>
       <td>{{ t("supply_planner.ui.rule_value." ~ s.value) }}</td>
-      <td>{% if s.status == "confirmed" %}<span class="badge text-bg-success">{{ t("supply_planner.ui.rules.confirmed") }}</span>{% else %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}</span>{% endif %}{% if s.version %}<br>{{ stamp(s.version) }}{% endif %}</td>
+      <td>{% if s.status == "confirmed" %}<span class="badge text-bg-success">{{ t("supply_planner.ui.rules.confirmed") }}</span>{% elif s.status == "manual" %}<span class="badge text-bg-info">{{ t("supply_planner.ui.rules.manual") }}</span>{% else %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}</span>{% endif %}{% if s.version %}<br>{{ stamp(s.version) }}{% endif %}</td>
       <td>
         <form method="post" action="/supply-planner/admin/rules/{{ s.definition.code }}" class="row g-1">
           {{ csrf() }}

@@ -4,6 +4,10 @@ of what it touches; repeated asks of the same scope before it runs are one reque
 A scope names factories (every warehouse of their products), factory x warehouse pairs, or
 everything. The run of a recalculation (WP6, slice 11) takes the pending requests together;
 until then a request only waits. Screens show "recalculating" while a request is pending.
+
+A request a run has taken is no longer joined: a change made while that run is going makes a new
+request, which the run does not close — the change is never lost (review WP6). Taking and asking
+share one lock, so a change still being saved is either taken whole or asked anew.
 """
 
 import hashlib
@@ -11,7 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.audit.journal import Actor
@@ -56,7 +60,11 @@ def request(db: Session, actor: Actor, scope: Scope, cause: str) -> int:
     db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK})
     wanted = scope.to_json()
     pending = db.scalars(
-        select(RecalcRequest).where(RecalcRequest.done_at.is_(None), RecalcRequest.scope == wanted)
+        select(RecalcRequest).where(
+            RecalcRequest.done_at.is_(None),
+            RecalcRequest.run_id.is_(None),
+            RecalcRequest.scope == wanted,
+        )
     ).first()
     if pending is not None:
         return pending.id
@@ -76,4 +84,44 @@ def pending(db: Session) -> list[RecalcRequest]:
         db.scalars(
             select(RecalcRequest).where(RecalcRequest.done_at.is_(None)).order_by(RecalcRequest.id)
         ).all()
+    )
+
+
+def take(db: Session, run_id: int) -> None:
+    """The run ``run_id`` takes every request waiting now; later ones stay for the next run."""
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK})
+    db.execute(
+        update(RecalcRequest)
+        .where(RecalcRequest.done_at.is_(None), RecalcRequest.run_id.is_(None))
+        .values(run_id=run_id, started_at=utc_now())
+    )
+
+
+def close(db: Session, run_id: int) -> None:
+    """The requests the run took are served."""
+    db.execute(
+        update(RecalcRequest)
+        .where(RecalcRequest.done_at.is_(None), RecalcRequest.run_id == run_id)
+        .values(done_at=utc_now())
+    )
+
+
+def release(db: Session, run_id: int) -> None:
+    """A run that failed gives its requests back: the next run takes them."""
+    db.execute(
+        update(RecalcRequest)
+        .where(RecalcRequest.done_at.is_(None), RecalcRequest.run_id == run_id)
+        .values(run_id=None, started_at=None)
+    )
+
+
+def waiting(db: Session) -> bool:
+    """A request no running run has taken."""
+    return (
+        db.scalar(
+            select(RecalcRequest.id)
+            .where(RecalcRequest.done_at.is_(None), RecalcRequest.run_id.is_(None))
+            .limit(1)
+        )
+        is not None
     )

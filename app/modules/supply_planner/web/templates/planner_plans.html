@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields with context %}
+{% from "_sp_macros.html" import data_state, origin_fields with context %}
 {% set active = "/supply-planner/plans" %}
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.plans.title") }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("supply_planner.ui.plans.intro") }}</p>
 {% if result %}

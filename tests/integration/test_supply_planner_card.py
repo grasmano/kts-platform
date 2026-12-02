@@ -3,6 +3,7 @@ calculation are those of ``test_supply_planner_run`` (168 to order). An override
 the weeks of 1 and 8 March: J = 50, 50, 30, 10, -10, -30; J'_6 = -50, the window 6-9 gives
 -50 … -110 -> Q = 110 -> 120 with the multiple of 24. The card shows it in the same response."""
 
+import secrets
 from datetime import date
 from decimal import Decimal
 from unittest import mock
@@ -25,7 +26,13 @@ __all__ = ["factory", "world"]
 
 
 def origin(**fields: str) -> dict[str, str]:
-    return {"origin": "manual", "reason": "Chain promotion moved", **fields}
+    # Every form of the card carries its one-time token (review WP6 data).
+    return {
+        "origin": "manual",
+        "reason": "Chain promotion moved",
+        "submission": secrets.token_urlsafe(24),
+        **fields,
+    }
 
 
 @pytest.fixture

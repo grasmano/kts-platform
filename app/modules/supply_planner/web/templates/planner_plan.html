@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields, stamp with context %}
+{% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
 {% set active = "/supply-planner/plans" %}
 {% set base = "/supply-planner/plans/" ~ product.id ~ "/" ~ warehouse.id %}
 {% macro qty(name, label) %}<div class="col-md-1"><input class="form-control form-control-sm" name="{{ name }}" inputmode="decimal" required placeholder="{{ label }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
@@ -8,6 +8,7 @@
 {% block content %}
 <p><a href="/supply-planner/plans">← {{ t("supply_planner.ui.plans.title") }}</a></p>
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }} · {{ warehouse.name }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 <p>{{ t("supply_planner.ui.plan.total", total=total | plain) }}{% if current %} · {{ t("supply_planner.ui.plan.tool." ~ current.tool) }} {{ stamp(current) }}{% endif %}</p>
 

@@ -1,8 +1,8 @@
 """Incoming goods and the earliest possible arrival of a product in a warehouse (WP6 slice 8;
 SUP-09, SUP-12, D-17, D-52, D-62).
 
-- Manual inbounds of warehouses without Erply are set by planners (``supply_planner.edit``) as
-  versions, journalled, queueing the recalculation of their pair.
+- Manual inbounds and the manual stock of warehouses without Erply are set by planners
+  (``supply_planner.edit``) as versions, journalled, queueing the recalculation of their pair.
 - ``incoming`` places open purchase order lines and manual inbounds in the weeks of the horizon
   (``domain.receipts``).
 - ``earliest_arrival`` — ``a_min``: ordering today, along the default route of the product's
@@ -10,21 +10,28 @@ SUP-09, SUP-12, D-17, D-52, D-62).
   named, never substituted: no factory, no default route, a stage without days, no calendar.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
 from app.core.audit.journal import Actor
 from app.core.origin import Origin
+from app.core.types import utc_now
 from app.integrations.erply import read as erply_read
 from app.modules.supply_planner.domain import calendar as calendar_domain
 from app.modules.supply_planner.domain import receipts as domain
-from app.modules.supply_planner.models import ManualInbound, ManualInboundVersion
+from app.modules.supply_planner.models import (
+    ManualInbound,
+    ManualInboundVersion,
+    ManualStock,
+    ManualStockVersion,
+)
 from app.modules.supply_planner.services import logistics, plan, recalc, sku
 from app.modules.supply_planner.services.versioning import Outcome, current_version, save_version
 
@@ -37,6 +44,16 @@ DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
         "day",
         "quantity",
         "active",
+        "origin",
+        "reason",
+        "created",
+    ),
+    "supply_planner.stock_counted": (
+        "product_id",
+        "warehouse_id",
+        "counted_on",
+        "physical",
+        "reserved",
         "origin",
         "reason",
         "created",
@@ -133,26 +150,114 @@ def incoming(
 ) -> list[domain.Incoming]:
     orders: list[domain.OrderLine] = []
     receipts: list[domain.ReceivingLine] = []
-    if warehouse.source_system == "erply":
-        rows = erply_read.open_order_rows(db, product.external_id, warehouse.external_id)
-        orders = [
-            domain.OrderLine(
-                (r.document_id, r.stable_row_id), product.id, r.amount, r.delivery_date
-            )
-            for r in rows
+    """Open order lines and manual inbounds of the pair in the weeks of the horizon.
+
+    A receipt may be based on orders of several warehouses: what it brought is spread among ALL
+    its open order lines of the product first, and only then the pair's lines are kept, so one
+    receipt is never taken off the orders of two warehouses (review WP6)."""
+    if warehouse.source_system != "erply":
+        manual = [
+            (m.day, m.quantity) for m in current_inbounds(db, product.id, warehouse.id) if m.active
         ]
-        receipts = [
-            domain.ReceivingLine(
-                (r.document_id, r.stable_row_id), product.id, r.amount, r.base_documents
-            )
-            for r in erply_read.receiving_rows(
-                db, product.external_id, {r.document_id for r in rows}
-            )
-        ]
-    manual = [
-        (m.day, m.quantity) for m in current_inbounds(db, product.id, warehouse.id) if m.active
+        return domain.place([], [], manual, first_week, horizon, as_of)
+    rows = erply_read.open_order_rows(db, product.external_id)
+    own = {
+        (r.document_id, r.stable_row_id)
+        for r in rows
+        if r.warehouse_external_id == warehouse.external_id
+    }
+    orders = [
+        domain.OrderLine((r.document_id, r.stable_row_id), product.id, r.amount, r.delivery_date)
+        for r in rows
     ]
-    return domain.place(orders, receipts, manual, first_week, horizon, as_of)
+    receipts = [
+        domain.ReceivingLine(
+            (r.document_id, r.stable_row_id), product.id, r.amount, r.base_documents
+        )
+        for r in erply_read.receiving_rows(db, product.external_id, {r.document_id for r in rows})
+    ]
+    placed = domain.place(orders, receipts, [], first_week, horizon, as_of)
+    return [i for i in placed if i.ref in own]
+
+
+# --- stock of a warehouse without Erply (D-69) -------------------------------------------------
+
+
+def current_stock(db: Session, product_id: int, warehouse_id: int) -> ManualStockVersion | None:
+    entity = db.scalars(
+        select(ManualStock.id).where(
+            ManualStock.product_id == product_id, ManualStock.warehouse_id == warehouse_id
+        )
+    ).first()
+    if entity is None:
+        return None
+    found: ManualStockVersion | None = current_version(
+        db, ManualStockVersion, "manual_stock_id", entity
+    )
+    return found
+
+
+def save_stock(
+    db: Session,
+    actor: Actor,
+    product_id: int,
+    warehouse_id: int,
+    counted_on: date,
+    physical: Decimal,
+    reserved: Decimal,
+    origin: Origin,
+    reason: str,
+) -> Outcome:
+    """The stock of a product in a warehouse without Erply, as counted (D-69): versions with the
+    author, reason and origin class; never for a warehouse of Erply, whose stock Erply gives."""
+    for value in (physical, reserved):
+        if not value.is_finite() or not Decimal(0) <= value <= MAX_QUANTITY:
+            raise InvalidValue("quantity")
+    if not plan.known_pair(db, product_id, warehouse_id):
+        return "missing"
+    warehouse = next(w for w in catalog_read.warehouses(db) if w.id == warehouse_id)
+    if warehouse.source_system == "erply":
+        raise InvalidValue("erply_warehouse")
+    # One entity per pair even for two first counts at once.
+    db.execute(
+        insert(ManualStock)
+        .values(product_id=product_id, warehouse_id=warehouse_id, created_at=utc_now())
+        .on_conflict_do_nothing(index_elements=["product_id", "warehouse_id"])
+    )
+    entity_id = db.scalars(
+        select(ManualStock.id).where(
+            ManualStock.product_id == product_id, ManualStock.warehouse_id == warehouse_id
+        )
+    ).one()
+    outcome, _saved, _previous = save_version(
+        db,
+        actor,
+        entity_model=ManualStock,
+        version_model=ManualStockVersion,
+        link="manual_stock_id",
+        entity_id=entity_id,
+        values={"counted_on": counted_on, "physical": physical, "reserved": reserved},
+        origin=origin,
+        reason=reason,
+        action="supply_planner.stock_counted",
+        object_type="manual_stock",
+        details={
+            "product_id": product_id,
+            "warehouse_id": warehouse_id,
+            "counted_on": counted_on.isoformat(),
+            "physical": format(physical.normalize(), "f"),
+            "reserved": format(reserved.normalize(), "f"),
+        },
+    )
+    if outcome == "saved":
+        row = sku.current(db, product_id)
+        scope = (
+            recalc.Scope.of_pairs([(row.factory_id, warehouse_id)])
+            if row is not None and row.factory_id is not None
+            else recalc.Scope.all()
+        )
+        recalc.request(db, actor, scope, "manual_stock")
+    return outcome
 
 
 @dataclass(frozen=True)
@@ -183,10 +288,20 @@ def route_inputs(db: Session, product_id: int, warehouse_id: int) -> "RouteInput
         return RouteInputs(None, None, None, ("no_route",))
     lead = logistics.lead_time_of(route)
     missing = tuple(f"no_days:{stage}" for stage in lead.missing())
-    calendar = logistics.calendar_of(logistics.current_calendars(db).get(row.factory_id))
+    stored = logistics.current_calendars(db).get(row.factory_id)
+    calendar = logistics.calendar_of(stored)
     if calendar is None:
         missing += ("no_calendar",)
-    return RouteInputs(route.route_id, lead, calendar, missing)
+    return RouteInputs(
+        route.route_id,
+        lead,
+        calendar,
+        missing,
+        {
+            "route": {"version": route.id, "origin": route.origin},
+            "calendar": {"version": stored.id, "origin": stored.origin} if stored else None,
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -195,6 +310,8 @@ class RouteInputs:
     lead: calendar_domain.LeadTime | None
     calendar: calendar_domain.FactoryCalendar | None
     missing: tuple[str, ...]
+    # The versions and origin classes used (D-61): kept in the run's snapshot.
+    sources: dict[str, Any] = field(default_factory=dict)
 
 
 def earliest_arrival(db: Session, product_id: int, warehouse_id: int, today: date) -> Arrival:

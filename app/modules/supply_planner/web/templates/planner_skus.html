@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields, no_data with context %}
+{% from "_sp_macros.html" import data_state, origin_fields, no_data with context %}
 {% set active = "/admin/settings" %}
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.skus.title") }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("supply_planner.ui.skus.intro") }}</p>
 {% if pending %}<div class="alert alert-info" role="status">{{ t("supply_planner.ui.recalc_pending", count=pending | length) }}</div>{% endif %}

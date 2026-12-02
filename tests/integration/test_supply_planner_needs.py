@@ -89,7 +89,7 @@ def world(engine: Engine) -> dict[str, int]:
 def result(db: Session, world: dict[str, int], basis: str) -> Result:
     product = next(p for p in sku.module_products(db) if p.id == world["product"])
     warehouse = next(w for w in sku.planning_warehouses(db) if w.id == world["main"])
-    return needs.state(db, product, warehouse, basis)
+    return needs.state(db, product, warehouse, basis, date(2027, 3, 1))
 
 
 def test_a_linked_order_with_a_partial_shipment(engine: Engine, world: dict[str, int]) -> None:

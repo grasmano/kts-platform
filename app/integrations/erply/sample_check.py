@@ -3,8 +3,9 @@
 Reads from Erply, with the working credentials and their rights mark (D-59) and through the shared
 throttle, the same data the synchronisation keeps, and compares it with the database:
 
-- **stock and reserve** of every product x warehouse (``getProductStock`` with
-  ``getAmountReserved=1``, one request per warehouse; a product Erply leaves out has zero);
+- **stock and reserve** of every known product x warehouse (``getProductStock`` with
+  ``getAmountReserved=1``, one request per warehouse; a product Erply leaves out has zero, and
+  the database must hold that zero: a missing state is a difference, not a match — E01);
 - **open purchase order rows** (``getPurchaseDocuments``, orders in an open status): product,
   warehouse, quantity, ETA, status, by ``(document, stableRowID)``.
 
@@ -12,7 +13,9 @@ The sample of E06 is the whole set: the requests are the same. Only counts are p
 quantity, code, name, number or credential (AGENTS.md: owner's data stays on the machine). Run
 it right after a successful stock and purchases run: what changed in Erply since then differs by
 nature; order rows of a document Erply changed after the last successful purchases run are
-counted apart. Nothing is written to the database or to Erply.
+counted apart — only when both times are known and the change is the later one. A row whose time
+of change is unknown stays a difference: an unknown time proves nothing (AGENTS.md). Nothing is
+written to the database or to Erply.
 """
 
 import argparse
@@ -57,6 +60,8 @@ class Report:
     reserved_differs: int = 0
     # Erply names a known product in a warehouse where the database has no state for it.
     stock_missing_here: int = 0
+    # Erply leaves a known product out (zero) and the database has no state, not the zero (E01).
+    stock_zero_missing_here: int = 0
     # Erply names a product the catalogue does not know (the catalogue run brings it).
     stock_unknown_product: int = 0
     stock_unreadable: int = 0
@@ -68,6 +73,8 @@ class Report:
     order_only_here: int = 0
     # Differences in documents Erply changed after the last successful purchases run.
     order_changed_after_sync: int = 0
+    # Differences whose time of change in Erply, or the time of the last run, is unknown.
+    order_change_time_unknown: int = 0
     order_unreadable: int = 0
     stock_synced_at: datetime | None = None
     purchases_synced_at: datetime | None = None
@@ -78,6 +85,7 @@ class Report:
             self.physical_differs
             == self.reserved_differs
             == self.stock_missing_here
+            == self.stock_zero_missing_here
             == self.stock_unknown_product
             == self.stock_unreadable
             == 0
@@ -158,7 +166,15 @@ def _check_stock(factory: sessionmaker[Session], client: ErplyClient, report: Re
                 )
             }
         report.warehouses += 1
-        report.stock_missing_here += sum(1 for product in erply if product not in here)
+        # Every known product of the warehouse: a product Erply leaves out must have its zero.
+        for product in known.values():
+            if product in here:
+                continue
+            if product in erply:
+                report.stock_missing_here += 1
+            else:
+                report.stock_zero_missing_here += 1
+            report.stock_pairs += 1
         for product, (physical, reserved) in here.items():
             expected = erply.get(product, (ZERO, ZERO))
             report.stock_pairs += 1
@@ -218,23 +234,24 @@ def _check_orders(
     report.order_rows = len(erply.keys() | here.keys())
     report.order_only_here = sum(1 for key in here if key not in erply)
     for key, values in erply.items():
+        changed = values.get("erply_changed_at")
+        # Explained only by a change Erply made after the last run, with both times known.
+        unknown = purchases_since is None or changed is None
         changed_after = (
-            purchases_since is None
-            or values.get("erply_changed_at") is None
-            or values["erply_changed_at"] > purchases_since
+            purchases_since is not None and changed is not None and changed > purchases_since
         )
         line = here.get(key)
         if line is None:
             report.order_only_erply += 1
-            report.order_changed_after_sync += changed_after
-            continue
-        differing = [name for name in ORDER_FIELDS if getattr(line, name) != values.get(name)]
-        if differing:
+        else:
+            differing = [name for name in ORDER_FIELDS if getattr(line, name) != values.get(name)]
+            if not differing:
+                report.order_equal += 1
+                continue
             report.order_rows_differing += 1
             report.order_differs.update(differing)
-            report.order_changed_after_sync += changed_after
-        else:
-            report.order_equal += 1
+        report.order_changed_after_sync += changed_after
+        report.order_change_time_unknown += unknown
 
 
 def _minutes_since(moment: datetime | None) -> str:
@@ -252,13 +269,15 @@ def lines(report: Report) -> list[str]:
         f"Stock: warehouses {report.warehouses}; product x warehouse pairs {report.stock_pairs}; "
         f"equal {report.stock_equal}; physical differs {report.physical_differs}; "
         f"reserved differs {report.reserved_differs}; named by Erply but not here "
-        f"{report.stock_missing_here}; unknown products {report.stock_unknown_product}; "
+        f"{report.stock_missing_here}; zero (left out by Erply) but not here "
+        f"{report.stock_zero_missing_here}; unknown products {report.stock_unknown_product}; "
         f"unreadable rows {report.stock_unreadable}",
         f"Open order rows: {report.order_rows}; equal {report.order_equal}; differing "
         f"{report.order_rows_differing} ({differs or 'no field'}); only in Erply "
         f"{report.order_only_erply}; only here {report.order_only_here}; of the differing and "
         f"Erply-only, changed in Erply after the last purchases run "
-        f"{report.order_changed_after_sync}; unreadable documents {report.order_unreadable}",
+        f"{report.order_changed_after_sync}; time of change unknown "
+        f"{report.order_change_time_unknown}; unreadable documents {report.order_unreadable}",
         f"E06 stock: {'match' if report.stock_matches else 'DIFFERENCES'}; "
         f"open orders: {'match' if report.orders_match else 'DIFFERENCES'}",
     ]

@@ -25,7 +25,7 @@ from app.modules.supply_planner.domain import receipts as rc
 from app.modules.supply_planner.domain import recommendation as rec
 from app.modules.supply_planner.domain.demand import planning_stock
 
-ALGORITHM: Final = "wp6-1"
+ALGORITHM: Final = "wp6-2"
 ZERO: Final = Decimal(0)
 
 
@@ -84,6 +84,12 @@ class WeekRow:
     balance: Decimal
     reserve: Decimal
     lost: Decimal
+    # The components of the week's forecast (SUP-14): the plan P_t, the seasonal coefficient S_t,
+    # the growth factor G_t, and the forecast before overrides.
+    plan: Decimal = ZERO
+    seasonality: Decimal = Decimal(1)
+    growth: Decimal = Decimal(1)
+    base: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -166,10 +172,15 @@ def compute(inputs: PairInputs) -> PairResult:
         },
         inputs.similar_tolerance,
     )
-    if inputs.links:
+    # Needs of every warehouse of the product take part in allocating shipments (one shipment
+    # may serve reservations of several warehouses); only this pair's needs are its demand.
+    own_needs = {n.id for n in inputs.needs if n.warehouse == inputs.warehouse_id}
+    if any(link.need in own_needs for link in inputs.links):
         rules.add("reserving_docs")
     need_by_week = [ZERO] * horizon
     for state in needs.needs:
+        if state.need.id not in own_needs:
+            continue
         index = (state.need.week - first).days // 7
         if index < 0 and state.rest > 0:
             # A need of a past week not yet extinguished: carried into the first week when the
@@ -320,6 +331,10 @@ def compute(inputs: PairInputs) -> PairResult:
                 balances[t].balance,
                 weeks[t].reserve,
                 balances[t].lost,
+                forecast.weeks[t].plan,
+                forecast.weeks[t].seasonality,
+                forecast.weeks[t].growth,
+                forecast.weeks[t].base,
             )
             for t in range(horizon)
         ],

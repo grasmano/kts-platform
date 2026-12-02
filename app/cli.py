@@ -47,7 +47,7 @@ from app.integrations import erply
 from app.integrations.erply import sample_check
 from app.integrations.erply.client import ErplyClient
 from app.integrations.erply.sync import jobs as erply_jobs
-from app.modules import logistics_audit
+from app.modules import logistics_audit, supply_planner
 from app.modules.logistics_audit import rates_cli, tariff_cli
 
 logger = logging.getLogger(__name__)
@@ -364,6 +364,7 @@ def sp_forecast_quality(rest: list[str]) -> int:
 
 # The error codes and texts of modules and integrations (D-06: the core imports no module).
 logistics_audit.register()
+supply_planner.register()
 erply.register()
 
 # Module commands: the rest of the command line goes to the module's own tool (WP3, audit §10.7).

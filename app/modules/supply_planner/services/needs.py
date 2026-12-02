@@ -348,44 +348,112 @@ def state(
     product: catalog_read.ProductFacts,
     warehouse: catalog_read.WarehouseFacts,
     basis: str,
+    as_of: date,
 ) -> domain.Result:
-    """Every active need of the pair with its links, from the Erply lines of the product."""
-    found = inputs(db, product, warehouse)
+    """Every active need of the product with its links, from the Erply lines of the product; the
+    pair's needs are those of ``warehouse``."""
+    found = inputs(db, product, warehouse, as_of)
     return domain.needs_state(
         found.needs,
         found.links,
         found.reserves,
         found.shipments,
         basis,
-        {tuple(int(x) for x in k.split(":")): v for k, v in found.manual.items()},  # type: ignore[misc]
+        parse_manual(found.manual),
+    )
+
+
+def parse_manual(
+    manual: dict[str, list[tuple[domain.LineRef, Decimal]]],
+) -> dict[domain.LineRef, list[tuple[domain.LineRef, Decimal]]]:
+    found: dict[domain.LineRef, list[tuple[domain.LineRef, Decimal]]] = {}
+    for key, parts in manual.items():
+        document, row = key.split(":")
+        found[(int(document), int(row))] = parts
+    return found
+
+
+def one_off(
+    db: Session,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    basis: str,
+    as_of: date,
+) -> dict[domain.LineRef, Decimal]:
+    """Sales quantities that belong to confirmed needs (D-18): never regular demand. One rule for
+    the working forecast, the analog's history of a plan and the quality report."""
+    return dict(state(db, product, warehouse, basis, as_of).one_off)
+
+
+def _product_needs(db: Session, product_id: int) -> list[ConfirmedNeedVersion]:
+    return list(
+        db.scalars(
+            select(ConfirmedNeedVersion)
+            .where(
+                ConfirmedNeedVersion.valid_to.is_(None),
+                ConfirmedNeedVersion.active.is_(True),
+                ConfirmedNeedVersion.product_id == product_id,
+            )
+            .order_by(
+                ConfirmedNeedVersion.warehouse_id,
+                ConfirmedNeedVersion.week,
+                ConfirmedNeedVersion.confirmed_need_id,
+            )
+        ).all()
     )
 
 
 def inputs(
-    db: Session, product: catalog_read.ProductFacts, warehouse: catalog_read.WarehouseFacts
+    db: Session,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    as_of: date,
 ) -> Inputs:
-    """The confirmed needs of the pair and the Erply lines they reach."""
-    needs = [n for n in current_needs(db, product.id, warehouse.id) if n.active]
+    """The confirmed needs and the Erply lines they reach.
+
+    For a warehouse of Erply: the needs of the product in EVERY warehouse with their links. One
+    shipment may be based on reservations of several warehouses; it is allocated once, with every
+    linked line known, or each warehouse would see the other's linked line as unlinked and give
+    it the shipment first (review WP6). The calculation counts only the pair's needs.
+
+    A line holds a reserve on ``as_of`` only while its document reserves goods, is not cancelled
+    and its reservation has not expired (the rule of E12); an expired or cancelled line stays a
+    candidate for shipments, but extinguishes nothing as a reserve."""
+    if warehouse.source_system != "erply":
+        own = [n for n in current_needs(db, product.id, warehouse.id) if n.active]
+        return Inputs(
+            [
+                domain.Need(n.confirmed_need_id, product.id, warehouse.id, n.week, n.quantity)
+                for n in own
+            ],
+            [],
+            [],
+            [],
+            {},
+        )
+    needs = _product_needs(db, product.id)
     links = [
         link for link in current_links(db, [n.confirmed_need_id for n in needs]) if link.active
     ]
+    internal = {
+        w.external_id: w.id for w in catalog_read.warehouses(db) if w.source_system == "erply"
+    }
     # Reserving lines of the product, and every linked line even if its document no longer
     # reserves (an order turned into an invoice): its shipments must still reach it, or a
-    # shipped need would count again (D-18). Only the reserve flag says whether it still holds.
+    # shipped need would count again (D-18). Only ``reserves_on`` says whether it still holds.
     rows: dict[domain.LineRef, erply_read.DocumentLineRow] = {}
-    if warehouse.source_system == "erply":
-        for row in erply_read.reserving_rows(db, product.external_id):
-            rows[(row.document_id, row.stable_row_id)] = row
-        for link in links:
-            if not link.is_sale:
-                found = erply_read.sales_row(db, link.document_id, link.stable_row_id)
-                if found is not None:
-                    rows[(found.document_id, found.stable_row_id)] = found
+    for row in erply_read.reserving_rows(db, product.external_id):
+        rows[(row.document_id, row.stable_row_id)] = row
+    for link in links:
+        if not link.is_sale:
+            found = erply_read.sales_row(db, link.document_id, link.stable_row_id)
+            if found is not None:
+                rows[(found.document_id, found.stable_row_id)] = found
     shipments = erply_read.shipping_rows(db, product.external_id, {ref[0] for ref in rows})
     shipments = [s for s in shipments if (s.document_id, s.stable_row_id) not in rows]
     return Inputs(
         [
-            domain.Need(n.confirmed_need_id, product.id, warehouse.id, n.week, n.quantity)
+            domain.Need(n.confirmed_need_id, product.id, n.warehouse_id, n.week, n.quantity)
             for n in needs
         ],
         [
@@ -401,9 +469,9 @@ def inputs(
             domain.ReserveLine(
                 ref,
                 product.id,
-                warehouse.id if r.warehouse_external_id == warehouse.external_id else -1,
+                internal.get(r.warehouse_external_id or 0, -1),
                 r.amount,
-                r.reserve_goods,
+                r.reserves_on(as_of),
             )
             for ref, r in rows.items()
         ],
@@ -419,3 +487,46 @@ def inputs(
         ],
         {f"{d}:{r}": parts for (d, r), parts in manual_allocations(db).items()},
     )
+
+
+@dataclass(frozen=True)
+class AmbiguousShipment:
+    """A shipping line whose base documents hold a line of the pair's needs that the draft
+    allocation could not settle (SP08 (8)): what the draft gave, what may be chosen."""
+
+    ref: domain.LineRef
+    quantity: Decimal
+    draft: tuple[tuple[domain.LineRef, Decimal], ...]
+    candidates: tuple[domain.LineRef, ...]
+
+
+def ambiguous_shipments(
+    db: Session,
+    product: catalog_read.ProductFacts,
+    warehouse: catalog_read.WarehouseFacts,
+    basis: str,
+    as_of: date,
+) -> list[AmbiguousShipment]:
+    found = inputs(db, product, warehouse, as_of)
+    result = domain.needs_state(
+        found.needs, found.links, found.reserves, found.shipments, basis, parse_manual(found.manual)
+    )
+    lines = {
+        link.link.line
+        for state in result.needs
+        if state.need.warehouse == warehouse.id
+        for link in state.links
+        if link.ambiguous
+    }
+    documents = {line[0] for line in lines}
+    reserves = [r.ref for r in found.reserves]
+    return [
+        AmbiguousShipment(
+            s.ref,
+            s.quantity,
+            tuple(result.allocations.get(s.ref, ())),
+            tuple(ref for ref in reserves if ref[0] in s.base_documents),
+        )
+        for s in found.shipments
+        if documents & set(s.base_documents)
+    ]

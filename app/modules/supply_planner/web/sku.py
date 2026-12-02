@@ -28,7 +28,9 @@ from app.modules.supply_planner.web.rates import FinancialAdmin
 from app.modules.supply_planner.web.reference import (
     _OriginFields,
     business_today,
+    form_of,
     notice_of,
+    only_fields,
     origin_of,
     render,
 )
@@ -40,7 +42,14 @@ PlannerAdmin = Annotated[AuthContext, Depends(require(SUPPLY_PLANNER_ADMIN))]
 ProductId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 WarehouseId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 # A number typed with a point or a comma; empty — not set (no data).
-Number = Annotated[str, Field(max_length=24, pattern=r"^(|-?\d{1,12}([.,]\d{1,6})?)$")]
+# Never more digits than the column keeps (SECURITY_BASELINE §8): refused by the form with 422,
+# not failed by the database.
+Number = Annotated[str, Field(max_length=24, pattern=r"^(|-?\d{1,12}([.,]\d{1,6})?)$")]  # 18,6
+Volume = Annotated[str, Field(max_length=16, pattern=r"^(|\d{1,6}([.,]\d{1,6})?)$")]  # 12,6
+Mass = Annotated[str, Field(max_length=16, pattern=r"^(|\d{1,9}([.,]\d{1,3})?)$")]  # 12,3
+Coefficient = Annotated[str, Field(max_length=12, pattern=r"^(|\d{1,4}([.,]\d{1,4})?)$")]  # 8,4
+Growth = Annotated[str, Field(max_length=12, pattern=r"^(|-?\d{1,5}([.,]\d{1,3})?)$")]  # 8,3
+Weight = Annotated[str, Field(max_length=8, pattern=r"^(|\d([.,]\d{1,4})?)$")]  # 5,4
 OptionalId = Annotated[int, Field(ge=0, le=2**63 - 1)]  # 0 — not set
 
 
@@ -48,10 +57,10 @@ class SkuForm(_OriginFields):
     factory_id: OptionalId = 0
     moq: Number = ""
     order_multiple: Number = ""
-    pack_volume_m3: Number = ""
-    pack_weight_kg: Number = ""
+    pack_volume_m3: Volume = ""
+    pack_weight_kg: Mass = ""
     analog_product_id: OptionalId = 0
-    analog_coefficient: Number = ""
+    analog_coefficient: Coefficient = ""
     lifecycle: Annotated[str, Field(pattern=r"^(active|new|phase_out)$")] = "active"
 
 
@@ -64,8 +73,8 @@ class WarehouseForm(_OriginFields):
     sales_start: Annotated[str, Field(pattern=r"^(|\d{4}-\d{2}-\d{2})$")] = ""
     reserve_kind: Annotated[str, Field(pattern=r"^(|units|weeks)$")] = ""
     reserve_value: Number = ""
-    growth_pct: Number = ""
-    blend_weight: Number = ""
+    growth_pct: Growth = ""
+    blend_weight: Weight = ""
     s1: Number = ""
     s2: Number = ""
     s3: Number = ""
@@ -83,7 +92,7 @@ class WarehouseForm(_OriginFields):
 class GroupForm(_OriginFields):
     group_id: Annotated[int, Field(ge=1, le=2**63 - 1)]
     warehouse_id: Annotated[int, Field(ge=1, le=2**63 - 1)]
-    growth_pct: Number = ""
+    growth_pct: Growth = ""
     s1: Number = ""
     s2: Number = ""
     s3: Number = ""
@@ -239,6 +248,10 @@ def import_bindings(
     db: DB,
     _w: Write,
     auth: PlannerAdmin,
+    _fields: Annotated[
+        None,
+        Depends(only_fields("workbook", "origin", "reason", "confirmed_by", "confirmed_on")),
+    ],
     workbook: Annotated[UploadFile, File()],
     origin_kind: Annotated[str, Form(alias="origin", max_length=16)],
     reason: Annotated[str, Form(max_length=256)],
@@ -308,10 +321,10 @@ def save_sku(
 def save_price(
     request: Request,
     db: DB,
-    _w: Write,
     auth: FinancialAdmin,
+    _w: Write,
     product_id: ProductId,
-    data: Annotated[PriceForm, Form()],
+    data: Annotated[PriceForm, Depends(form_of(PriceForm))],
 ) -> Response:
     # One access rule per route (S01): financials; the price is a parameter of the module's
     # administration, so the administrator's permission is required as well (FinancialAdmin).

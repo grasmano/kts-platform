@@ -47,8 +47,11 @@
   </div>
   <div class="col-md-1"><button class="btn btn-sm btn-secondary" type="submit">{{ t("supply_planner.ui.table.apply") }}</button></div>
 </form>
+{% set query = "manufacturer=" ~ manufacturer ~ "&sort=" ~ sort ~ "&flagged=" ~ flagged ~ "&limit=" ~ limit %}
+{% macro pager() %}{% if pages > 1 %}<nav class="small mb-2" aria-label="{{ t('supply_planner.ui.table.pages') }}">{{ t("supply_planner.ui.table.page_of", page=page, pages=pages, total=total) }}{% if page > 1 %} · <a href="?{{ query }}&page={{ page - 1 }}">{{ t("supply_planner.ui.table.previous") }}</a>{% endif %}{% if page < pages %} · <a href="?{{ query }}&page={{ page + 1 }}">{{ t("supply_planner.ui.table.next") }}</a>{% endif %}</nav>{% endif %}{% endmacro %}
 
 {% if rows %}
+{{ pager() }}
 <div class="table-responsive">
 <table class="table table-sm align-middle">
   <thead><tr>
@@ -61,7 +64,7 @@
     <th>{{ t("supply_planner.ui.table.flags") }}</th>
   </tr></thead>
   <tbody>
-  {% for result, product, warehouse in rows %}{% set r = result.result %}{% set tb = r.table or {} %}
+  {% for result, product, warehouse in rows %}{% set r = result %}{% set tb = result.table or {} %}
     <tr>
       <td><a href="/supply-planner/sku/{{ product.id }}/{{ result.warehouse_id }}">{{ product.code or ("#" ~ product.external_id) }}</a><br><span class="small muted">{{ product.name }}</span></td>
       <td>{{ warehouse.name if warehouse else ("#" ~ result.warehouse_id) }}</td>
@@ -84,6 +87,7 @@
   </tbody>
 </table>
 </div>
+{{ pager() }}
 {% elif run %}
 <p class="muted">{{ t("supply_planner.ui.table.empty") }}</p>
 {% endif %}

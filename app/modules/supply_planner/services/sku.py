@@ -16,7 +16,7 @@ with origin class, reason and author (D-61) and queues the recalculation it touc
 """
 
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -24,6 +24,7 @@ from typing import Any, Final
 
 from openpyxl import load_workbook
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
@@ -31,6 +32,7 @@ from app.core.audit import journal
 from app.core.audit.journal import Actor
 from app.core.files import check_xlsx_upload
 from app.core.origin import Origin
+from app.core.types import utc_now
 from app.modules.supply_planner.models import (
     FactoryVersion,
     Sku,
@@ -212,9 +214,35 @@ def _positive(value: Decimal | None, name: str) -> None:
         raise InvalidValue(name)
 
 
-def _sku_entity(db: Session, product_id: int) -> int | None:
-    found = db.scalars(select(Sku.id).where(Sku.product_id == product_id)).first()
+def _lock_sku(db: Session, product_id: int) -> int:
+    """The product's SKU entity, created if needed and locked for the transaction: every save
+    of its parameters, the price or the rest, reads the current version under this one lock,
+    so neither undoes the other (D-70)."""
+    db.execute(
+        insert(Sku)
+        .values(product_id=product_id, created_at=utc_now())
+        .on_conflict_do_nothing(index_elements=["product_id"])
+    )
+    found: int = db.scalars(
+        select(Sku.id).where(Sku.product_id == product_id).with_for_update()
+    ).one()
     return found
+
+
+def manufacturers_of(db: Session, product_id: int) -> set[int]:
+    """The module's manufacturers a product belongs to, by brand or supplier (D-65)."""
+    product = next((p for p in module_products(db) if p.id == product_id), None)
+    if product is None:
+        return set()
+    return {
+        m.manufacturer_id
+        for m in reference.current_manufacturers(db)
+        if m.in_module
+        and (
+            product.brand_external_id in m.brand_external_ids
+            or product.supplier_external_id in m.supplier_external_ids
+        )
+    }
 
 
 def _known_product(db: Session, product_id: int) -> bool:
@@ -230,6 +258,10 @@ def _check(db: Session, product_id: int, values: SkuValues) -> None:
         factory = current_version(db, FactoryVersion, "factory_id", values.factory_id)
         if factory is None:
             raise InvalidValue("factory")
+        # The chain manufacturer -> factories -> products (D-65): a product takes only a
+        # factory of a manufacturer it belongs to.
+        if factory.manufacturer_id not in manufacturers_of(db, product_id):
+            raise InvalidValue("foreign_factory")
     if values.analog_product_id is not None:
         if values.analog_product_id == product_id:
             raise InvalidValue("analog_self")
@@ -240,23 +272,22 @@ def _check(db: Session, product_id: int, values: SkuValues) -> None:
         raise InvalidValue("analog_pair")
 
 
+Merge = Callable[[SkuVersion | None], tuple["SkuValues", tuple[Decimal | None, str | None], bool]]
+
+
 def _save(
     db: Session,
     actor: Actor,
     product_id: int,
-    values: SkuValues,
-    price: tuple[Decimal | None, str | None],
-    price_changed: bool,
+    merge: Merge,
     origin: Origin,
     reason: str,
 ) -> Outcome:
-    entity_id = _sku_entity(db, product_id)
-    if entity_id is None:
-        entity = Sku(product_id=product_id)
-        db.add(entity)
-        db.flush()
-        entity_id = entity.id
+    """``merge`` makes what to save from the version current under the lock: (values, price,
+    whether the price changed)."""
+    entity_id = _lock_sku(db, product_id)
     previous = current_version(db, SkuVersion, "sku_id", entity_id)
+    values, price, price_changed = merge(previous)
     outcome, _entity, _previous = save_version(
         db,
         actor,
@@ -302,6 +333,10 @@ def _save(
     return outcome
 
 
+def _canonical(value: Decimal) -> str:
+    return "0" if value == 0 else format(value.normalize(), "f")
+
+
 def _text(value: Decimal | None) -> str | None:
     return None if value is None else str(value)
 
@@ -313,9 +348,11 @@ def save(
     if not _known_product(db, product_id):
         return "missing"
     _check(db, product_id, values)
-    row = current(db, product_id)
-    price = (row.purchase_price, row.currency) if row else (None, None)
-    return _save(db, actor, product_id, values, price, False, origin, reason)
+
+    def merge(row: SkuVersion | None) -> tuple[SkuValues, tuple[Decimal | None, str | None], bool]:
+        return values, ((row.purchase_price, row.currency) if row else (None, None)), False
+
+    return _save(db, actor, product_id, merge, origin, reason)
 
 
 def save_price(
@@ -337,9 +374,12 @@ def save_price(
         len(currency) == CURRENCY_LENGTH and currency.isascii() and currency.isupper()
     ):
         raise InvalidValue("currency")
-    row = current(db, product_id)
-    changed = row is None or (row.purchase_price, row.currency) != (price, currency)
-    return _save(db, actor, product_id, values_of(row), (price, currency), changed, origin, reason)
+
+    def merge(row: SkuVersion | None) -> tuple[SkuValues, tuple[Decimal | None, str | None], bool]:
+        changed = row is None or (row.purchase_price, row.currency) != (price, currency)
+        return values_of(row), (price, currency), changed
+
+    return _save(db, actor, product_id, merge, origin, reason)
 
 
 def save_in_warehouse(
@@ -378,7 +418,11 @@ def save_in_warehouse(
         entity = SkuWarehouse(product_id=product_id, warehouse_id=warehouse_id)
         db.add(entity)
         db.flush()
-    seasonality = None if values.seasonality is None else [str(c) for c in values.seasonality]
+    # One text for one number (1 and 1.00 alike): saving the same coefficients again adds no
+    # version (D-70).
+    seasonality = (
+        None if values.seasonality is None else [_canonical(c) for c in values.seasonality]
+    )
     outcome, _entity, _previous = save_version(
         db,
         actor,
@@ -472,8 +516,10 @@ def import_bindings(
         if p.code:
             products.setdefault(p.code.strip(), []).append(p.id)
     factories: dict[str, list[int]] = {}
+    owner_of: dict[int, int] = {}
     for f in db.scalars(select(FactoryVersion).where(FactoryVersion.valid_to.is_(None))):
         factories.setdefault(f.name.strip().casefold(), []).append(f.factory_id)
+        owner_of[f.factory_id] = f.manufacturer_id
     errors: list[tuple[int, str]] = []
     wanted: dict[int, int] = {}
     for number, code, factory in rows:
@@ -489,6 +535,9 @@ def import_bindings(
             errors.append((number, "ambiguous_factory"))
         elif product_ids[0] in wanted and wanted[product_ids[0]] != factory_ids[0]:
             errors.append((number, "conflicting_rows"))
+        elif owner_of.get(factory_ids[0]) not in manufacturers_of(db, product_ids[0]):
+            # The rule of a single save (D-65): the factory's manufacturer owns the product.
+            errors.append((number, "foreign_factory"))
         else:
             wanted[product_ids[0]] = factory_ids[0]
     if not rows:
@@ -497,10 +546,14 @@ def import_bindings(
         return ImportResult(len(rows), 0, 0, tuple(errors))
     saved = unchanged = 0
     for product_id, factory_id in wanted.items():
-        row = current(db, product_id)
-        values = replace(values_of(row), factory_id=factory_id)
-        price = (row.purchase_price, row.currency) if row else (None, None)
-        outcome = _save(db, actor, product_id, values, price, False, origin, reason)
+
+        def merge(
+            row: SkuVersion | None, factory_id: int = factory_id
+        ) -> tuple[SkuValues, tuple[Decimal | None, str | None], bool]:
+            values = replace(values_of(row), factory_id=factory_id)
+            return values, ((row.purchase_price, row.currency) if row else (None, None)), False
+
+        outcome = _save(db, actor, product_id, merge, origin, reason)
         saved += outcome == "saved"
         unchanged += outcome == "unchanged"
     journal.write(

@@ -275,11 +275,21 @@ def import_rows(
             weeks[week] = quantity
     if not rows:
         errors.append((0, "empty"))
+    # Every merged plan is checked before the first is written: weeks of the file together with
+    # the weeks already planned may pass the limit (review WP6) -- refused, nothing saved.
+    merged_plans: dict[tuple[int, int], dict[date, Decimal]] = {}
+    if not errors:
+        for (product_id, warehouse_id), weeks in wanted.items():
+            merged = {**current_plan(db, product_id, warehouse_id), **weeks}
+            try:
+                _check(merged)
+            except InvalidValue as exc:
+                errors.append((0, str(exc.args[0])))
+            merged_plans[(product_id, warehouse_id)] = merged
     if errors:
         return ImportResult(len(rows), 0, 0, 0, tuple(errors))
     saved = unchanged = 0
-    for (product_id, warehouse_id), weeks in wanted.items():
-        merged = {**current_plan(db, product_id, warehouse_id), **weeks}
+    for (product_id, warehouse_id), merged in merged_plans.items():
         outcome = save_plan(db, actor, product_id, warehouse_id, merged, "import", origin, reason)
         saved += outcome == "saved"
         unchanged += outcome == "unchanged"

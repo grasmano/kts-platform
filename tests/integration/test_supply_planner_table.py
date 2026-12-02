@@ -125,7 +125,8 @@ def test_the_rule_registry_screen(
     assert bad.status_code == 422
     with Session(engine) as db:
         states = rules.current(db)
-    assert (states["q32_f"].value, states["q32_f"].status) == ("lost", "assumption")
+    # A manual choice is a manual setting (D-61), no longer an assumption (review WP6 data).
+    assert (states["q32_f"].value, states["q32_f"].status) == ("lost", "manual")
     assert (states["q32_e"].value, states["q32_e"].status) == ("deferred", "confirmed")
     viewer = other_client(app)
     sign_in(viewer, make_person(engine, app, "viewer", ("supply_planner.viewer",)))

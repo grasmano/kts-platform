@@ -17,7 +17,6 @@ from typing import Final
 from sqlalchemy.orm import Session
 
 from app.core import i18n, settings_store
-from app.modules.supply_planner.domain import needs as needs_domain
 from app.modules.supply_planner.domain import quality as domain
 from app.modules.supply_planner.domain.cost import arrival_week
 from app.modules.supply_planner.domain.demand import week_of
@@ -33,7 +32,9 @@ def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
     basis = str(settings_store.current(db, "supply_planner.stock_basis"))
     last_reference = week_of(today) - timedelta(weeks=max(domain.HORIZONS))
     references = [last_reference - timedelta(weeks=step * k) for k in range(dates)]
-    first = week_of(today) - timedelta(weeks=52 * HISTORY_YEARS)
+    # History for the earliest reference date: N weeks before it, and never less than the years
+    # seasonality is drawn from (review WP6: a fixed start left N = 156 without a case).
+    first = min(references) - timedelta(weeks=max(n, 52 * HISTORY_YEARS))
     owners = {m.manufacturer_id: m for m in reference.current_manufacturers(db) if m.in_module}
     found: list[domain.Case] = []
     for product in sku.module_products(db):
@@ -48,15 +49,7 @@ def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
         )
         for warehouse in sku.planning_warehouses(db):
             # The same split of linked sales as the working forecast (D-18, D-50).
-            raw = needs.inputs(db, product, warehouse)
-            linked = needs_domain.needs_state(
-                raw.needs,
-                raw.links,
-                raw.reserves,
-                raw.shipments,
-                basis,
-                {tuple(int(x) for x in k.split(":")): v for k, v in raw.manual.items()},  # type: ignore[misc]
-            ).one_off
+            linked = needs.one_off(db, product, warehouse, basis, today)
             history = demand.history(
                 db, product, warehouse, first, week_of(today) - timedelta(weeks=1), linked
             )

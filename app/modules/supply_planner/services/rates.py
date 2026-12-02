@@ -13,10 +13,12 @@ from decimal import Decimal
 from typing import Final
 
 from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.audit.journal import Actor
 from app.core.origin import Origin
+from app.core.types import utc_now
 from app.modules.supply_planner.domain.freight import Rate, overlaps
 from app.modules.supply_planner.models import (
     ContainerTypeVersion,
@@ -220,7 +222,10 @@ def save_holding_rate(
 ) -> Outcome:
     if not Decimal(0) <= percent <= Decimal(100):
         raise InvalidValue("percent")
-    entity = db.scalars(select(HoldingRate.id).order_by(HoldingRate.id)).first()
+    # The one row of the module, made atomically: two first saves at once find the same row (the
+    # database keeps it one, uq_holding_rate_one), and the entity lock orders their versions.
+    db.execute(insert(HoldingRate).values(created_at=utc_now()).on_conflict_do_nothing())
+    entity = db.scalars(select(HoldingRate.id)).one()
     outcome, _entity, _previous = save_version(
         db,
         actor,

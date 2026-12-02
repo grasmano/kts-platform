@@ -1,9 +1,11 @@
 """The planning table and the module's own navigation (WP6 slice 12; SUP-14, SUP-17, D-47, D-49,
 D-65, E03): ``supply_planner.view``; money only with ``supply_planner.financials`` (D-51, D-68).
 
-The table shows the latest finished run: stock, sales of the last 30/90/365 days, goods on the
+The table shows each pair's current result: stock, sales of the last 30/90/365 days, goods on the
 way, risk, deadline, quantity, the unavoidable deficit apart, every flag; the run's time and its
-data's time; "out of date" with the recalculation queued (D-47). "Recalculate" (``edit``) queues
+data's time; "out of date" with the recalculation queued (D-47). It is filtered, sorted and cut
+into pages in the database, reading only the columns it shows (SECURITY_BASELINE §8: server-side
+paging, at most 500 rows a page). "Recalculate" (``edit``) queues
 the run and is journalled. The navigation links the module's screens by permission — the data
 quality screen for every viewer (the [P2] carried from WP5 review).
 """
@@ -32,6 +34,7 @@ from app.modules.supply_planner.web.reference import render
 
 TABLE_PATH: Final = "/supply-planner/"
 SORTS: Final = ("deadline", "risk", "code", "quantity")
+PAGE_SIZE: Final = 100
 
 router = APIRouter(prefix="/supply-planner")
 
@@ -73,40 +76,29 @@ def table(
     manufacturer: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
     sort: Annotated[str, Query(pattern=r"^(deadline|risk|code|quantity)$")] = "deadline",
     flagged: Annotated[str, Query(max_length=32, pattern=r"^[a-z_]*$")] = "",
+    page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
+    limit: Annotated[int, Query(ge=1, le=planning_run.MAX_PAGE)] = PAGE_SIZE,
 ) -> Response:
-    run = planning_run.latest(db)
+    run = planning_run.current_run(db)
     products = {p.id: p for p in sku.module_products(db)}
-    warehouses = {w.id: w for w in catalog_read.warehouses(db)}
     belongs = owners(db)
-    rows = []
-    if run is not None:
-        for result in planning_run.current_results(db):
-            product = products.get(result.product_id)
-            if product is None:
-                continue
-            if manufacturer and manufacturer not in belongs.get(product.id, []):
-                continue
-            if flagged and flagged not in result.flags:
-                continue
-            rows.append((result, product, warehouses.get(result.warehouse_id)))
-
-    def key(row: tuple[object, catalog_read.ProductFacts, object]) -> tuple[object, ...]:
-        result = row[0]
-        code = row[1].code or ""
-        if sort == "code":
-            return (code,)
-        if sort == "quantity":
-            return (-result.quantity, code)  # type: ignore[attr-defined]
-        if sort == "risk":
-            return (result.risk_week is None, result.risk_week or "", code)  # type: ignore[attr-defined]
-        return (result.deadline is None, result.deadline or "", code)  # type: ignore[attr-defined]
-
-    rows.sort(key=key)
+    # In code order, as ``module_products`` gives them; one manufacturer's or all.
+    shown = [p for p in products if not manufacturer or manufacturer in belongs.get(p, [])]
+    found, total = planning_run.table_page(
+        db, shown, flagged=flagged, sort=sort, offset=(page - 1) * limit, limit=limit
+    )
+    warehouses = {w.id: w for w in catalog_read.warehouses(db)}
+    rows = [(r, products[r.product_id], warehouses.get(r.warehouse_id)) for r in found]
+    pages = max(1, -(-total // limit))
     return render(
         request,
         "planning_table.html",
         run=run,
         rows=rows,
+        total=total,
+        page=page,
+        pages=pages,
+        limit=limit,
         out_of_date=planning_run.out_of_date(db),
         job=planning_run.job_state(db),
         freshness=data_freshness(request, db),

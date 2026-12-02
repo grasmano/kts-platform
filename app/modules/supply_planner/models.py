@@ -228,6 +228,11 @@ class RecalcRequest(Base):
     requested_by_login: Mapped[str] = mapped_column(String(64))
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     done_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # The run that took the request (review WP6): a change made while that run is going makes a
+    # new request instead of joining one the run will close.
+    run_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.planning_run.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class Sku(_Entity, Base):
@@ -334,10 +339,13 @@ class FreightRateVersion(_Version, Base):
 
 
 class HoldingRate(_Entity, Base):
-    """The one holding (capital) rate of the module."""
+    """The one holding (capital) rate of the module: the database keeps it one (review WP6)."""
 
     __tablename__ = "holding_rate"
-    __table_args__ = ({"schema": SCHEMA},)
+    __table_args__ = (
+        Index("uq_holding_rate_one", text("(true)"), unique=True),
+        {"schema": SCHEMA},
+    )
 
 
 class HoldingRateVersion(_Version, Base):
@@ -603,6 +611,48 @@ class ManualInboundVersion(_Version, Base):
     active: Mapped[bool] = mapped_column(Boolean)
 
 
+class ManualStock(_Entity, Base):
+    """The stock of a product in a warehouse without Erply (D-69, CAT-03): one per pair."""
+
+    __tablename__ = "manual_stock"
+    __table_args__ = (UniqueConstraint("product_id", "warehouse_id"), {"schema": SCHEMA})
+
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+
+
+class ManualStockVersion(_Version, Base):
+    """A count of the stock typed by a planner: physical and reserved, and the day counted."""
+
+    __tablename__ = "manual_stock_version"
+    __table_args__ = (
+        _current_index("manual_stock_version", "manual_stock_id"),
+        {"schema": SCHEMA},
+    )
+
+    manual_stock_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.manual_stock.id"), index=True
+    )
+    counted_on: Mapped[date] = mapped_column(Date)
+    physical: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    reserved: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+
+
+class FormSubmission(Base):
+    """A form of the SKU card already handled (review WP6): the token of a form that creates a
+    record, so that sending the same form again creates nothing more."""
+
+    __tablename__ = "form_submission"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, index=True)
+
+
 class BusinessRule(_Entity, Base):
     """A business rule of the registry (D-49, SUP-15), by its code."""
 
@@ -661,6 +711,7 @@ class PlanningResult(Base):
     __tablename__ = "planning_result"
     __table_args__ = (
         UniqueConstraint("run_id", "product_id", "warehouse_id"),
+        Index("ix_planning_result_pair", "product_id", "warehouse_id", "run_id"),
         {"schema": SCHEMA},
     )
 

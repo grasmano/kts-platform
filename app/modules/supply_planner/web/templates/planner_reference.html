@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_sp_macros.html" import data_state with context %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
 {% macro origin_fields() %}
@@ -52,6 +53,7 @@
 {% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.reference.title") }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("supply_planner.ui.reference.intro") }}</p>
 

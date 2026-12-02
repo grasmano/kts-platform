@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields, stamp with context %}
+{% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
 {% set active = "/admin/settings" %}
 {% macro rate_form(r=None) %}
 {% set key = r.freight_rate_id if r else 'new' %}
@@ -32,6 +32,7 @@
 {% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.rates.title") }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("supply_planner.ui.rates.intro") }}</p>
 {% if pending %}<div class="alert alert-info" role="status">{{ t("supply_planner.ui.recalc_pending", count=pending | length) }}</div>{% endif %}

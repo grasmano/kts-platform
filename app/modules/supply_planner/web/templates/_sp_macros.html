@@ -10,3 +10,10 @@
 {% endmacro %}
 {% macro stamp(v) %}<span class="muted">— {{ t("supply_planner.ui.origin." ~ v.origin) }}{% if v.confirmed_by %} ({{ v.confirmed_by }}, {{ v.confirmed_on }}){% endif %}, {{ v.valid_from | dt }}, {{ v.created_by_login }}</span>{% endmacro %}
 {% macro no_data() %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.no_data") }}</span>{% endmacro %}
+{% macro data_state(freshness, calculated_at=none) %}
+<section class="mb-3 small" aria-label="{{ t('supply_planner.ui.freshness.title') }}">
+  {% if calculated_at %}<p class="mb-1">{{ t("supply_planner.ui.table.calculated", at=(calculated_at | dt)) }}</p>{% endif %}
+  {% if freshness | selectattr("stale") | list %}<div class="alert alert-warning py-1 mb-1" role="status">{{ t("supply_planner.ui.freshness.stale_alert") }}</div>{% endif %}
+  <p class="mb-0">{{ t("supply_planner.ui.freshness.title") }}: {% for row in freshness %}{{ t(row.title_key) }} {{ (row.last_success_at | dt) if row.last_success_at else "—" }}{% if row.stale %} <span class="badge text-bg-warning">{{ t("ui.integrations.stale") }}</span>{% endif %}{% if not loop.last %}; {% endif %}{% else %}{{ t("supply_planner.ui.freshness.none") }}{% endfor %}</p>
+</section>
+{% endmacro %}

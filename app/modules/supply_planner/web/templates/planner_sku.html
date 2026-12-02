@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields, stamp, no_data with context %}
+{% from "_sp_macros.html" import data_state, origin_fields, stamp, no_data with context %}
 {% set active = "/admin/settings" %}
 {% macro num(name, value, label) %}<div class="col-md-1"><input class="form-control form-control-sm" name="{{ name }}" inputmode="decimal" value="{{ value | plain if value is not none else '' }}" placeholder="{{ label }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
 {% block content %}
 <p><a href="/supply-planner/admin/skus">← {{ t("supply_planner.ui.skus.title") }}</a></p>
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }}</h1>
+{{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 {% if row %}<p class="small">{{ stamp(row) }}</p>{% endif %}
 

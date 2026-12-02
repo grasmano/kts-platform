@@ -1,12 +1,17 @@
 """The card of a product in a warehouse (WP6 slice 13; SUP-14, SUP-08, SUP-08a, SUP-05, SUP-09,
 D-41, SP01): ``supply_planner.view`` to look, ``supply_planner.edit`` to change.
 
-The card shows the pair's current result — the weekly projection, the components P, H, w, S, G,
-receipts, the unavoidable deficit apart from the recommendation, the explanation steps — and the
-inputs planners change: forecast overrides, confirmed needs and their links to Erply lines,
-one-off sales, past outages, manual inbounds of a warehouse without Erply. Every change is saved
-as a version, journalled, and recalculates the pair in the same response (D-41); money only with
-``financials``.
+The card shows the pair's current result — the weekly projection with the components P, H, w,
+S, G of every week, receipts, the unavoidable deficit apart from the recommendation, the
+explanation steps, where the parameters came from — the time of the calculation and the
+freshness of the data (E03), and the inputs planners change: forecast overrides, confirmed needs
+(added, corrected, taken off) and their links to Erply lines, the allocation of an ambiguous
+shipment, one-off sales, past outages, the stock and inbounds of a warehouse without Erply.
+Every change is saved as a version, journalled, and recalculates the pair in the same response
+(D-41); money only with ``financials``.
+
+Every form of the card carries a one-time token (``services.submission``): the same form sent
+twice — a reload of the answer, a double click — changes nothing the second time.
 """
 
 from datetime import date
@@ -19,6 +24,7 @@ from pydantic import Field, StringConstraints
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
+from app.core import settings_store
 from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import (
     SUPPLY_PLANNER_EDIT,
@@ -28,7 +34,14 @@ from app.core.auth.permissions import (
 from app.core.origin import ORIGINS, Origin
 from app.integrations.erply import read as erply_read
 from app.modules.supply_planner.domain.demand import week_of
-from app.modules.supply_planner.services import demand, forecast, needs, sku, supply
+from app.modules.supply_planner.services import (
+    demand,
+    forecast,
+    needs,
+    sku,
+    submission,
+    supply,
+)
 from app.modules.supply_planner.services import run as planning_run
 from app.modules.supply_planner.web.planning import navigation
 from app.modules.supply_planner.web.reference import (
@@ -46,48 +59,80 @@ Planner = Annotated[AuthContext, Depends(require(SUPPLY_PLANNER_EDIT))]
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
 Day = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 Amount = Annotated[str, Field(max_length=24, pattern=r"^-?\d{1,12}([.,]\d{1,6})?$")]
+Quantity = Annotated[str, Field(max_length=24, pattern=r"^\d{1,12}([.,]\d{1,6})?$")]
 Erply = Annotated[int, Field(ge=1, le=2**63 - 1)]
+Token = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")]
+# "document/row=quantity; …" — the reserving lines a shipping line is allocated to (D-18).
+Parts = Annotated[
+    str,
+    Field(
+        max_length=1000,
+        pattern=r"^\s*\d{1,19}/\d{1,19}=\d{1,12}([.,]\d{1,6})?"
+        r"(\s*;\s*\d{1,19}/\d{1,19}=\d{1,12}([.,]\d{1,6})?){0,19}\s*$",
+    ),
+]
 LAST_HISTORY_WEEKS: Final = 26
 
 
-class OverrideForm(_OriginFields):
+class _CardForm(_OriginFields):
+    submission: Token
+
+
+class OverrideForm(_CardForm):
     first_day: Day
     last_day: Day
     kind: Annotated[str, Field(pattern=r"^(value|units|percent)$")]
     amount: Amount
 
 
-class OverrideOffForm(_OriginFields):
+class OverrideOffForm(_CardForm):
     override_id: Erply
 
 
-class NeedForm(_OriginFields):
+class NeedForm(_CardForm):
     day: Day
     quantity: Amount
     source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=128)]
 
 
-class LinkForm(_OriginFields):
+class NeedEditForm(NeedForm):
+    need_id: Erply
+    active: bool = False
+
+
+class LinkForm(_CardForm):
     need_id: Erply
     document_id: Erply
     stable_row_id: Erply
     quantity: Amount
 
 
-class OutageForm(_OriginFields):
+class AllocationForm(_CardForm):
+    document_id: Erply
+    stable_row_id: Erply
+    parts: Parts
+
+
+class OutageForm(_CardForm):
     start: Day
     end: Day
 
 
-class OneOffForm(_OriginFields):
+class OneOffForm(_CardForm):
     document_id: Erply
     stable_row_id: Erply
     one_off: bool = False
 
 
-class InboundForm(_OriginFields):
+class InboundForm(_CardForm):
     day: Day
     quantity: Amount
+
+
+class StockForm(_CardForm):
+    counted_on: Day
+    physical: Quantity
+    reserved: Quantity = "0"
 
 
 def _pair(
@@ -113,18 +158,17 @@ def card(
     if pair is None:
         return render(request, "sp_card_missing.html", 404, nav=navigation(auth))
     product, warehouse = pair
-    current = next(
-        (
-            r
-            for r in planning_run.current_results(db)
-            if (r.product_id, r.warehouse_id) == (product_id, warehouse_id)
-        ),
-        None,
-    )
+    current = planning_run.current_result(db, product_id, warehouse_id)
     history: list[Any] = []
     if current is not None and current.inputs:
         history = list(current.inputs["forecast"]["history"])[-LAST_HISTORY_WEEKS:]
     found_needs = needs.current_needs(db, product_id, warehouse_id)
+    can_edit = auth.has(SUPPLY_PLANNER_EDIT)
+    ambiguous: list[needs.AmbiguousShipment] = []
+    if can_edit and current is not None and "ambiguous_shipment" in current.flags:
+        basis = str(settings_store.current(db, "supply_planner.stock_basis"))
+        ambiguous = needs.ambiguous_shipments(db, product, warehouse, basis, business_today())
+    manual_warehouse = warehouse.source_system != "erply"
     return render(
         request,
         "sp_card.html",
@@ -133,17 +177,21 @@ def card(
         warehouse=warehouse,
         current=current,
         r=current.result if current is not None else None,
+        calculated_at=planning_run.finished_at(db, current.run_id) if current else None,
         history=history,
         overrides=forecast.current_overrides(db, product_id, warehouse_id),
         needs=found_needs,
         links=needs.current_links(db, [n.confirmed_need_id for n in found_needs]),
+        ambiguous=ambiguous,
         outages=demand.current_outages(db, product_id, warehouse_id),
         inbounds=supply.current_inbounds(db, product_id, warehouse_id),
-        manual_warehouse=warehouse.source_system != "erply",
+        stock=supply.current_stock(db, product_id, warehouse_id) if manual_warehouse else None,
+        manual_warehouse=manual_warehouse,
         financials=auth.has(SUPPLY_PLANNER_FINANCIALS),
-        can_edit=auth.has(SUPPLY_PLANNER_EDIT),
+        can_edit=can_edit,
         origins=ORIGINS,
         today=business_today().isoformat(),
+        new_token=submission.new_token,
         nav=navigation(auth),
         error=error,
         notice=notice,
@@ -162,16 +210,27 @@ def number(text: str) -> Decimal:
         raise ValueError("number") from None
 
 
+def parts_of(text: str) -> list[tuple[tuple[int, int], Decimal]]:
+    """ "document/row=quantity; …" -> the parts of a manual allocation."""
+    found: list[tuple[tuple[int, int], Decimal]] = []
+    for item in text.split(";"):
+        line, quantity = item.strip().split("=")
+        document, row = line.split("/")
+        found.append(((int(document), int(row)), number(quantity)))
+    return found
+
+
 def _change(
     request: Request,
     db: Session,
     auth: AuthContext,
     product_id: int,
     warehouse_id: int,
-    data: _OriginFields,
+    data: _CardForm,
     save: "Any",
 ) -> Response:
-    """Save a change, then recalculate the pair in the same response (D-41)."""
+    """Save a change, then recalculate the pair in the same response (D-41). A form already
+    handled changes nothing again."""
     pair = _pair(db, product_id, warehouse_id)
     if pair is None:
         return render(request, "sp_card_missing.html", 404, nav=navigation(auth))
@@ -185,6 +244,10 @@ def _change(
             warehouse_id,
             422,
             error="supply_planner.ui.source_required",
+        )
+    if not submission.claim(db, data.submission):
+        return card(
+            request, db, auth, product_id, warehouse_id, notice="supply_planner.ui.already_saved"
         )
     try:
         outcome = save(origin)
@@ -304,6 +367,40 @@ def add_need(
     return _change(request, db, auth, product_id, warehouse_id, data, save)
 
 
+@router.post("/{product_id}/{warehouse_id}/needs/edit")
+def edit_need(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: Planner,
+    product_id: Id,
+    warehouse_id: Id,
+    data: Annotated[NeedEditForm, Form()],
+) -> Response:
+    """A confirmed need of this pair corrected (the customer's order went from 100 to 60) or
+    taken off (``active`` unticked): a new version of the same need, never a second need (T35)."""
+
+    def save(origin: Origin) -> str:
+        mine = {n.confirmed_need_id for n in needs.current_needs(db, product_id, warehouse_id)}
+        if data.need_id not in mine:
+            return "missing"
+        return needs.save_need(
+            db,
+            auth.actor(request),
+            data.need_id,
+            product_id,
+            warehouse_id,
+            week_of(date.fromisoformat(data.day)),
+            number(data.quantity),
+            data.source,
+            data.active,
+            origin,
+            data.reason,
+        )
+
+    return _change(request, db, auth, product_id, warehouse_id, data, save)
+
+
 @router.post("/{product_id}/{warehouse_id}/links")
 def link_line(
     request: Request,
@@ -326,6 +423,46 @@ def link_line(
             data.document_id,
             data.stable_row_id,
             number(data.quantity),
+            True,
+            origin,
+            data.reason,
+        )
+
+    return _change(request, db, auth, product_id, warehouse_id, data, save)
+
+
+@router.post("/{product_id}/{warehouse_id}/allocations")
+def allocate_shipment(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: Planner,
+    product_id: Id,
+    warehouse_id: Id,
+    data: Annotated[AllocationForm, Form()],
+) -> Response:
+    """SP08 (8): the planner allocates an ambiguous shipping line of this pair by hand among the
+    reserving lines of its base documents; the manual allocation replaces the draft (D-18)."""
+
+    def save(origin: Origin) -> str:
+        pair = _pair(db, product_id, warehouse_id)
+        line = erply_read.sales_row(db, data.document_id, data.stable_row_id)
+        # Only a shipping line of this product in this warehouse, from its own card.
+        if (
+            pair is None
+            or line is None
+            or line.reserve_goods
+            or line.product_external_id != pair[0].external_id
+            or pair[1].source_system != "erply"
+            or line.warehouse_external_id != pair[1].external_id
+        ):
+            return "missing"
+        return needs.allocate(
+            db,
+            auth.actor(request),
+            data.document_id,
+            data.stable_row_id,
+            parts_of(data.parts),
             True,
             origin,
             data.reason,
@@ -417,6 +554,37 @@ def add_inbound(
             date.fromisoformat(data.day),
             number(data.quantity),
             True,
+            origin,
+            data.reason,
+        )
+
+    return _change(request, db, auth, product_id, warehouse_id, data, save)
+
+
+@router.post("/{product_id}/{warehouse_id}/stock")
+def count_stock(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: Planner,
+    product_id: Id,
+    warehouse_id: Id,
+    data: Annotated[StockForm, Form()],
+) -> Response:
+    """The stock of a warehouse without Erply, as counted (D-69): its planning starts from it."""
+
+    def save(origin: Origin) -> str:
+        counted_on = date.fromisoformat(data.counted_on)
+        if counted_on > business_today():
+            raise ValueError("counted_on")
+        return supply.save_stock(
+            db,
+            auth.actor(request),
+            product_id,
+            warehouse_id,
+            counted_on,
+            number(data.physical),
+            number(data.reserved),
             origin,
             data.reason,
         )

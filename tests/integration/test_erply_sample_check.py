@@ -4,10 +4,12 @@ by hand: products 1-5 and 9 of the catalogue x warehouses 1 and 2, one open orde
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.catalog.models import Product, Warehouse
 from app.integrations.erply import sample_check
+from app.integrations.erply.models import StockState
 from app.integrations.erply.sync import catalog, documents, stock
 from app.integrations.erply.sync import engine as sync_engine
 from tests.integration.test_erply_sync_catalog import client
@@ -82,6 +84,41 @@ def test_an_order_row_changed_after_the_last_run_is_explained(
     assert report.order_differs == {"delivery_date": 1}
     assert report.order_changed_after_sync == 1
     assert report.orders_match
+
+
+def test_an_order_row_without_a_time_of_change_stays_a_difference(
+    factory: sessionmaker[Session], synced: DocErply
+) -> None:
+    """Review WP6 data: the amount differs (50 against 40) and Erply gives no lastModified. An
+    unknown time proves no later change: the row stays an unexplained difference."""
+    order = synced.purchases["PRCORDER"][0]
+    order["rows"][0]["amount"] = 50
+    order.pop("lastModified", None)
+    report = sample_check.check(factory, client(synced))
+    assert report.order_rows_differing == 1
+    assert (report.order_changed_after_sync, report.order_change_time_unknown) == (0, 1)
+    assert not report.orders_match
+
+
+def test_a_zero_missing_in_the_database_is_a_difference(
+    engine: Engine, factory: sessionmaker[Session], synced: DocErply
+) -> None:
+    """Review WP6 data: Erply leaves product 1 out of warehouse 1 (so it has zero there) and the
+    database has no state for the pair instead of that zero (E01): one difference, 12 pairs still
+    checked — it was a match, the pair was in no count."""
+    synced.stock[1] = [r for r in synced.stock[1] if r["productID"] != 1]
+    with Session(engine) as db:
+        product = db.scalars(select(Product.id).where(Product.external_id == 1)).one()
+        warehouse = db.scalars(select(Warehouse.id).where(Warehouse.external_id == 1)).one()
+        db.execute(
+            delete(StockState).where(
+                StockState.product_id == product, StockState.warehouse_id == warehouse
+            )
+        )
+        db.commit()
+    report = sample_check.check(factory, client(synced))
+    assert (report.stock_pairs, report.stock_zero_missing_here) == (12, 1)
+    assert not report.stock_matches
 
 
 def test_an_open_order_erply_no_longer_lists_is_a_difference(
