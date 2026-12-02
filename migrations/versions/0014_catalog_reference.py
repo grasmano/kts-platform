@@ -11,6 +11,7 @@ Create Date: 2026-12-01
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -23,7 +24,7 @@ depends_on: str | Sequence[str] | None = None
 SCHEMA = "catalog"
 
 
-def _change_columns() -> list[sa.Column[object]]:
+def _change_columns() -> list[sa.Column[Any]]:
     return [
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("reason", sa.String(length=256), nullable=False),
@@ -34,7 +35,7 @@ def _change_columns() -> list[sa.Column[object]]:
     ]
 
 
-def _version_columns() -> list[sa.Column[object]]:
+def _version_columns() -> list[sa.Column[Any]]:
     return [
         *_change_columns(),
         sa.Column("origin", sa.String(length=16), nullable=False),

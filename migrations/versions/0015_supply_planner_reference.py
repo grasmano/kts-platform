@@ -7,6 +7,7 @@ Create Date: 2026-12-01
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -30,7 +31,7 @@ def _entity(name: str) -> None:
     )
 
 
-def _version(name: str, entity: str, columns: list[sa.Column[object]]) -> None:
+def _version(name: str, entity: str, columns: list[sa.Column[Any]]) -> None:
     op.create_table(
         name,
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
