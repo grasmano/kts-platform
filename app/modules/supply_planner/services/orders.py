@@ -1,0 +1,314 @@
+"""Orders and Containers (WP7 slice 1; ORD-04…ORD-06, ARCHITECTURE §10): an order and its versions.
+
+An order is a stable row — factory, destination warehouse, order week — and every action adds a
+version: status, container type, route, ETA and the lines. Nothing is ever changed in place, so
+an approved order stays what was approved (ORD-05), the ETA keeps its history (ORD-06) and every
+action is journalled with its author and reason (O04). What an action may change is the pure rule
+of ``domain.orders``; this service checks the references, locks the order and stores.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Final
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.catalog import read as catalog_read
+from app.core.audit import journal
+from app.core.audit.journal import Actor
+from app.core.origin import Origin
+from app.core.types import utc_now
+from app.modules.supply_planner.domain import orders as domain
+from app.modules.supply_planner.models import (
+    SupplyOrder,
+    SupplyOrderLine,
+    SupplyOrderVersion,
+)
+from app.modules.supply_planner.services import logistics, reference, sku
+from app.modules.supply_planner.services.versioning import MODULE, Outcome
+
+MANUAL: Final = Origin("manual")
+ACTIONS: Final = (
+    "create",
+    "edit",
+    "approve",
+    "reopen",
+    "order",
+    "ship",
+    "receive",
+    "cancel",
+    "eta",
+    "po_link",
+)
+
+DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
+    "supply_planner.order_saved": (
+        "number",
+        "action",
+        "status",
+        "lines",
+        "eta",
+        "origin",
+        "reason",
+        "created",
+    ),
+}
+
+
+class InvalidValue(ValueError):
+    """A refused value or change; the argument names it for the message."""
+
+
+@dataclass(frozen=True)
+class Order:
+    id: int
+    number: str
+    factory_id: int
+    warehouse_id: int
+    order_week: date
+    version: SupplyOrderVersion
+    state: domain.State
+
+
+def _lines(db: Session, version_id: int) -> tuple[domain.Line, ...]:
+    rows = db.scalars(
+        select(SupplyOrderLine)
+        .where(SupplyOrderLine.version_id == version_id)
+        .order_by(SupplyOrderLine.position)
+    ).all()
+    return tuple(
+        domain.Line(
+            product=r.product_id,
+            quantity=r.quantity,
+            needed=r.needed,
+            recommended=r.recommended,
+            unavoidable=r.unavoidable,
+            result_id=r.result_id,
+            po_line=(r.po_document_id, r.po_stable_row_id)
+            if r.po_document_id is not None and r.po_stable_row_id is not None
+            else None,
+        )
+        for r in rows
+    )
+
+
+def state_of(db: Session, version: SupplyOrderVersion) -> domain.State:
+    return domain.State(
+        version.status,
+        version.container_type_id,
+        version.route_id,
+        version.eta,
+        _lines(db, version.id),
+    )
+
+
+def _current_version(db: Session, order_id: int) -> SupplyOrderVersion | None:
+    return db.scalars(
+        select(SupplyOrderVersion).where(
+            SupplyOrderVersion.order_id == order_id, SupplyOrderVersion.valid_to.is_(None)
+        )
+    ).first()
+
+
+def get(db: Session, order_id: int) -> Order | None:
+    order = db.get(SupplyOrder, order_id)
+    if order is None:
+        return None
+    version = _current_version(db, order_id)
+    if version is None:
+        return None
+    return Order(
+        order.id,
+        order.number,
+        order.factory_id,
+        order.warehouse_id,
+        order.order_week,
+        version,
+        state_of(db, version),
+    )
+
+
+def history(db: Session, order_id: int) -> list[SupplyOrderVersion]:
+    """Every version of the order, the newest first: who did what, when and why."""
+    return list(
+        db.scalars(
+            select(SupplyOrderVersion)
+            .where(SupplyOrderVersion.order_id == order_id)
+            .order_by(SupplyOrderVersion.valid_from.desc(), SupplyOrderVersion.id.desc())
+        ).all()
+    )
+
+
+def _check_references(db: Session, factory_id: int, warehouse_id: int, state: domain.State) -> None:
+    """The container type is current and active, the route goes from this factory to this
+    warehouse, every product belongs to the module (ORD-03, D-68)."""
+    if state.container_type is not None and not any(
+        c.container_type_id == state.container_type and c.active
+        for c in reference.current_container_types(db)
+    ):
+        raise InvalidValue("container_type")
+    if state.route is not None and not any(
+        r.route_id == state.route
+        and r.active
+        and (r.factory_id, r.warehouse_id) == (factory_id, warehouse_id)
+        for r in logistics.current_routes(db)
+    ):
+        raise InvalidValue("route")
+    known = {p.id for p in sku.module_products(db)}
+    if any(line.product not in known for line in state.lines):
+        raise InvalidValue("product")
+
+
+def _store(
+    db: Session,
+    actor: Actor,
+    order: SupplyOrder,
+    state: domain.State,
+    action: str,
+    reason: str,
+    created: bool,
+) -> None:
+    now = utc_now()
+    version = SupplyOrderVersion(
+        order_id=order.id,
+        action=action,
+        status=state.status,
+        container_type_id=state.container_type,
+        route_id=state.route,
+        eta=state.eta,
+        origin=MANUAL.kind,
+        reason=reason,
+        valid_from=now,
+        created_by_user_id=actor.user_id,
+        created_by_login=actor.login[:64],
+    )
+    db.add(version)
+    db.flush()
+    db.add_all(
+        SupplyOrderLine(
+            version_id=version.id,
+            position=position,
+            product_id=line.product,
+            quantity=line.quantity,
+            needed=line.needed,
+            recommended=line.recommended,
+            unavoidable=line.unavoidable,
+            result_id=line.result_id,
+            po_document_id=line.po_line[0] if line.po_line else None,
+            po_stable_row_id=line.po_line[1] if line.po_line else None,
+        )
+        for position, line in enumerate(state.lines, start=1)
+    )
+    db.flush()
+    journal.write(
+        db,
+        actor,
+        module=MODULE,
+        action="supply_planner.order_saved",
+        object_type="supply_order",
+        object_id=order.id,
+        details={
+            "number": order.number,
+            "action": action,
+            "status": state.status,
+            "lines": len(state.lines),
+            "eta": state.eta.isoformat() if state.eta else None,
+            "origin": MANUAL.kind,
+            "reason": reason,
+            "created": created,
+        },
+    )
+
+
+def _reason(reason: str) -> str:
+    text = reason.strip()
+    if not text:
+        raise InvalidValue("reason")
+    return text[:256]
+
+
+def create(
+    db: Session,
+    actor: Actor,
+    factory_id: int,
+    warehouse_id: int,
+    order_week: date,
+    state: domain.State,
+    reason: str,
+) -> int:
+    """A new draft of the factory for the warehouse in the order week."""
+    text = _reason(reason)
+    if order_week.weekday():
+        raise InvalidValue("order_week")
+    if not any(f.factory_id == factory_id for f in logistics.current_factories(db)):
+        raise InvalidValue("factory")
+    if not any(w.id == warehouse_id for w in catalog_read.warehouses(db)):
+        raise InvalidValue("warehouse")
+    try:
+        domain.check_change(None, state)
+    except domain.Refused as exc:
+        raise InvalidValue(str(exc.args[0])) from None
+    _check_references(db, factory_id, warehouse_id, state)
+    order = SupplyOrder(factory_id=factory_id, warehouse_id=warehouse_id, order_week=order_week)
+    db.add(order)
+    db.flush()
+    _store(db, actor, order, state, "create", text, created=True)
+    return order.id
+
+
+def save(
+    db: Session,
+    actor: Actor,
+    order_id: int,
+    state: domain.State,
+    action: str,
+    reason: str,
+    expected_version: int | None = None,
+) -> Outcome:
+    """A new version of the order made by ``action``. ``expected_version`` — the version the
+    user saw: a change made meanwhile by someone else refuses this one ("stale"), never silently
+    overwritten."""
+    if action not in ACTIONS or action == "create":
+        raise InvalidValue("action")
+    text = _reason(reason)
+    order = db.scalars(
+        select(SupplyOrder).where(SupplyOrder.id == order_id).with_for_update()
+    ).first()
+    if order is None:
+        return "missing"
+    current = _current_version(db, order.id)
+    if current is None:
+        return "missing"
+    if expected_version is not None and current.id != expected_version:
+        raise InvalidValue("stale")
+    before = state_of(db, current)
+    try:
+        if not domain.check_change(before, state):
+            return "unchanged"
+    except domain.Refused as exc:
+        raise InvalidValue(str(exc.args[0])) from None
+    _check_references(db, order.factory_id, order.warehouse_id, state)
+    current.valid_to = utc_now()
+    db.flush()
+    _store(db, actor, order, state, action, text, created=False)
+    return "saved"
+
+
+def orders_of(
+    db: Session, statuses: Sequence[str] = domain.STATUSES
+) -> list[tuple[SupplyOrder, SupplyOrderVersion]]:
+    """Orders with their current version in the given statuses, the newest first."""
+    return [
+        (order, version)
+        for order, version in db.execute(
+            select(SupplyOrder, SupplyOrderVersion)
+            .join(SupplyOrderVersion, SupplyOrderVersion.order_id == SupplyOrder.id)
+            .where(
+                SupplyOrderVersion.valid_to.is_(None),
+                SupplyOrderVersion.status.in_(list(statuses)),
+            )
+            .order_by(SupplyOrder.id.desc())
+        ).all()
+    ]

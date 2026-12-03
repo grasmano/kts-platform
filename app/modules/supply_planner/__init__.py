@@ -34,6 +34,7 @@ def register() -> None:
         forecast,
         logistics,
         needs,
+        orders,
         plan,
         rates,
         rules,
@@ -52,6 +53,7 @@ def register() -> None:
     journal.register_detail_keys(MODULE, plan.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, forecast.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, needs.DETAIL_KEYS)
+    journal.register_detail_keys(MODULE, orders.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, supply.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, rules.DETAIL_KEYS)
     journal.register_detail_keys(MODULE, planning_run.DETAIL_KEYS)

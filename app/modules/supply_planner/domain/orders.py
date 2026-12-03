@@ -1,0 +1,122 @@
+"""The life of an order (ARCHITECTURE §10.2 p. 3-5, 8-9; ORD-04…ORD-06, D-17, D-71).
+
+Statuses: draft → approved → ordered (a PO created in Erply by hand) → shipped → received; an order
+not yet shipped may be cancelled. An approved order goes back to a draft only by an explicit
+action ("reopen", with a reason): a run never changes it (ORD-05).
+
+What a new version may change depends on the status it leaves and the one it reaches:
+
+- lines (products and quantities), the container type and the route — only from a draft to a
+  draft: an approved order is changed only through a reopened draft and a new approval;
+- the link of a line to a line of an Erply PO — while approved or ordered (the PO exists);
+- the ETA — until the goods are received (its history is the versions, ORD-06);
+- the status — only along the moves above; approving changes nothing else, so what is approved is
+  exactly what was shown.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+from typing import Final
+
+ZERO: Final = Decimal(0)
+MAX_QUANTITY: Final = Decimal("1000000000")
+
+DRAFT: Final = "draft"
+APPROVED: Final = "approved"
+ORDERED: Final = "ordered"
+SHIPPED: Final = "shipped"
+RECEIVED: Final = "received"
+CANCELLED: Final = "cancelled"
+STATUSES: Final = (DRAFT, APPROVED, ORDERED, SHIPPED, RECEIVED, CANCELLED)
+
+MOVES: Final[dict[str, frozenset[str]]] = {
+    DRAFT: frozenset({APPROVED, CANCELLED}),
+    APPROVED: frozenset({DRAFT, ORDERED, CANCELLED}),
+    ORDERED: frozenset({SHIPPED, CANCELLED}),
+    SHIPPED: frozenset({RECEIVED}),
+    RECEIVED: frozenset(),
+    CANCELLED: frozenset(),
+}
+# An approved order not yet received brings goods: it is a receipt of the calculation until its
+# lines are linked to a PO, then only the PO counts (D-17).
+INCOMING: Final = frozenset({APPROVED, ORDERED, SHIPPED})
+PO_LINKABLE: Final = frozenset({APPROVED, ORDERED})
+
+LineRef = tuple[int, int]  # (document id, stableRowID) of an Erply PO line
+
+
+@dataclass(frozen=True)
+class Line:
+    product: int
+    quantity: Decimal
+    needed: Decimal | None = None  # what the calculation needed, before MOQ and the multiple
+    recommended: Decimal | None = None  # what it recommended, after them
+    unavoidable: Decimal = ZERO  # for reference only (D-52)
+    result_id: int | None = None
+    po_line: LineRef | None = None
+
+    @property
+    def rounding(self) -> Decimal | None:
+        """How much MOQ and the multiple added to what was needed (ORD-02)."""
+        return None if self.needed is None else self.quantity - self.needed
+
+
+@dataclass(frozen=True)
+class State:
+    status: str
+    container_type: int | None
+    route: int | None
+    eta: date | None
+    lines: tuple[Line, ...]
+
+
+class Refused(ValueError):
+    """A change the order's status does not allow; the argument names the reason."""
+
+
+def _content(state: State) -> tuple[object, ...]:
+    return (
+        state.container_type,
+        state.route,
+        tuple(replace(line, po_line=None) for line in state.lines),
+    )
+
+
+def check_lines(lines: Sequence[Line]) -> None:
+    products = [line.product for line in lines]
+    if len(set(products)) != len(products):
+        raise Refused("duplicate_product")
+    for line in lines:
+        if not line.quantity.is_finite() or not ZERO < line.quantity <= MAX_QUANTITY:
+            raise Refused("quantity")
+
+
+def check_change(before: State | None, after: State) -> bool:
+    """Whether ``after`` may follow ``before`` (None — a new order); False — nothing changed.
+    Raises ``Refused`` naming what is not allowed."""
+    if after.status not in STATUSES:
+        raise Refused("status")
+    check_lines(after.lines)
+    if before is None:
+        if after.status != DRAFT:
+            raise Refused("status")
+        return True
+    if before == after:
+        return False
+    if after.status != before.status and after.status not in MOVES[before.status]:
+        raise Refused("status")
+    if _content(after) != _content(before) and not (before.status == after.status == DRAFT):
+        raise Refused("not_editable")
+    links_before = [line.po_line for line in before.lines]
+    links_after = [line.po_line for line in after.lines]
+    if links_after != links_before and not (
+        before.status in PO_LINKABLE and after.status in PO_LINKABLE
+    ):
+        raise Refused("po_link")
+    if after.eta != before.eta and before.status in (RECEIVED, CANCELLED):
+        raise Refused("eta")
+    if after.status != before.status and (after.eta != before.eta or links_after != links_before):
+        raise Refused("one_change")  # a move of status changes nothing else
+    return True

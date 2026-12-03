@@ -734,3 +734,86 @@ class PlanningResult(Base):
     quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
     flags: Mapped[list[str]] = mapped_column(JSONB)
     changes: Mapped[list[str]] = mapped_column(JSONB)
+
+
+# --- Orders and Containers (WP7, Gate 4; ORD-01…ORD-09, ARCHITECTURE §10) ------------------------
+
+
+class SupplyOrder(_Entity, Base):
+    """An order of one factory for one destination warehouse in one order window (ORD-01): the
+    stable row; its state lives in versions. Its number is derived from the id, so exporting it
+    again gives the same number (ORD-07, D-46)."""
+
+    __tablename__ = "supply_order"
+    __table_args__ = (
+        Index("ix_supply_order_group", "factory_id", "warehouse_id", "order_week"),
+        {"schema": SCHEMA},
+    )
+
+    factory_id: Mapped[int] = mapped_column(BigInteger, ForeignKey(f"{SCHEMA}.factory.id"))
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.warehouse.id", ondelete="RESTRICT")
+    )
+    order_week: Mapped[date] = mapped_column(Date)  # Monday of the week of the deadline
+
+    @property
+    def number(self) -> str:
+        return order_number(self.id)
+
+
+def order_number(order_id: int) -> str:
+    """The order's number: an assumption until the export format is agreed (Q-20, D-71)."""
+    return f"SP-{order_id:06d}"
+
+
+class SupplyOrderVersion(_Version, Base):
+    """An order as it was at one time (ORD-04…ORD-06): status, container type, route, ETA; its
+    lines belong to this version. A version is never changed: every action adds a new one, so an
+    approved order stays as it was approved (ORD-05) and the ETA keeps its history (ORD-06)."""
+
+    __tablename__ = "supply_order_version"
+    __table_args__ = (_current_index("supply_order_version", "order_id"), {"schema": SCHEMA})
+
+    order_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.supply_order.id"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(32))  # what made this version: create, edit, …
+    status: Mapped[str] = mapped_column(String(16))
+    container_type_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.container_type.id"), nullable=True
+    )
+    route_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.route.id"), nullable=True
+    )
+    eta: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class SupplyOrderLine(Base):
+    """A line of one version of an order: the product, the quantity ordered, what was recommended
+    and the rounding to MOQ and the multiple (ORD-02), the unavoidable deficit for reference
+    (D-52), the result it came from, and the line of the Erply purchase order once linked
+    (ORD-06, D-17)."""
+
+    __tablename__ = "supply_order_line"
+    __table_args__ = (
+        UniqueConstraint("version_id", "product_id"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    version_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.supply_order_version.id", ondelete="CASCADE"), index=True
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("catalog.product.id", ondelete="RESTRICT")
+    )
+    quantity: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    needed: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    recommended: Mapped[Decimal | None] = mapped_column(StrictNumeric(18, 6), nullable=True)
+    unavoidable: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    result_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.planning_result.id", ondelete="SET NULL"), nullable=True
+    )
+    po_document_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    po_stable_row_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
