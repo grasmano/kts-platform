@@ -9,7 +9,9 @@
   - ✅ Срез 1 (модель заказа: `supply_order`, версии-снимки со строками, миграция 0026,
     `domain/orders.py` — статусы и правила правок, `services/orders.py`; D-71; тесты
     `tests/unit/test_sp_orders.py`, `tests/integration/test_supply_planner_orders.py`).
-  - Следующий — срез 2 (черновики из рекомендаций).
+  - ✅ Срез 2 (черновики из рекомендаций и отклонения: `services/drafts.py`; D-71; тесты
+    `tests/integration/test_supply_planner_drafts.py` — O01, O02, O05).
+  - Следующий — срез 3 (компоновка контейнеров).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
