@@ -88,6 +88,11 @@ def _content(state: State) -> tuple[object, ...]:
     )
 
 
+def _links(state: State) -> dict[int, LineRef]:
+    """The PO links that exist, by product: a line without one is not a change of links."""
+    return {line.product: line.po_line for line in state.lines if line.po_line is not None}
+
+
 def check_lines(lines: Sequence[Line]) -> None:
     products = [line.product for line in lines]
     if len(set(products)) != len(products):
@@ -115,8 +120,8 @@ def check_change(before: State | None, after: State) -> bool:
         raise Refused("status")
     if _content(after) != _content(before) and not (before.status == after.status == DRAFT):
         raise Refused("not_editable")
-    links_before = [line.po_line for line in before.lines]
-    links_after = [line.po_line for line in after.lines]
+    links_before = _links(before)
+    links_after = _links(after)
     if links_after != links_before and not (
         before.status in PO_LINKABLE and after.status in PO_LINKABLE
     ):

@@ -138,3 +138,10 @@ def test_the_number_of_containers_is_positive_and_changes_only_in_a_draft() -> N
     approved = moved(DRAFT_STATE, APPROVED)
     with pytest.raises(Refused, match="not_editable"):
         check_change(approved, replace(approved, containers=2))
+
+
+def test_removing_a_line_of_a_draft_is_no_change_of_po_links() -> None:
+    """Two lines, neither linked; one removed in the draft: an edit, not a PO link (it was
+    refused as "po_link")."""
+    two = replace(DRAFT_STATE, lines=(*DRAFT_STATE.lines, Line(8, D(24))))
+    assert check_change(two, DRAFT_STATE)

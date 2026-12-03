@@ -18,7 +18,12 @@
   - ✅ Срез 4 (стоимость заказа: `domain.freight.order_freight`, `freight_share`,
     `services/order_cost.py`; D-71; тесты `tests/unit/test_sp_order_freight.py`,
     `tests/integration/test_supply_planner_order_cost.py` — O11, T23).
-  - Следующий — срез 5 (блокировка утверждения по строкам).
+  - ✅ Срез 5 (блокировка утверждения: `domain/approval.py`, `services/approval.py`, «утвердить
+    готовое» с выносом заблокированных строк; исправлено сравнение связей с PO при удалении строки
+    черновика; D-71; тесты `tests/unit/test_sp_approval.py`,
+    `tests/integration/test_supply_planner_approval.py` — O10). Право `approve` и 403 (O09) — в
+    срезе 6 на экране.
+  - Следующий — срез 6 (экраны, ETA, связь с PO, поступления).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
