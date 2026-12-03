@@ -93,3 +93,59 @@ def to_eur(amount: Decimal, currency: str, eur_per_unit: Mapping[str, Decimal]) 
 def with_freight(goods_cost: Decimal, per_unit: Decimal, quantity: Decimal) -> Decimal:
     """Cost "with freight" (D-68): the goods plus freight per unit x quantity, same currency."""
     return goods_cost + per_unit * quantity
+
+
+@dataclass(frozen=True)
+class OrderFreight:
+    """The freight of an order (ORD-08, D-68): each container at the rate of the route and
+    container type on the planned shipment day; the total spread over the lines by the volume
+    they take (Q-35, an assumption until KTS answers). ``missing`` names why a value is absent:
+    "no_date", "no_route", "no_container", "no_rate", "no_volume"; nothing is substituted."""
+
+    rate: Rate | None
+    containers: int
+    total: Decimal | None
+    currency: str | None
+    per_line: Mapping[int, Decimal]  # product -> its part of the total
+    missing: tuple[str, ...]
+
+
+def order_freight(
+    rates: Iterable[Rate],
+    route_id: int | None,
+    container_type_id: int | None,
+    day: date | None,
+    containers: int,
+    volumes: Mapping[int, Decimal | None],
+) -> OrderFreight:
+    """``volumes`` — the volume each line takes (units x unit volume); None — unknown."""
+    missing = tuple(
+        name
+        for name, absent in (
+            ("no_date", day is None),
+            ("no_route", route_id is None),
+            ("no_container", container_type_id is None),
+        )
+        if absent
+    )
+    if missing:
+        return OrderFreight(None, containers, None, None, {}, missing)
+    assert route_id is not None and container_type_id is not None and day is not None
+    rate = pick_rate(rates, route_id, container_type_id, day)
+    if rate is None:
+        return OrderFreight(None, containers, None, None, {}, ("no_rate",))
+    total = rate.amount * containers
+    known = [v for v in volumes.values() if v is not None and v > 0]
+    if len(known) != len(volumes) or not known:
+        return OrderFreight(rate, containers, total, rate.currency, {}, ("no_volume",))
+    whole = sum(known, Decimal(0))
+    per_line = {product: total * volume / whole for product, volume in volumes.items() if volume}
+    return OrderFreight(rate, containers, total, rate.currency, per_line, ())
+
+
+def freight_share(goods: Decimal | None, freight: Decimal | None) -> Decimal | None:
+    """The share of freight in the cost with freight, in %: freight / (goods + freight); both in
+    one currency. None — either unknown, or no cost at all."""
+    if goods is None or freight is None or goods + freight <= 0:
+        return None
+    return freight * 100 / (goods + freight)

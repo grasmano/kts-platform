@@ -15,7 +15,10 @@
     версии — миграция 0027, «ещё контейнер» и «перенос в следующее окно»; D-71; тесты
     `tests/unit/test_sp_composition.py`, `tests/integration/test_supply_planner_composition.py` —
     O03, T21, T22).
-  - Следующий — срез 4 (стоимость перевозки заказа).
+  - ✅ Срез 4 (стоимость заказа: `domain.freight.order_freight`, `freight_share`,
+    `services/order_cost.py`; D-71; тесты `tests/unit/test_sp_order_freight.py`,
+    `tests/integration/test_supply_planner_order_cost.py` — O11, T23).
+  - Следующий — срез 5 (блокировка утверждения по строкам).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
