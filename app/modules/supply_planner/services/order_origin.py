@@ -1,0 +1,57 @@
+"""The origin class of what each order line rests on (D-61: visible "in the order line and the
+XLSX"; review WP7): MOQ, the multiple, the route's days and the package — each a manual setting,
+confirmed by KTS or no data — and the business rules of the line's calculation that are still
+assumptions. Read as they are now, beside the line."""
+
+from dataclasses import dataclass
+from typing import Final
+
+from sqlalchemy.orm import Session
+
+from app.modules.supply_planner.models import FactoryVersion, RouteVersion, SkuVersion
+from app.modules.supply_planner.services import orders, rules, sku
+from app.modules.supply_planner.services import run as planning_run
+from app.modules.supply_planner.services.versioning import current_version
+
+NO_DATA: Final = "no_data"
+
+
+@dataclass(frozen=True)
+class LineOrigin:
+    moq: str  # "manual", "confirmed" or "no_data"
+    multiple: str
+    lead_time: str
+    package: str
+    assumptions: tuple[str, ...]  # rule codes of the line's calculation still assumptions
+
+
+def origins(db: Session, order: orders.Order) -> dict[int, LineOrigin]:
+    factory = current_version(db, FactoryVersion, "factory_id", order.factory_id)
+    route = (
+        current_version(db, RouteVersion, "route_id", order.state.route)
+        if order.state.route is not None
+        else None
+    )
+    lead = route.origin if route is not None else NO_DATA
+    states = rules.current(db)
+    found: dict[int, LineOrigin] = {}
+    for line in order.state.lines:
+        row = sku.current(db, line.product)
+        rule = sku.order_rule(row, factory)
+
+        def of(source: str, row: SkuVersion | None = row) -> str:
+            chosen = row if source == "product" else factory if source == "factory" else None
+            return chosen.origin if chosen is not None else NO_DATA
+
+        result = planning_run.current_result(db, line.product, order.warehouse_id)
+        used = list((result.result or {}).get("rules_used", [])) if result is not None else []
+        found[line.product] = LineOrigin(
+            of(rule.moq_source) if rule.moq is not None else NO_DATA,
+            of(rule.multiple_source) if rule.multiple is not None else NO_DATA,
+            lead,
+            row.origin
+            if row is not None and row.pack_volume_m3 is not None and row.pack_weight_kg is not None
+            else NO_DATA,
+            tuple(rules.assumptions(states, used)),
+        )
+    return found

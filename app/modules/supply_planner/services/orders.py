@@ -14,7 +14,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
@@ -508,3 +508,24 @@ def move_container(
         reason,
         expected_version,
     )
+
+
+MAX_PAGE: Final = 500
+
+
+def orders_page(
+    db: Session, offset: int, limit: int
+) -> tuple[list[tuple[SupplyOrder, SupplyOrderVersion]], int]:
+    """One page of the orders with their current version, the newest first, cut in the database
+    (SECURITY_BASELINE §7-8: server-side paging, at most 500 rows); (rows, how many in all)."""
+    limit = max(1, min(limit, MAX_PAGE))
+    base = (
+        select(SupplyOrder, SupplyOrderVersion)
+        .join(SupplyOrderVersion, SupplyOrderVersion.order_id == SupplyOrder.id)
+        .where(SupplyOrderVersion.valid_to.is_(None))
+    )
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = db.execute(
+        base.order_by(SupplyOrder.id.desc()).offset(max(0, offset)).limit(limit)
+    ).all()
+    return [(order, version) for order, version in rows], int(total)

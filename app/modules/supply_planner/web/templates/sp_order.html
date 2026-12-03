@@ -37,10 +37,11 @@
 <section class="mb-4" aria-labelledby="order-lines">
   <h2 class="h5" id="order-lines">{{ t("supply_planner.ui.order.lines") }}</h2>
   <div class="table-responsive"><table class="table table-sm small">
-    <thead><tr><th>SKU</th><th>{{ t("supply_planner.ui.order.quantity") }}</th><th>{{ t("supply_planner.ui.order.needed") }}</th><th>{{ t("supply_planner.ui.order.rounding") }}</th><th>{{ t("supply_planner.ui.table.unavoidable") }}</th><th>PO</th>{% if readiness %}<th>{{ t("supply_planner.ui.order.ready") }}</th>{% endif %}{% if cost %}<th>{{ t("supply_planner.ui.order.goods") }}</th><th>{{ t("supply_planner.ui.order.freight") }}</th>{% endif %}</tr></thead>
+    <thead><tr><th>SKU</th><th>{{ t("supply_planner.ui.order.quantity") }}</th><th>{{ t("supply_planner.ui.order.needed") }}</th><th>{{ t("supply_planner.ui.order.rounding") }}</th><th>{{ t("supply_planner.ui.table.unavoidable") }}</th><th>PO</th><th>{{ t("supply_planner.ui.order.origin") }}</th>{% if readiness %}<th>{{ t("supply_planner.ui.order.ready") }}</th>{% endif %}{% if cost %}<th>{{ t("supply_planner.ui.order.goods") }}</th><th>{{ t("supply_planner.ui.order.freight") }}</th>{% endif %}</tr></thead>
     <tbody>{% for line in order.state.lines %}<tr>
       <td>{{ code(line.product) }}</td><td>{{ line.quantity | plain }}</td><td>{{ line.needed | plain if line.needed is not none else "—" }}</td><td>{{ line.rounding | plain if line.rounding is not none else "—" }}</td><td>{{ line.unavoidable | plain }}</td>
       <td>{% if line.po_line %}{{ line.po_line[0] }}/{{ line.po_line[1] }}{% else %}—{% endif %}</td>
+      <td>{% set o = origins.get(line.product) %}{% if o %}MOQ — {{ t("supply_planner.ui.order.class." ~ o.moq) }}; {{ t("supply_planner.ui.card.multiple") }} — {{ t("supply_planner.ui.order.class." ~ o.multiple) }}; {{ t("supply_planner.ui.order.lead") }} — {{ t("supply_planner.ui.order.class." ~ o.lead_time) }}; {{ t("supply_planner.ui.order.package") }} — {{ t("supply_planner.ui.order.class." ~ o.package) }}{% for a in o.assumptions %}; <span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}: {{ t("supply_planner.ui.rule." ~ a) }}</span>{% endfor %}{% endif %}</td>
       {% if readiness %}<td>{% set rs = readiness.lines.get(line.product, ()) %}{% if rs %}<span class="badge text-bg-danger">{{ t("supply_planner.ui.order.blocked_line") }}</span> {% for r in rs %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}<span class="badge text-bg-success">{{ t("supply_planner.ui.order.ready") }}</span>{% endif %}</td>{% endif %}
       {% if cost %}{% for c in cost.lines if c.product == line.product %}<td>{{ c.goods | plain if c.goods is not none else t("supply_planner.ui.no_data") }} {{ c.currency or "" }}</td><td>{{ c.freight | plain if c.freight is not none else t("supply_planner.ui.no_data") }}</td>{% endfor %}{% endif %}
     </tr>
@@ -114,8 +115,10 @@
 <section class="mb-4" aria-labelledby="order-actions">
   <h2 class="h5" id="order-actions">{{ t("supply_planner.ui.order.actions") }}</h2>
   {% if order.state.status == "draft" and can_approve %}
-  <form method="post" action="{{ base }}/approve" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{{ go("supply_planner.ui.order.approve") }}</form>
-  {% if readiness and readiness.blocked and not readiness.order %}<form method="post" action="{{ base }}/approve-ready" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{{ go("supply_planner.ui.order.approve_ready", "outline-primary") }}</form>{% endif %}
+  {% macro checked() %}{% if constraints %}<div class="col-md-3 form-check ms-2"><input class="form-check-input" type="checkbox" name="constraints_checked" value="true" id="constraints-{{ caller() }}"><label class="form-check-label small" for="constraints-{{ caller() }}">{{ t("supply_planner.ui.order.constraints_checked") }}</label></div>{% endif %}{% endmacro %}
+  {% if constraints %}<p class="small text-warning">{{ t("supply_planner.ui.order.constraints") }}: {{ constraints }}</p>{% endif %}
+  <form method="post" action="{{ base }}/approve" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}all{% endcall %}{{ go("supply_planner.ui.order.approve") }}</form>
+  {% if readiness and readiness.blocked %}<form method="post" action="{{ base }}/approve-ready" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}ready{% endcall %}{{ go("supply_planner.ui.order.approve_ready", "outline-primary") }}</form>{% endif %}
   {% endif %}
   {% if moves %}
   <form method="post" action="{{ base }}/status" class="row g-2 mb-2">{{ hidden() }}

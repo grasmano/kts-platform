@@ -76,8 +76,12 @@ def test_o08_the_export_with_money_and_formulas_neutralised(
     number = f"SP-{order_id:06d}"
     assert line[:7] == (number, 1, "SKU-1", "'=SUM(1)", 120, "Main", "2027-04-23")
     assert "stock_basis (Q-07)" in str(line[7])  # every run leans on the stock basis
-    assert line[8:11] == (100, "EUR", 12000)
-    assert total[0] == number and total[3] == "Перевозка по заказу" and total[11] == "нет данных"
+    assert line[8] == (
+        "MOQ: ручная настройка; Кратность: ручная настройка; "
+        "Срок маршрута: ручная настройка; Упаковка: ручная настройка"
+    )  # D-61: the class of each critical input, MOQ and multiple from the factory
+    assert line[9:12] == (100, "EUR", 12000)
+    assert total[0] == number and total[3] == "Перевозка по заказу" and total[12] == "нет данных"
     again = client.get(f"{LIST}/{order_id}/export.xlsx")
     assert rows(again.content)[1][0] == number
     with Session(engine) as db:
@@ -98,7 +102,7 @@ def test_without_financials_no_money_and_a_draft_is_not_exported(
     assert client.get(f"{LIST}/{order_id}/export.xlsx").status_code == 409
     approve(engine, order_id, world)
     header, line = rows(client.get(f"{LIST}/{order_id}/export.xlsx").content)
-    assert len(header) == 8 and len(line) == 8 and "Цена" not in header
+    assert len(header) == 9 and len(line) == 9 and "Цена" not in header
 
 
 def test_the_eta_unknown_is_no_data(engine: Engine, world: dict[str, int]) -> None:

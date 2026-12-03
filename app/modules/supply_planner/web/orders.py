@@ -16,7 +16,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends, Form, Path, Request
+from fastapi import APIRouter, Depends, Form, Path, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
 from sqlalchemy.orm import Session
@@ -41,6 +41,7 @@ from app.modules.supply_planner.services import (
     logistics,
     order_cost,
     order_export,
+    order_origin,
     orders,
     reference,
     sku,
@@ -53,6 +54,7 @@ from app.modules.supply_planner.web.planning import navigation
 from app.modules.supply_planner.web.reference import business_today, render
 
 ORDERS_PATH: Final = "/supply-planner/orders"
+PAGE_SIZE: Final = 100
 XLSX: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 STATUS_ACTIONS: Final = {
     domain.DRAFT: "reopen",
@@ -126,6 +128,10 @@ class PlainForm(_Form):
     pass
 
 
+class ApproveForm(_Form):
+    constraints_checked: bool = False  # the container type's constraints checked by the approver
+
+
 class VariantForm(_Form):
     kind: Annotated[str, Field(pattern=r"^(recommended|top_up|postpone|container|route)$")]
     param: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0  # 0 — none
@@ -156,14 +162,19 @@ def list_page(
     *,
     built: drafts.Built | None = None,
     error: str | None = None,
+    page: int = 1,
 ) -> Response:
+    rows, total = orders.orders_page(db, (page - 1) * PAGE_SIZE, PAGE_SIZE)
     return render(
         request,
         "sp_orders.html",
         status_code,
         db=db,
         nav=navigation(auth),
-        orders=orders.orders_of(db),
+        orders=rows,
+        page=page,
+        pages=max(1, -(-total // PAGE_SIZE)),
+        total=total,
         built=built,
         can_edit=auth.has(SUPPLY_PLANNER_EDIT),
         new_token=submission.new_token,
@@ -173,8 +184,14 @@ def list_page(
 
 
 @router.get("")
-def orders_list(request: Request, db: DB, auth: Viewer) -> Response:
-    return list_page(request, db, auth)
+def orders_list(
+    request: Request,
+    db: DB,
+    auth: Viewer,
+    page: Annotated[int, Query(ge=1, le=100000)] = 1,
+) -> Response:
+    """The orders, a page of 100 at a time (SECURITY_BASELINE §7)."""
+    return list_page(request, db, auth, page=page)
 
 
 @router.post("/build")
@@ -235,12 +252,14 @@ def order_page(
         if order.state.status == domain.DRAFT
         else None,
         deviations=drafts.deviations(db, order),
+        origins=order_origin.origins(db, order),
         history=orders.history(db, order_id),
         candidates=candidates,
         financials=financials,
         can_edit=auth.has(SUPPLY_PLANNER_EDIT),
         can_approve=auth.has(SUPPLY_PLANNER_APPROVE),
         moves=sorted(domain.MOVES[order.state.status] - {domain.APPROVED}),
+        constraints=approval.constraints_of(db, order.state.container_type),
         new_token=submission.new_token,
         error=error,
         reasons=reasons,
@@ -591,7 +610,7 @@ def approve(
     _w: Write,
     auth: Approver,
     order_id: Id,
-    data: Annotated[PlainForm, Form()],
+    data: Annotated[ApproveForm, Form()],
 ) -> Response:
     """Approval with ``supply_planner.approve`` only; refused with every reason while anything
     blocks (O09, O10)."""
@@ -602,7 +621,13 @@ def approve(
         order_id,
         data,
         lambda order: approval.approve(
-            db, auth.actor(request), order_id, data.reason, business_today(), data.version
+            db,
+            auth.actor(request),
+            order_id,
+            data.reason,
+            business_today(),
+            data.version,
+            data.constraints_checked,
         ),
         recalculate=True,
     )
@@ -615,7 +640,7 @@ def approve_ready(
     _w: Write,
     auth: Approver,
     order_id: Id,
-    data: Annotated[PlainForm, Form()],
+    data: Annotated[ApproveForm, Form()],
 ) -> Response:
     """The blocked lines to a separate draft, the rest approved — one action (D-61)."""
     return _act(
@@ -625,7 +650,13 @@ def approve_ready(
         order_id,
         data,
         lambda order: approval.approve_ready(
-            db, auth.actor(request), order_id, data.reason, business_today(), data.version
+            db,
+            auth.actor(request),
+            order_id,
+            data.reason,
+            business_today(),
+            data.version,
+            data.constraints_checked,
         )[0],
         recalculate=True,
     )

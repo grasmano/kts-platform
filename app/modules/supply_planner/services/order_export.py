@@ -20,7 +20,7 @@ from app.core.config import Language
 from app.core.files import xlsx_bytes
 from app.core.i18n import translate
 from app.modules.supply_planner.domain import orders as domain
-from app.modules.supply_planner.services import order_cost, orders, rules, sku
+from app.modules.supply_planner.services import order_cost, order_origin, orders, rules, sku
 from app.modules.supply_planner.services import run as planning_run
 
 EXPORTABLE: Final = frozenset({domain.APPROVED, domain.ORDERED, domain.SHIPPED, domain.RECEIVED})
@@ -33,6 +33,7 @@ HEADER: Final = (
     "warehouse",
     "eta",
     "assumptions",
+    "origin",
 )
 MONEY: Final = ("price", "currency", "cost", "freight", "freight_currency")
 
@@ -63,8 +64,14 @@ def export(db: Session, order: orders.Order, financials: bool, language: Languag
         [_text(h, language) for h in MONEY] if financials else []
     )
     rows: list[list[Any]] = []
+    classes = order_origin.origins(db, order)
+
+    def klass(value: str) -> str:
+        return translate(f"supply_planner.ui.order.class.{value}", language)
+
     for line in order.state.lines:
         product = products.get(line.product)
+        origin = classes[line.product]
         result = planning_run.current_result(db, line.product, order.warehouse_id)
         used = list((result.result or {}).get("rules_used", [])) if result is not None else []
         assumed = rules.assumptions(states, used)
@@ -77,6 +84,9 @@ def export(db: Session, order: orders.Order, financials: bool, language: Languag
             warehouse.name if warehouse else "",
             order.state.eta.isoformat() if order.state.eta else no_data,
             "; ".join(f"{code} ({states[code].definition.question})" for code in assumed),
+            f"MOQ: {klass(origin.moq)}; {_text('multiple', language)}: {klass(origin.multiple)}; "
+            f"{_text('lead_time', language)}: {klass(origin.lead_time)}; "
+            f"{_text('package', language)}: {klass(origin.package)}",
         ]
         if cost is not None:
             found = next((c for c in cost.lines if c.product == line.product), None)
@@ -94,7 +104,7 @@ def export(db: Session, order: orders.Order, financials: bool, language: Languag
             ]
         rows.append(row)
     if cost is not None:
-        total: list[Any] = [order.number, None, "", _text("freight_total", language)] + [""] * 4
+        total: list[Any] = [order.number, None, "", _text("freight_total", language)] + [""] * 5
         total += [
             "",
             "",

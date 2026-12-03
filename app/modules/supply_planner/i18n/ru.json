@@ -711,5 +711,17 @@
   "ui.variant.line_missing.no_eta": "нет ETA — метрик нет",
   "ui.rules.status.assumption": "допущение",
   "ui.rules.status.manual": "ручная настройка",
-  "ui.rules.status.confirmed": "подтверждено KTS"
+  "ui.rules.status.confirmed": "подтверждено KTS",
+  "ui.order.origin": "Происхождение данных",
+  "ui.order.class.manual": "ручная настройка",
+  "ui.order.class.confirmed": "подтверждено KTS",
+  "ui.order.class.no_data": "нет данных",
+  "ui.order.lead": "срок маршрута",
+  "ui.order.package": "упаковка",
+  "ui.export.origin": "Происхождение данных",
+  "ui.export.multiple": "Кратность",
+  "ui.export.lead_time": "Срок маршрута",
+  "ui.export.package": "Упаковка",
+  "ui.order.constraints": "Ограничения типа контейнера (программа их не проверяет)",
+  "ui.order.constraints_checked": "ограничения контейнера проверены"
 }

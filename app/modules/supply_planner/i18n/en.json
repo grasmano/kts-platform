@@ -711,5 +711,17 @@
   "ui.variant.line_missing.no_eta": "no ETA — no metrics",
   "ui.rules.status.assumption": "assumption",
   "ui.rules.status.manual": "manual setting",
-  "ui.rules.status.confirmed": "confirmed by KTS"
+  "ui.rules.status.confirmed": "confirmed by KTS",
+  "ui.order.origin": "Origin of the data",
+  "ui.order.class.manual": "manual setting",
+  "ui.order.class.confirmed": "confirmed by KTS",
+  "ui.order.class.no_data": "no data",
+  "ui.order.lead": "route days",
+  "ui.order.package": "package",
+  "ui.export.origin": "Origin of the data",
+  "ui.export.multiple": "Multiple",
+  "ui.export.lead_time": "Route days",
+  "ui.export.package": "Package",
+  "ui.order.constraints": "Container type constraints (not checked by the program)",
+  "ui.order.constraints_checked": "container constraints checked"
 }

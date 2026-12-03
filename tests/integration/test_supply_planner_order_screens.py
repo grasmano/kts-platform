@@ -4,7 +4,7 @@ default; a current full result of SKU-1 recommends 120 with the deadline on 10 M
 
 import secrets
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
 
@@ -330,3 +330,86 @@ def test_o07_a_line_is_linked_to_a_po_line_of_its_product_and_warehouse_once(
     assert taken.status_code == 422
     with Session(engine) as db:
         assert orders.get(db, order_id).state.lines[0].po_line == (500, 1)  # type: ignore[union-attr]
+
+
+def test_o04_add_a_line_by_its_code(
+    engine: Engine, app: FastAPI, client: TestClient, order_id: int, world: dict[str, int]
+) -> None:
+    """SKU-3 of the same factory added with 120: a version by "planner" with the line; an unknown
+    code — 422, nothing added (review WP7: Add was not covered)."""
+    from app.catalog.models import Product
+
+    with Session(engine) as db:
+        (plant,) = logistics.current_factories(db)
+        third = Product(
+            source_system="erply", external_id=3, name="P3", code="SKU-3", brand_external_id=18
+        )
+        db.add(third)
+        db.flush()
+        sku.save(
+            db,
+            ACTOR,
+            third.id,
+            sku.SkuValues(plant.factory_id, None, None, D("0.5"), D(5), None, None, "active"),
+            MANUAL,
+            "x",
+        )
+        added_id = third.id
+        db.commit()
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    base = page(client, order_id)
+    unknown = post_form(
+        client,
+        base,
+        f"{base}/lines/add",
+        form(version=version_of(engine, order_id), code="NOPE", quantity="24"),
+    )
+    assert unknown.status_code == 422
+    added = post_form(
+        client,
+        base,
+        f"{base}/lines/add",
+        form(version=version_of(engine, order_id), code="SKU-3", quantity="120"),
+    )
+    assert added.status_code in (200, 303)
+    with Session(engine) as db:
+        order = orders.get(db, order_id)
+        assert order is not None
+        assert [(x.product, x.quantity) for x in order.state.lines] == [
+            (world["product"], D(120)),
+            (added_id, D(120)),
+        ]
+        newest = orders.history(db, order_id)[0]
+        assert (newest.action, newest.created_by_login, newest.reason) == (
+            "edit",
+            "planner",
+            "Review fix check",
+        )
+
+
+def test_the_list_comes_a_page_at_a_time(
+    engine: Engine, app: FastAPI, client: TestClient, order_id: int, world: dict[str, int]
+) -> None:
+    """101 orders: the first page shows 100 and the way on, the second the last one (review WP7:
+    the whole list was read at once)."""
+    with Session(engine) as db:
+        (plant,) = logistics.current_factories(db)
+        state = domain.State(
+            domain.DRAFT, None, None, None, (domain.Line(world["product"], D(24)),)
+        )
+        for week in range(100):
+            orders.create(
+                db,
+                ACTOR,
+                plant.factory_id,
+                world["main"],
+                date(2027, 3, 15) + timedelta(weeks=week),
+                state,
+                "x",
+            )
+        db.commit()
+    sign_in(client, make_person(engine, app, "viewer", ("supply_planner.viewer",)))
+    first = client.get(LIST).text
+    assert first.count('href="/supply-planner/orders/') == 100 and "?page=2" in first
+    second = client.get(f"{LIST}?page=2").text
+    assert second.count('href="/supply-planner/orders/') == 1

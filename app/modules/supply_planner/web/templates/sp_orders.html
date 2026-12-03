@@ -28,4 +28,7 @@
     <td>{{ o.order_week }}</td><td>{{ t("supply_planner.ui.order.status." ~ v.status) }}</td><td>{{ v.eta or "—" }}</td>
   </tr>{% else %}<tr><td colspan="6" class="muted">{{ t("supply_planner.ui.order.none") }}</td></tr>{% endfor %}</tbody>
 </table></div>
+{% if pages > 1 %}<nav aria-label="{{ t('supply_planner.ui.table.pages') }}" class="small">{{ t("supply_planner.ui.table.page_of", page=page, pages=pages, total=total) }}
+  {% if page > 1 %}<a class="ms-2" href="/supply-planner/orders?page={{ page - 1 }}">{{ t("supply_planner.ui.table.previous") }}</a>{% endif %}
+  {% if page < pages %}<a class="ms-2" href="/supply-planner/orders?page={{ page + 1 }}">{{ t("supply_planner.ui.table.next") }}</a>{% endif %}</nav>{% endif %}
 {% endblock %}
