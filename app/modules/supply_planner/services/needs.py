@@ -514,16 +514,14 @@ def product_inputs(db: Session, product: catalog_read.ProductFacts, as_of: date)
     # the card shows and removes, never an active version nobody sees (review WP6 verify 5).
     manual = manual_allocations(db)
     found_refs = {(s.document_id, s.stable_row_id) for s in shipments}
-    for ref in sorted(manual):
-        if ref in found_refs or ref in rows:
-            continue
-        line = erply_read.sales_row(db, *ref)
-        if (
-            line is not None
-            and not line.reserve_goods
-            and line.product_external_id == product.external_id
-        ):
-            shipments.append(line)
+    # One query for the product's lines among the allocations, whatever other products hold
+    # (review WP6 verify 6: it read every allocation of every product one by one).
+    unread = [ref for ref in manual if ref not in found_refs and ref not in rows]
+    shipments.extend(
+        line
+        for line in erply_read.sales_rows_of(db, product.external_id, unread)
+        if not line.reserve_goods
+    )
     return Inputs(
         [
             domain.Need(n.confirmed_need_id, product.id, n.warehouse_id, n.week, n.quantity)

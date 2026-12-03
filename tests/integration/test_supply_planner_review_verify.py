@@ -939,3 +939,36 @@ def test_removing_with_parts_is_refused_and_keeps_the_allocation(
             needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(10))], False, MANUAL, "x")
         assert needs.manual_allocations(db) == {(31, 1): [((10, 1), D(10))]}
         assert len(db.scalars(select(AllocationVersion)).all()) == 1
+
+
+# --- the deferred [P2] of the narrow check 6 (docs/reviews/2026-12-03-wp6-verify-6.md) ---------
+
+
+def test_allocations_of_other_products_cost_no_query_each(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Thirty active allocations of another product's shipments: reading SKU-1's inputs reads no
+    line one by one for them (it made thirty queries); the product's own lines come in one query."""
+    from app.integrations.erply import read as erply_read
+    from app.modules.supply_planner.models import Allocation
+
+    with Session(engine) as db:
+        for document in range(900, 930):
+            entity = Allocation(document_id=document, stable_row_id=1)
+            db.add(entity)
+            db.flush()
+            db.add(
+                AllocationVersion(
+                    allocation_id=entity.id,
+                    parts=[{"document_id": 1, "stable_row_id": 1, "quantity": "1"}],
+                    active=True,
+                    origin="manual",
+                    reason="x",
+                    created_by_login="test",
+                )
+            )
+        db.flush()
+        product, _warehouse = facts(db, world["product"], world["main"])
+        with mock.patch.object(erply_read, "sales_row", side_effect=AssertionError("one by one")):
+            found = needs.product_inputs(db, product, AS_OF)  # type: ignore[arg-type]
+    assert found.shipments == []

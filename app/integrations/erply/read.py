@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.integrations.erply.models import (
@@ -203,6 +203,20 @@ def sales_row(db: Session, document_id: int, stable_row_id: int) -> DocumentLine
         db, SalesLine.document_id == document_id, SalesLine.stable_row_id == stable_row_id
     )
     return found[0] if found else None
+
+
+def sales_rows_of(
+    db: Session, product_external_id: int, refs: Iterable[tuple[int, int]]
+) -> list[DocumentLineRow]:
+    """The lines among ``refs`` (document, stableRowID) of one product, in one query."""
+    wanted = sorted(set(refs))
+    if not wanted:
+        return []
+    return _rows(
+        db,
+        SalesLine.product_external_id == product_external_id,
+        tuple_(SalesLine.document_id, SalesLine.stable_row_id).in_(wanted),
+    )
 
 
 def reserving_rows(db: Session, product_external_id: int) -> list[DocumentLineRow]:
