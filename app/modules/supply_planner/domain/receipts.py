@@ -7,8 +7,10 @@
 - **ETA — the line's delivery date (Q-06):** placed in its ISO week. An open line whose ETA has
   passed arrives in week 0 and is flagged "ETA passed"; a line without ETA is not placed at all
   and is flagged "no ETA" (nothing is substituted).
-- A manual inbound of a warehouse without Erply is placed in its week (D-17); an approved order
-  without a PO comes with WP7.
+- A manual inbound of a warehouse without Erply is placed in its week (D-17). A line of an
+  approved order not yet linked to a PO line (approved, ordered or shipped) is a receipt on the
+  order's ETA (D-17, WP7); once linked, only the PO counts — never both (O07, T16). Without an
+  ETA it is not placed and is flagged "no ETA".
 """
 
 from collections.abc import Sequence
@@ -45,7 +47,7 @@ class Incoming:
     quantity: Decimal
     eta: date | None
     eta_passed: bool
-    source: str  # "po" or "manual"
+    source: str  # "po", "manual" or "order" (an approved order without a PO)
 
 
 def open_quantities(
@@ -82,6 +84,7 @@ def place(
     first_week: date,
     horizon: int,
     as_of: date | None = None,
+    planned: Sequence[tuple[date | None, Decimal]] = (),
 ) -> list[Incoming]:
     """Every open order line and manual inbound placed in its week of the horizon. "ETA passed"
     compares the ETA with the day of the calculation ``as_of``, not with its week."""
@@ -105,6 +108,15 @@ def place(
         index = _index(day, first_week)
         if 0 <= index < horizon and quantity > 0:
             found.append(Incoming(None, index, quantity, day, False, "manual"))
+    for eta, quantity in sorted(planned, key=lambda p: (p[0] or date.max, p[1])):
+        if quantity <= 0:
+            continue
+        if eta is None:
+            found.append(Incoming(None, None, quantity, None, False, "order"))
+            continue
+        index = _index(eta, first_week)
+        if index < horizon:
+            found.append(Incoming(None, max(0, index), quantity, eta, eta < today, "order"))
     return found
 
 

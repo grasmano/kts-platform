@@ -10,6 +10,7 @@ of ``domain.orders``; this service checks the references, locks the order and st
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Final
 
 from sqlalchemy import select
@@ -26,7 +27,7 @@ from app.modules.supply_planner.models import (
     SupplyOrderLine,
     SupplyOrderVersion,
 )
-from app.modules.supply_planner.services import logistics, reference, sku
+from app.modules.supply_planner.services import logistics, recalc, reference, sku
 from app.modules.supply_planner.services.versioning import MODULE, Outcome
 
 MANUAL: Final = Origin("manual")
@@ -295,6 +296,12 @@ def save(
     current.valid_to = utc_now()
     db.flush()
     _store(db, actor, order, state, action, text, created=False)
+    if before.status in domain.INCOMING or state.status in domain.INCOMING:
+        # An approved order is a receipt of its pair (D-17): approving, moving its ETA, linking
+        # it to a PO, receiving or cancelling it recalculates the pairs of its warehouse.
+        recalc.request(
+            db, actor, recalc.Scope.of_pairs([(order.factory_id, order.warehouse_id)]), "order"
+        )
     return "saved"
 
 
@@ -314,3 +321,22 @@ def orders_of(
             .order_by(SupplyOrder.id.desc())
         ).all()
     ]
+
+
+def incoming(db: Session, product_id: int, warehouse_id: int) -> list[tuple[date | None, Decimal]]:
+    """(ETA, quantity) of the product's lines of approved, ordered or shipped orders for the
+    warehouse that are not linked to a PO line: receipts of the calculation (D-17)."""
+    rows = db.execute(
+        select(SupplyOrderVersion.eta, SupplyOrderLine.quantity)
+        .join(SupplyOrder, SupplyOrder.id == SupplyOrderVersion.order_id)
+        .join(SupplyOrderLine, SupplyOrderLine.version_id == SupplyOrderVersion.id)
+        .where(
+            SupplyOrderVersion.valid_to.is_(None),
+            SupplyOrderVersion.status.in_(sorted(domain.INCOMING)),
+            SupplyOrder.warehouse_id == warehouse_id,
+            SupplyOrderLine.product_id == product_id,
+            SupplyOrderLine.po_document_id.is_(None),
+        )
+        .order_by(SupplyOrderVersion.eta, SupplyOrder.id)
+    ).all()
+    return [(eta, quantity) for eta, quantity in rows]

@@ -32,7 +32,7 @@ from app.modules.supply_planner.models import (
     ManualStock,
     ManualStockVersion,
 )
-from app.modules.supply_planner.services import logistics, plan, recalc, sku
+from app.modules.supply_planner.services import logistics, orders, plan, recalc, sku
 from app.modules.supply_planner.services.versioning import Outcome, current_version, save_version
 
 MAX_QUANTITY: Final = Decimal("1000000000")
@@ -148,9 +148,8 @@ def incoming(
     horizon: int,
     as_of: date | None = None,
 ) -> list[domain.Incoming]:
-    orders: list[domain.OrderLine] = []
-    receipts: list[domain.ReceivingLine] = []
-    """Open order lines and manual inbounds of the pair in the weeks of the horizon.
+    """Open order lines and manual inbounds of the pair in the weeks of the horizon, and the
+    lines of its approved orders not yet linked to a PO (D-17).
 
     A receipt may be based on orders of several warehouses: what it brought is spread among ALL
     its open order lines of the product first, and only then the pair's lines are kept, so one
@@ -159,14 +158,22 @@ def incoming(
         manual = [
             (m.day, m.quantity) for m in current_inbounds(db, product.id, warehouse.id) if m.active
         ]
-        return domain.place([], [], manual, first_week, horizon, as_of)
+        return domain.place(
+            [],
+            [],
+            manual,
+            first_week,
+            horizon,
+            as_of,
+            orders.incoming(db, product.id, warehouse.id),
+        )
     rows = erply_read.open_order_rows(db, product.external_id)
     own = {
         (r.document_id, r.stable_row_id)
         for r in rows
         if r.warehouse_external_id == warehouse.external_id
     }
-    orders = [
+    order_lines = [
         domain.OrderLine((r.document_id, r.stable_row_id), product.id, r.amount, r.delivery_date)
         for r in rows
     ]
@@ -176,8 +183,11 @@ def incoming(
         )
         for r in erply_read.receiving_rows(db, product.external_id, {r.document_id for r in rows})
     ]
-    placed = domain.place(orders, receipts, [], first_week, horizon, as_of)
-    return [i for i in placed if i.ref in own]
+    placed = domain.place(order_lines, receipts, [], first_week, horizon, as_of)
+    planned = domain.place(
+        [], [], [], first_week, horizon, as_of, orders.incoming(db, product.id, warehouse.id)
+    )
+    return [i for i in placed if i.ref in own] + planned
 
 
 # --- stock of a warehouse without Erply (D-69) -------------------------------------------------
