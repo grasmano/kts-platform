@@ -123,7 +123,10 @@ class Totals:
     holding_cost: Decimal | None
 
 
-def totals(found: Sequence[Metrics]) -> Totals:
+def totals(found: Sequence[Metrics | None]) -> Totals:
+    """None in ``found`` — a line without metrics (no result, no stock): the money sums are then
+    unknown, never the sum of the others shown as the whole (review WP7)."""
+
     def earliest(values: Sequence[int | None]) -> int | None:
         known = [v for v in values if v is not None]
         return min(known) if known else None
@@ -133,6 +136,18 @@ def totals(found: Sequence[Metrics]) -> Totals:
             return None
         return sum((v for v in values if v is not None), ZERO)
 
+    known = [m for m in found if m is not None]
+    if len(known) != len(found):
+        return Totals(
+            earliest([m.arrival_week for m in known]),
+            earliest([m.first_shortage for m in known]),
+            sum((m.shortage for m in known), ZERO),
+            sum((m.surplus for m in known), ZERO),
+            None,
+            None,
+            None,
+        )
+    found = known
     return Totals(
         earliest([m.arrival_week for m in found]),
         earliest([m.first_shortage for m in found]),

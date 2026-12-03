@@ -8,6 +8,9 @@ SKU-1's current result (run of 1 March): opening 200, forecast 10 a week for 12 
 else, both shortfall rules "lost". Every expected value is worked out in the docstrings."""
 
 import secrets
+import threading
+import time
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -176,13 +179,14 @@ def setup(db: Session, world: dict[str, int]) -> tuple[int, int, dict[str, int]]
 
 def test_o12_the_variants_side_by_side(engine: Engine, world: dict[str, int]) -> None:
     """- recommended: 1 container A, 60 % full; 3 000 EUR, 3 000 / 72 per unit; shipment day
-      23 April - 30 days at sea = 24 March. SKU-1 arrives in week 8 (23 April is 53 days after
-      1 March: ceil(53 / 7) = 8): J_8 = 200 - 9 x 10 + 72 = 182, all surplus; excess over weeks
-      8…11: 182 + 172 + 162 + 152 = 668 units x 100 = 66 800 EUR-weeks, peak 18 200, holding
-      66 800 x 5.2 % / 52 = 66.80 EUR;
+      23 April - 30 days at sea = 24 March. SKU-1 arrives in the week that holds Fri 23 April —
+      the week of 19 April, week 7 (the rule of every receipt, review WP7): J_7 = 200 - 8 x 10 +
+      72 = 192, all surplus; excess over weeks 7…11: 192 + 182 + 172 + 162 + 152 = 860 units x
+      100 = 86 000 EUR-weeks, peak 19 200, holding 86 000 x 5.2 % / 52 = 86 EUR;
     - top up: 24 m³ free take 48 of SKU-2 (2 x 24): 120 units, 60 m³ — 100 %; 3 000 / 120 = 25;
-    - postpone: ETA 30 April — week 9: J_9 = 200 - 100 + 72 = 172; excess 172 + 162 + 152 = 486
-      units — 48 600 EUR-weeks;
+      SKU-2 has no result: the money totals are unknown, not SKU-1's alone;
+    - postpone: the same 72, ETA 30 April — week of 26 April, week 8: J_8 = 200 - 9 x 10 + 72 =
+      182; excess 182 + 172 + 162 + 152 = 668 units — 66 800 EUR-weeks;
     - container B (30 m³): 48 + 24 units in 2 containers; 2 x 2 000 = 4 000 EUR;
     - route Air: ordered on Wed 10 March (the latest day the Sea route brings it by 23 April),
       10 working days → Wed 24 March, + 5 days = Mon 29 March, week 4; 5 000 EUR.
@@ -204,21 +208,23 @@ def test_o12_the_variants_side_by_side(engine: Engine, world: dict[str, int]) ->
     assert rec.cost.shipment_day == date(2027, 3, 24)
     assert rec.cost.freight.total == D(3000) and rec.per_unit == D(3000) / D(72)
     (line,) = rec.lines
-    assert line.metrics is not None and line.metrics.arrival_week == 8
+    assert line.metrics is not None and line.metrics.arrival_week == 7
     assert (line.metrics.surplus, line.metrics.capital_weeks, line.metrics.peak_capital) == (
-        D(182),
-        D(66800),
-        D(18200),
+        D(192),
+        D(86000),
+        D(19200),
     )
-    assert line.metrics.holding_cost == D("66.8")
+    assert line.metrics.holding_cost == D(86)
     top = found[("top_up", None)]
     assert top.taken == {ids["sku2"]: D(48)}
     assert [c.volume_pct for c in top.layout.containers] == [D(100)]  # type: ignore[union-attr]
     assert top.per_unit == D(25)
+    assert top.totals.capital_weeks is None and top.totals.holding_cost is None
     later = found[("postpone", None)]
     assert later.state.eta == date(2027, 4, 30)
-    assert later.lines[0].metrics.arrival_week == 9  # type: ignore[union-attr]
-    assert later.lines[0].metrics.capital_weeks == D(48600)  # type: ignore[union-attr]
+    assert later.lines[0].quantity == D(72)
+    assert later.lines[0].metrics.arrival_week == 8  # type: ignore[union-attr]
+    assert later.lines[0].metrics.capital_weeks == D(66800)  # type: ignore[union-attr]
     small = found[("container", ids["B"])]
     assert small.state.containers == 2 and small.cost.freight.total == D(4000)
     air = found[("route", ids["air"])]
@@ -267,6 +273,7 @@ def test_the_comparison_screen_shows_money_only_with_financials_and_applies(
     plain = client.get(path)
     assert plain.status_code == 200 and "отложить на следующее окно" in plain.text
     assert "3000 EUR" not in plain.text and "Хранение" not in plain.text
+    assert "нед. покрытия" in plain.text  # surplus in weeks of cover, line by line
     sign_in(
         client,
         make_person(engine, app, "planner", ("supply_planner.editor", "supply_planner.financials")),
@@ -310,3 +317,42 @@ def test_the_comparison_screen_shows_money_only_with_financials_and_applies(
         )
         db.commit()
     assert client.get(f"/supply-planner/orders/{following}/variants").status_code == 404
+
+
+def test_topping_up_waits_for_an_edit_of_the_next_draft_and_takes_what_is_left(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """A planner cuts the next draft from 96 to 24 of SKU-2 and holds the transaction; another
+    applies "top up". It waits for the lock of both drafts, then takes the 24 there are — not the
+    48 read before (review WP7) — and the emptied next draft is cancelled."""
+    with Session(engine) as db:
+        draft, following, ids = setup(db, world)
+        db.commit()
+    holder = Session(engine)
+    donor = orders.get(holder, following)
+    assert donor is not None
+    cut = (replace(donor.state.lines[0], quantity=D(24)),)
+    assert (
+        orders.save(holder, ACTOR, following, replace(donor.state, lines=cut), "edit", "x")
+        == "saved"
+    )
+    outcome: list[object] = []
+
+    def apply() -> None:
+        with Session(engine) as db:
+            outcome.append(variants.apply(db, ACTOR, draft, "top_up", None, "fill"))
+            db.commit()
+
+    worker = threading.Thread(target=apply)
+    worker.start()
+    time.sleep(0.5)
+    assert worker.is_alive()  # waiting for the lock of the drafts
+    holder.commit()
+    holder.close()
+    worker.join(20)
+    assert outcome == ["saved"]
+    with Session(engine) as db:
+        after, rest = orders.get(db, draft), orders.get(db, following)
+        assert after is not None and rest is not None
+        assert dict((x.product, x.quantity) for x in after.state.lines)[ids["sku2"]] == D(24)
+        assert rest.state.status == domain.CANCELLED

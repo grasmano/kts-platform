@@ -10,7 +10,7 @@ there is no layout: "no data", nothing substituted.
 
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final
 
@@ -140,17 +140,39 @@ def add_container(
     )
 
 
+def _draft_of_week(db: Session, order: orders.Order, week: date) -> orders.Order | None:
+    for found, _version in orders.orders_of(db, [order_domain.DRAFT]):
+        if (found.factory_id, found.warehouse_id, found.order_week) == (
+            order.factory_id,
+            order.warehouse_id,
+            week,
+        ):
+            return orders.get(db, found.id)
+    return None
+
+
 def move_overflow(
     db: Session, actor: Actor, order_id: int, reason: str, expected_version: int | None = None
 ) -> tuple[Outcome, int | None]:
     """The overflow answered by moving it to the next order window: the lines of this draft give
     up what does not fit, the draft of the same factory and warehouse for the next week takes it
-    (made if there is none). (outcome, the order that took it)."""
+    (made if there is none). Both drafts are locked first and saved against the versions read
+    under the lock: an edit made meanwhile refuses the move (review WP7). (outcome, the order
+    that took it)."""
     order = orders.get(db, order_id)
     if order is None:
         return "missing", None
+    week = order.order_week + timedelta(weeks=1)
+    target = _draft_of_week(db, order, week)
+    orders.lock(db, [order_id] + ([target.id] if target is not None else []))
+    order = orders.get(db, order_id)
+    if order is None:
+        return "missing", None
+    if expected_version is not None and order.version.id != expected_version:
+        raise orders.InvalidValue("stale")
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("not_editable")
+    target = _draft_of_week(db, order, week)
     found = layout(db, order)
     if found is None or not found.overflow:
         return "unchanged", None
@@ -161,24 +183,7 @@ def move_overflow(
         if line.quantity - moved.get(line.product, ZERO) > 0
     )
     outcome = orders.save(
-        db,
-        actor,
-        order_id,
-        replace(order.state, lines=kept),
-        "edit",
-        reason,
-        expected_version,
-    )
-    week = order.order_week + timedelta(weeks=1)
-    target = next(
-        (
-            o
-            for o in (orders.get(db, x.id) for x, _v in orders.orders_of(db, [order_domain.DRAFT]))
-            if o is not None
-            and (o.factory_id, o.warehouse_id, o.order_week)
-            == (order.factory_id, order.warehouse_id, week)
-        ),
-        None,
+        db, actor, order_id, replace(order.state, lines=kept), "edit", reason, order.version.id
     )
     taken = {line.product: line for line in order.state.lines}
     if target is None:
@@ -204,12 +209,17 @@ def move_overflow(
             merged[product] = order_domain.Line(
                 product, quantity, result_id=taken[product].result_id
             )
+    own = [line.product for line in target.state.lines]
     orders.save(
         db,
         actor,
         target.id,
-        replace(target.state, lines=tuple(merged[p] for p in sorted(merged))),
+        replace(
+            target.state,
+            lines=tuple(merged[p] for p in own + sorted(p for p in merged if p not in own)),
+        ),
         "edit",
         reason,
+        target.version.id,
     )
     return outcome, target.id

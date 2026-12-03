@@ -704,5 +704,12 @@
   "ui.order.reason.constraints_unchecked": "ограничения контейнера не отмечены как проверенные",
   "ui.order.missing.overflow": "переполнение без перевозки — оценка неполная",
   "ui.order.missing.no_package": "строка без упаковки — оценка неполная",
-  "ui.missing.no_package": "нет объёма упаковки"
+  "ui.missing.no_package": "нет объёма упаковки",
+  "ui.variant.line_surplus": "излишек {units} ед. — {weeks} нед. покрытия",
+  "ui.variant.line_missing.no_result": "нет расчёта — метрик нет, денежные итоги неизвестны",
+  "ui.variant.line_missing.no_stock": "нет остатка — метрик нет, денежные итоги неизвестны",
+  "ui.variant.line_missing.no_eta": "нет ETA — метрик нет",
+  "ui.rules.status.assumption": "допущение",
+  "ui.rules.status.manual": "ручная настройка",
+  "ui.rules.status.confirmed": "подтверждено KTS"
 }

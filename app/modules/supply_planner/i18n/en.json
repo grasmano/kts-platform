@@ -704,5 +704,12 @@
   "ui.order.reason.constraints_unchecked": "container constraints not confirmed as checked",
   "ui.order.missing.overflow": "overflow without freight — estimate incomplete",
   "ui.order.missing.no_package": "a line without package — estimate incomplete",
-  "ui.missing.no_package": "no package volume"
+  "ui.missing.no_package": "no package volume",
+  "ui.variant.line_surplus": "surplus {units} units — {weeks} weeks of cover",
+  "ui.variant.line_missing.no_result": "no calculation — no metrics, money totals unknown",
+  "ui.variant.line_missing.no_stock": "no stock — no metrics, money totals unknown",
+  "ui.variant.line_missing.no_eta": "no ETA — no metrics",
+  "ui.rules.status.assumption": "assumption",
+  "ui.rules.status.manual": "manual setting",
+  "ui.rules.status.confirmed": "confirmed by KTS"
 }

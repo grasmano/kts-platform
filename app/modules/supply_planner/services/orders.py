@@ -175,6 +175,17 @@ def get(db: Session, order_id: int) -> Order | None:
     )
 
 
+def lock(db: Session, order_ids: Sequence[int]) -> None:
+    """Lock the orders, always in the order of their ids (no deadlock between two actions that
+    touch the same two drafts): what is read next stays as it is until the transaction ends."""
+    db.execute(
+        select(SupplyOrder.id)
+        .where(SupplyOrder.id.in_(sorted(set(order_ids))))
+        .order_by(SupplyOrder.id)
+        .with_for_update()
+    ).all()
+
+
 def history(db: Session, order_id: int) -> list[SupplyOrderVersion]:
     """Every version of the order, the newest first: who did what, when and why."""
     return list(

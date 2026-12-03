@@ -33,6 +33,7 @@ from app.modules.supply_planner.domain import cost as cost_domain
 from app.modules.supply_planner.domain import orders as order_domain
 from app.modules.supply_planner.domain import variant as variant_domain
 from app.modules.supply_planner.domain.projection import Shortfall, Week
+from app.modules.supply_planner.domain.receipts import week_index
 from app.modules.supply_planner.models import RouteVersion
 from app.modules.supply_planner.services import (
     composition,
@@ -72,6 +73,8 @@ class Variant:
     lines: tuple[LineMetrics, ...]
     totals: variant_domain.Totals
     missing: tuple[str, ...]
+    holding_status: str | None = None  # the holding rate: "assumption", "manual", "confirmed"
+    next_version: int | None = None  # the version of the next draft it was built on
 
 
 def _as(order: orders.Order, state: order_domain.State) -> orders.Order:
@@ -134,7 +137,7 @@ def _line_metrics(
         metrics = variant_domain.metrics(
             Decimal(str(result.result["opening"])),
             weeks,
-            [variant_domain.Delivery(cost_domain.arrival_week(state.eta, first), line.quantity)],
+            [variant_domain.Delivery(max(0, week_index(state.eta, first)), line.quantity)],
             [w.reserve for w in weeks],
             (
                 Shortfall(str(result.inputs["rule_need"])),
@@ -201,67 +204,75 @@ def _with_count(db: Session, order: orders.Order, state: order_domain.State) -> 
     return replace(state, containers=composition.needed(db, order.factory_id, state))
 
 
+def _top_up(
+    db: Session, order: orders.Order, state: order_domain.State, following: orders.Order
+) -> tuple[order_domain.State, dict[int, Decimal]]:
+    """The draft with what it takes from the next one (``domain.composition.top_up``)."""
+    spec = composition.spec_of(db, state.container_type)
+    assert spec is not None
+    taken = composition_domain.top_up(
+        composition.items_of(db, order.factory_id, state.lines),
+        composition.items_of(db, following.factory_id, following.state.lines),
+        spec,
+        state.containers,
+    )
+    lines = {line.product: line for line in state.lines}
+    for product, quantity in taken.items():
+        if product in lines:
+            lines[product] = replace(lines[product], quantity=lines[product].quantity + quantity)
+        else:
+            source = next(x for x in following.state.lines if x.product == product)
+            lines[product] = order_domain.Line(product, quantity, result_id=source.result_id)
+    own = [line.product for line in state.lines]
+    merged = replace(
+        state, lines=tuple(lines[p] for p in own + sorted(p for p in lines if p not in own))
+    )
+    return merged, taken
+
+
 def build(db: Session, order: orders.Order, kind: str, param: int | None) -> Variant:
-    """One variant of the draft, rebuilt from the current data."""
+    """One variant of the draft, rebuilt from the current data. Every variant but "as
+    recommended" keeps the draft's own quantities (review WP7)."""
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("not_editable")
-    base = replace(
-        order.state,
-        lines=tuple(
-            replace(line, quantity=line.recommended) if line.recommended else line
-            for line in order.state.lines
-        ),
-    )
+    current = replace(order.state, boxes=())
     taken: dict[int, Decimal] = {}
     next_order: int | None = None
+    next_version: int | None = None
     missing: list[str] = []
     if kind == "recommended":
-        state = _with_count(db, order, base)
+        state = _with_count(
+            db,
+            order,
+            replace(
+                current,
+                lines=tuple(
+                    replace(line, quantity=line.recommended) if line.recommended else line
+                    for line in current.lines
+                ),
+            ),
+        )
     elif kind == "top_up":
-        state = _with_count(db, order, base)
+        state = _with_count(db, order, current)
         following = _next_draft(db, order)
-        spec = composition.spec_of(db, state.container_type)
         if following is None:
             missing.append("no_next_draft")
-        elif spec is None:
+        elif composition.spec_of(db, state.container_type) is None:
             missing.append("no_container")
         else:
-            next_order = following.id
-            items = composition.items_of(db, order.factory_id, state.lines)
-            extras = composition.items_of(db, following.factory_id, following.state.lines)
-            laid = composition_domain.compose(items, spec, state.containers)
-            taken = composition_domain.fill_free(laid, items, extras, spec)
-            merged = {line.product: line for line in state.lines}
-            for product, quantity in taken.items():
-                if product in merged:
-                    merged[product] = replace(
-                        merged[product], quantity=merged[product].quantity + quantity
-                    )
-                else:
-                    source = next(x for x in following.state.lines if x.product == product)
-                    merged[product] = order_domain.Line(
-                        product, quantity, result_id=source.result_id
-                    )
-            order_of = [line.product for line in state.lines]
-            state = replace(
-                state,
-                lines=tuple(
-                    merged[p] for p in order_of + sorted(p for p in merged if p not in order_of)
-                ),
-            )
+            next_order, next_version = following.id, following.version.id
+            state, taken = _top_up(db, order, state, following)
     elif kind == "postpone":
-        state = _with_count(
-            db, order, replace(base, eta=base.eta + timedelta(weeks=1) if base.eta else None)
-        )
+        state = replace(current, eta=current.eta + timedelta(weeks=1) if current.eta else None)
     elif kind == "container":
-        state = _with_count(db, order, replace(base, container_type=param))
+        state = _with_count(db, order, replace(current, container_type=param))
     elif kind == "route":
         if param is None:
             raise orders.InvalidValue("route")
         eta = _route_eta(db, order, param)
         if eta is None:
             missing.append("no_route_days")
-        state = _with_count(db, order, replace(base, route=param, eta=eta))
+        state = replace(current, route=param, eta=eta)
     else:
         raise orders.InvalidValue("variant")
     shown = _as(order, state)
@@ -282,8 +293,10 @@ def build(db: Session, order: orders.Order, kind: str, param: int | None) -> Var
         cost,
         per_unit,
         lines,
-        variant_domain.totals([x.metrics for x in lines if x.metrics is not None]),
+        variant_domain.totals([x.metrics for x in lines]),
         tuple(missing),
+        rules.current(db)["holding_rate"].status if holding_row is not None else None,
+        next_version,
     )
 
 
@@ -300,43 +313,54 @@ def apply(
     reason: str,
     expected_version: int | None = None,
 ) -> Outcome:
-    """The chosen variant as a new version of the draft (and of the next draft it took from)."""
+    """The chosen variant as a new version of the draft (and of the next draft it took from).
+    Both drafts are locked before the variant is rebuilt, and both are saved against the versions
+    it was built on: an edit made meanwhile refuses the variant (review WP7)."""
     order = orders.get(db, order_id)
     if order is None:
         return "missing"
+    following = _next_draft(db, order) if kind == "top_up" else None
+    orders.lock(db, [order_id] + ([following.id] if following is not None else []))
+    order = orders.get(db, order_id)
+    if order is None:
+        return "missing"
+    if expected_version is not None and order.version.id != expected_version:
+        raise orders.InvalidValue("stale")
     if (kind, param) not in _candidates(db, order):
         raise orders.InvalidValue("variant")
     chosen = build(db, order, kind, param)
     if chosen.missing:
         raise orders.InvalidValue(chosen.missing[0])
     outcome = orders.save(
-        db, actor, order_id, chosen.state, "variant", reason, expected_version, variant=kind
+        db, actor, order_id, chosen.state, "variant", reason, order.version.id, variant=kind
     )
     if chosen.taken and chosen.next_order is not None:
-        following = orders.get(db, chosen.next_order)
-        assert following is not None
+        donor = orders.get(db, chosen.next_order)
+        assert donor is not None
         left = tuple(
             replace(line, quantity=line.quantity - chosen.taken.get(line.product, ZERO))
-            for line in following.state.lines
+            for line in donor.state.lines
             if line.quantity - chosen.taken.get(line.product, ZERO) > 0
         )
         if left:
             orders.save(
                 db,
                 actor,
-                following.id,
-                _with_count(db, following, replace(following.state, lines=left)),
+                donor.id,
+                _with_count(db, donor, replace(donor.state, lines=left)),
                 "variant",
                 reason,
+                chosen.next_version,
                 variant=kind,
             )
         else:
             orders.save(
                 db,
                 actor,
-                following.id,
-                replace(following.state, status=order_domain.CANCELLED),
+                donor.id,
+                replace(donor.state, status=order_domain.CANCELLED),
                 "cancel",
                 reason,
+                chosen.next_version,
             )
     return outcome

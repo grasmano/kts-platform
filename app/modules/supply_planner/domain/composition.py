@@ -16,7 +16,7 @@ an empty container never fits. Sequential, no 3D packing and no optimisation (D-
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal
 from typing import Final
@@ -207,3 +207,36 @@ def fill_free(
             taken[item.product] = taken.get(item.product, ZERO) + take
             left -= take
     return taken
+
+
+def top_up(
+    items: Sequence[Item], extras: Sequence[Item], spec: Spec, count: int | None
+) -> dict[int, Decimal]:
+    """What the draft takes from the next window to fill its containers (ORD-09): the free room
+    filled by urgency (``fill_free``), then given back — least urgent first, one multiple at a
+    time — until the merged lines, laid again by urgency, overflow nothing: a more urgent part
+    taken never pushes one of the draft's own lines out (review WP7). The draft's own
+    quantities stay; each grows exactly by what is taken. Product -> quantity taken."""
+    laid = compose(items, spec, count)
+    taken = fill_free(laid, items, extras, spec)
+    by_product = {item.product: item for item in extras}
+    own = {item.product: item for item in items}
+    least_urgent = sorted(taken, key=lambda p: urgency(by_product[p]), reverse=True)
+
+    def merged() -> list[Item]:
+        found = [
+            replace(item, quantity=item.quantity + taken.get(item.product, ZERO)) for item in items
+        ]
+        found += [
+            replace(by_product[p], quantity=q) for p, q in taken.items() if p not in own and q > 0
+        ]
+        return found
+
+    while any(q > 0 for q in taken.values()):
+        if not compose(merged(), spec, count).overflow:
+            break
+        product = next(p for p in least_urgent if taken[p] > 0)
+        step = by_product[product].multiple if _known(by_product[product].multiple) else ONE
+        assert step is not None
+        taken[product] = max(ZERO, taken[product] - step)
+    return {p: q for p, q in taken.items() if q > 0}

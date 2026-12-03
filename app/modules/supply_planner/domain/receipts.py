@@ -120,6 +120,13 @@ def place(
     return found
 
 
+def week_index(day: date, first_week: date) -> int:
+    """The week (from 0) whose Monday to Sunday holds ``day``: where a receipt on that day is
+    placed — a PO line, an approved order, and a variant compared before approval (review WP7:
+    one ETA, one week, before and after approval)."""
+    return _index(day, first_week)
+
+
 def _index(day: date, first_week: date) -> int:
     monday = day - timedelta(days=day.weekday())
     return (monday - first_week).days // 7

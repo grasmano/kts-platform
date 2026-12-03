@@ -122,3 +122,35 @@ def test_a_huge_quantity_stops_at_the_limit_of_containers() -> None:
     assert len(layout.containers) == MAX_CONTAINERS == 500
     assert layout.overflow == (Part(1, D(100)),)
     assert needed_containers([Item(1, D(600), D(60), D(1), None)], SPEC) == 500
+
+
+def test_topping_up_never_pushes_a_line_of_the_draft_out() -> None:
+    """Two containers of 10 m³; the draft's indivisible packages of 1, 6 and 5 m³ lie as 1 + 6
+    and 5. The next window's package of 4 m³ is the most urgent: free room 3 + 5, it would fit
+    the second — but laid again by urgency it goes first (4 + 1, then 6) and pushes the 5 out.
+    So it is given back: nothing is taken (review WP7)."""
+    from app.modules.supply_planner.domain.composition import top_up
+
+    spec = Spec(D(10), D(1000))
+    items = [
+        Item(1, D(1), D(1), D(1), None, date(2027, 3, 8)),
+        Item(2, D(1), D(6), D(1), None, date(2027, 3, 9)),
+        Item(3, D(1), D(5), D(1), None, date(2027, 3, 10)),
+    ]
+    extras = [Item(4, D(1), D(4), D(1), None, date(2027, 3, 1))]
+    assert [len(c.parts) for c in compose(items, spec, 2).containers] == [2, 1]
+    assert top_up(items, extras, spec, 2) == {}
+
+
+def test_topping_up_takes_what_keeps_the_layout() -> None:
+    """The draft 72 units of 0.5 m³ (36 m³ of 60), next window 96 in multiples of 24: 48 taken —
+    60 m³, no overflow."""
+    from app.modules.supply_planner.domain.composition import top_up
+
+    taken = top_up(
+        [Item(1, D(72), D("0.5"), D(1), D(24), date(2027, 3, 8))],
+        [Item(2, D(96), D("0.5"), D(1), D(24), date(2027, 3, 15))],
+        SPEC,
+        1,
+    )
+    assert taken == {2: D(48)}
