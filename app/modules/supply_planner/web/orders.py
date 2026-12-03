@@ -111,6 +111,11 @@ class EtaForm(_Form):
     eta: Day
 
 
+class ContainerEtaForm(_Form):
+    position: Annotated[int, Field(ge=1, le=500)]
+    eta: Annotated[str, Field(pattern=r"^(|\d{4}-\d{2}-\d{2})$")] = ""  # empty — the order's
+
+
 class LinkForm(_Form):
     product_id: Ref
     document_id: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0  # 0 — unlink
@@ -684,6 +689,35 @@ def move_eta(
         )
 
     return _act(request, db, auth, order_id, data, change, recalculate=True)
+
+
+@router.post("/{order_id}/containers/eta")
+def move_container_eta(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: Planner,
+    order_id: Id,
+    data: Annotated[ContainerEtaForm, Form()],
+) -> Response:
+    """One container's ETA of an approved order (ORD-06, T20); its part recalculated at once."""
+    return _act(
+        request,
+        db,
+        auth,
+        order_id,
+        data,
+        lambda order: orders.move_container(
+            db,
+            auth.actor(request),
+            order_id,
+            data.position,
+            date.fromisoformat(data.eta) if data.eta else None,
+            data.reason,
+            data.version,
+        ),
+        recalculate=True,
+    )
 
 
 @router.post("/{order_id}/po-link")

@@ -68,6 +68,21 @@ class Line:
 
 
 @dataclass(frozen=True)
+class Box:
+    """A container of an approved order as it was laid when approved (ORD-05): its parts, the
+    volume and weight they take and the container's capacity then; its own ETA when it differs
+    from the order's (None — the order's ETA; a vessel delayed, T20)."""
+
+    parts: tuple[tuple[int, Decimal], ...]  # (product, quantity)
+    volume: Decimal
+    weight: Decimal
+    volume_cap: Decimal
+    weight_cap: Decimal
+    eta: date | None = None
+    volumes: tuple[Decimal, ...] = ()  # the volume of each part when frozen, as ``parts``
+
+
+@dataclass(frozen=True)
 class State:
     status: str
     container_type: int | None
@@ -75,6 +90,7 @@ class State:
     eta: date | None
     lines: tuple[Line, ...]
     containers: int | None = None  # how many containers the lines are laid into (ORD-03)
+    boxes: tuple[Box, ...] = ()  # the layout frozen at approval; a draft has none (it is live)
 
 
 class Refused(ValueError):
@@ -88,6 +104,10 @@ def _content(state: State) -> tuple[object, ...]:
         state.route,
         tuple(replace(line, po_line=None) for line in state.lines),
     )
+
+
+def _frozen(state: State) -> tuple[Box, ...]:
+    return tuple(replace(box, eta=None) for box in state.boxes)
 
 
 def _links(state: State) -> dict[int, LineRef]:
@@ -130,6 +150,19 @@ def check_change(before: State | None, after: State) -> bool:
         raise Refused("po_link")
     if after.eta != before.eta and before.status in (RECEIVED, CANCELLED):
         raise Refused("eta")
-    if after.status != before.status and (after.eta != before.eta or links_after != links_before):
+    box_etas = [b.eta for b in before.boxes] != [b.eta for b in after.boxes]
+    if after.status == DRAFT:
+        if after.boxes:
+            raise Refused("boxes")  # a draft is laid live; reopening lets the layout go
+    elif before.status != DRAFT:
+        if _frozen(after) != _frozen(before):
+            raise Refused("boxes")  # an approved layout never changes (ORD-05)
+        if box_etas and before.status in (RECEIVED, CANCELLED):
+            raise Refused("eta")
+    if after.status != before.status and (
+        after.eta != before.eta
+        or links_after != links_before
+        or (box_etas and before.status != DRAFT)
+    ):
         raise Refused("one_change")  # a move of status changes nothing else
     return True

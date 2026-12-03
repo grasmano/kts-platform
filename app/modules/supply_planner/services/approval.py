@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.catalog import read as catalog_read
 from app.core.audit.journal import Actor
 from app.modules.supply_planner.domain import approval as domain
+from app.modules.supply_planner.domain import composition as composition_domain
 from app.modules.supply_planner.domain import orders as order_domain
 from app.modules.supply_planner.models import ContainerTypeVersion, FactoryVersion, RouteVersion
 from app.modules.supply_planner.services import composition, logistics, orders, rules, sku
@@ -127,11 +128,21 @@ def approve(
         db,
         actor,
         order_id,
-        replace(order.state, status=order_domain.APPROVED),
+        _approved(db, order.factory_id, order.state),
         "approve",
         reason,
         expected_version,
     )
+
+
+def _approved(db: Session, factory_id: int, state: order_domain.State) -> order_domain.State:
+    """The approved state with its layout frozen (ORD-05): later changes of packages, multiples
+    or container types never re-lay it."""
+    spec = composition.spec_of(db, state.container_type)
+    assert spec is not None  # a ready order has a container type with volume and payload
+    items = composition.items_of(db, factory_id, state.lines)
+    laid = composition_domain.compose(items, spec, state.containers)
+    return replace(state, status=order_domain.APPROVED, boxes=composition.freeze(laid, spec, items))
 
 
 def approve_ready(
@@ -181,6 +192,6 @@ def approve_ready(
         db, actor, order.factory_id, order.warehouse_id, order.order_week, moved, reason
     )
     outcome = orders.save(
-        db, actor, order_id, replace(kept, status=order_domain.APPROVED), "approve", reason
+        db, actor, order_id, _approved(db, order.factory_id, kept), "approve", reason
     )
     return outcome, new_id

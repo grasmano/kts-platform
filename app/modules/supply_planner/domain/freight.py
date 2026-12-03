@@ -8,7 +8,7 @@ volume or no container volume — no value: nothing is substituted ("no rate", "
 Amounts stay exact ``Decimal``; rounding is for display only.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -149,3 +149,44 @@ def freight_share(goods: Decimal | None, freight: Decimal | None) -> Decimal | N
     if goods is None or freight is None or goods + freight <= 0:
         return None
     return freight * 100 / (goods + freight)
+
+
+def containers_freight(
+    rates: Iterable[Rate],
+    route_id: int | None,
+    container_type_id: int | None,
+    containers: Sequence[tuple[date | None, Mapping[int, Decimal]]],
+) -> OrderFreight:
+    """The freight of each container at the rate of its own shipment day; the total spread over
+    the lines by the volume they take in the containers (Q-35, O11): a part left out of every
+    container — overflow — takes no room and pays nothing (review WP7). ``containers`` —
+    (shipment day, product -> volume carried)."""
+    missing: list[str] = []
+    if route_id is None:
+        missing.append("no_route")
+    if container_type_id is None:
+        missing.append("no_container")
+    if any(day is None for day, _parts in containers):
+        missing.append("no_date")
+    if missing:
+        return OrderFreight(None, len(containers), None, None, {}, tuple(missing))
+    assert route_id is not None and container_type_id is not None
+    total = Decimal(0)
+    currency: str | None = None
+    first: Rate | None = None
+    carried: dict[int, Decimal] = {}
+    for day, parts in containers:
+        assert day is not None
+        rate = pick_rate(rates, route_id, container_type_id, day)
+        if rate is None or (currency is not None and rate.currency != currency):
+            return OrderFreight(None, len(containers), None, None, {}, ("no_rate",))
+        first = first or rate
+        currency = rate.currency
+        total += rate.amount
+        for product, volume in parts.items():
+            carried[product] = carried.get(product, Decimal(0)) + volume
+    whole = sum(carried.values(), Decimal(0))
+    if whole <= 0:
+        return OrderFreight(first, len(containers), total, currency, {}, ("no_volume",))
+    per_line = {product: total * volume / whole for product, volume in carried.items() if volume}
+    return OrderFreight(first, len(containers), total, currency, per_line, ())

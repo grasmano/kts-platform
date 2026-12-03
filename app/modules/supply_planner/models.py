@@ -818,3 +818,23 @@ class SupplyOrderLine(Base):
     )
     po_document_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     po_stable_row_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class SupplyOrderContainer(Base):
+    """A container of one version of an approved order, frozen at approval (ORD-05): the volume
+    and weight its parts took and its capacity then, and its own ETA (None — the order's)."""
+
+    __tablename__ = "supply_order_container"
+    __table_args__ = (UniqueConstraint("version_id", "position"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    version_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.supply_order_version.id", ondelete="CASCADE")
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    volume: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    weight: Mapped[Decimal] = mapped_column(StrictNumeric(18, 3))
+    volume_cap: Mapped[Decimal] = mapped_column(StrictNumeric(18, 6))
+    weight_cap: Mapped[Decimal] = mapped_column(StrictNumeric(18, 3))
+    eta: Mapped[date | None] = mapped_column(Date, nullable=True)
+    parts: Mapped[list[dict[str, str]]] = mapped_column(JSONB)  # [{product_id, quantity}]

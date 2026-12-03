@@ -689,5 +689,20 @@
   "ui.order.invalid.variant": "Такого варианта нет.",
   "ui.order.invalid.no_next_draft": "Нет черновика следующего окна.",
   "ui.order.invalid.no_container": "Нет типа контейнера.",
-  "ui.order.invalid.no_route_days": "Нет сроков маршрута или календаря."
+  "ui.order.invalid.no_route_days": "Нет сроков маршрута или календаря.",
+  "ui.order.frozen": "Раскладка утверждённого заказа зафиксирована при утверждении и не меняется при правке справочников.",
+  "ui.order.own_eta": "своя ETA контейнера",
+  "ui.order.container_eta": "ETA контейнера",
+  "ui.order.action.container_eta": "ETA контейнера изменена",
+  "ui.order.action.variant": "применён вариант",
+  "ui.order.invalid.container": "Контейнер не найден.",
+  "ui.order.invalid.boxes": "Раскладка утверждённого заказа не меняется.",
+  "ui.order.invalid.other_factory": "Товар другого завода: в заказ завода он не входит.",
+  "ui.order.reason.incomplete": "нельзя рассчитать полностью",
+  "ui.order.reason.below_moq": "ниже MOQ",
+  "ui.order.reason.not_multiple": "не кратно",
+  "ui.order.reason.constraints_unchecked": "ограничения контейнера не отмечены как проверенные",
+  "ui.order.missing.overflow": "переполнение без перевозки — оценка неполная",
+  "ui.order.missing.no_package": "строка без упаковки — оценка неполная",
+  "ui.missing.no_package": "нет объёма упаковки"
 }

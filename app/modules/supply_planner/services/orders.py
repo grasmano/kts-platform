@@ -9,7 +9,7 @@ of ``domain.orders``; this service checks the references, locks the order and st
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -25,6 +25,7 @@ from app.core.types import utc_now
 from app.modules.supply_planner.domain import orders as domain
 from app.modules.supply_planner.models import (
     SupplyOrder,
+    SupplyOrderContainer,
     SupplyOrderLine,
     SupplyOrderVersion,
 )
@@ -47,6 +48,7 @@ ACTIONS: Final = (
     "eta",
     "po_link",
     "variant",
+    "container_eta",
 )
 
 DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
@@ -115,6 +117,26 @@ def _lines(db: Session, version_id: int) -> tuple[domain.Line, ...]:
     )
 
 
+def _boxes(db: Session, version_id: int) -> tuple[domain.Box, ...]:
+    rows = db.scalars(
+        select(SupplyOrderContainer)
+        .where(SupplyOrderContainer.version_id == version_id)
+        .order_by(SupplyOrderContainer.position)
+    ).all()
+    return tuple(
+        domain.Box(
+            tuple((int(p["product_id"]), Decimal(p["quantity"])) for p in r.parts),
+            r.volume,
+            r.weight,
+            r.volume_cap,
+            r.weight_cap,
+            r.eta,
+            tuple(Decimal(p.get("volume", "0")) for p in r.parts),
+        )
+        for r in rows
+    )
+
+
 def state_of(db: Session, version: SupplyOrderVersion) -> domain.State:
     return domain.State(
         version.status,
@@ -123,6 +145,7 @@ def state_of(db: Session, version: SupplyOrderVersion) -> domain.State:
         version.eta,
         _lines(db, version.id),
         version.container_count,
+        _boxes(db, version.id),
     )
 
 
@@ -273,6 +296,28 @@ def _store(
         )
         for position, line in enumerate(state.lines, start=1)
     )
+    db.add_all(
+        SupplyOrderContainer(
+            version_id=version.id,
+            position=position,
+            volume=box.volume,
+            weight=box.weight,
+            volume_cap=box.volume_cap,
+            weight_cap=box.weight_cap,
+            eta=box.eta,
+            parts=[
+                {
+                    "product_id": str(product),
+                    "quantity": format(quantity.normalize(), "f"),
+                    "volume": format(volume.normalize(), "f"),
+                }
+                for (product, quantity), volume in zip(
+                    box.parts, box.volumes or (Decimal(0),) * len(box.parts), strict=True
+                )
+            ],
+        )
+        for position, box in enumerate(state.boxes, start=1)
+    )
     db.flush()
     journal.write(
         db,
@@ -397,9 +442,11 @@ def orders_of(
 
 def incoming(db: Session, product_id: int, warehouse_id: int) -> list[tuple[date | None, Decimal]]:
     """(ETA, quantity) of the product's lines of approved, ordered or shipped orders for the
-    warehouse that are not linked to a PO line: receipts of the calculation (D-17)."""
+    warehouse that are not linked to a PO line: receipts of the calculation (D-17). A frozen
+    container brings its part on its own ETA — the order's unless moved (a vessel delayed, T20);
+    an order without frozen containers brings the line on the order's ETA."""
     rows = db.execute(
-        select(SupplyOrderVersion.eta, SupplyOrderLine.quantity)
+        select(SupplyOrderVersion.id, SupplyOrderVersion.eta, SupplyOrderLine.quantity)
         .join(SupplyOrder, SupplyOrder.id == SupplyOrderVersion.order_id)
         .join(SupplyOrderLine, SupplyOrderLine.version_id == SupplyOrderVersion.id)
         .where(
@@ -411,4 +458,42 @@ def incoming(db: Session, product_id: int, warehouse_id: int) -> list[tuple[date
         )
         .order_by(SupplyOrderVersion.eta, SupplyOrder.id)
     ).all()
-    return [(eta, quantity) for eta, quantity in rows]
+    found: list[tuple[date | None, Decimal]] = []
+    for version_id, eta, quantity in rows:
+        parts = [
+            (box.eta or eta, amount)
+            for box in _boxes(db, version_id)
+            for product, amount in box.parts
+            if product == product_id
+        ]
+        found.extend(parts if parts else [(eta, quantity)])
+    return found
+
+
+def move_container(
+    db: Session,
+    actor: Actor,
+    order_id: int,
+    position: int,
+    eta: date | None,
+    reason: str,
+    expected_version: int | None = None,
+) -> Outcome:
+    """One frozen container's own ETA (a vessel delayed, T20; ORD-06): a new version, the history
+    kept; None — back to the order's ETA. Its part of the order is then a receipt on that day."""
+    order = get(db, order_id)
+    if order is None:
+        return "missing"
+    boxes = list(order.state.boxes)
+    if not 1 <= position <= len(boxes):
+        raise InvalidValue("container")
+    boxes[position - 1] = replace(boxes[position - 1], eta=eta)
+    return save(
+        db,
+        actor,
+        order_id,
+        replace(order.state, boxes=tuple(boxes)),
+        "container_eta",
+        reason,
+        expected_version,
+    )

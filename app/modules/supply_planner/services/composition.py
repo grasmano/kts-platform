@@ -57,8 +57,53 @@ def items_of(db: Session, factory_id: int, lines: Sequence[order_domain.Line]) -
     return found
 
 
+def freeze(
+    found: domain.Layout, spec: domain.Spec, items: Sequence[domain.Item]
+) -> tuple[order_domain.Box, ...]:
+    """The layout as approved: what each container holds, the volume of each part, the volume
+    and weight taken and the capacity then — it never changes afterwards (ORD-05)."""
+    unit = {item.product: item.unit_volume or Decimal(0) for item in items}
+    return tuple(
+        order_domain.Box(
+            tuple((part.product, part.quantity) for part in container.parts),
+            container.volume,
+            container.weight,
+            spec.volume,
+            spec.weight,
+            None,
+            tuple(part.quantity * unit[part.product] for part in container.parts),
+        )
+        for container in found.containers
+    )
+
+
+def frozen_layout(boxes: Sequence[order_domain.Box]) -> domain.Layout:
+    """An approved order's containers as frozen: no overflow, nothing re-laid by later changes of
+    packages, multiples or container types."""
+    return domain.Layout(
+        tuple(
+            domain.Container(
+                tuple(domain.Part(product, quantity) for product, quantity in box.parts),
+                box.volume,
+                box.weight,
+                box.volume * 100 / box.volume_cap,
+                box.weight * 100 / box.weight_cap,
+                box.volume_cap - box.volume,
+                box.weight_cap - box.weight,
+            )
+            for box in boxes
+        ),
+        (),
+        (),
+        (),
+    )
+
+
 def layout(db: Session, order: orders.Order) -> domain.Layout | None:
-    """The order's lines in its containers; None — no container type with volume and payload."""
+    """The order's lines in its containers; None — no container type with volume and payload.
+    An approved order shows its frozen containers; a draft is laid live."""
+    if order.state.boxes:
+        return frozen_layout(order.state.boxes)
     spec = spec_of(db, order.state.container_type)
     if spec is None:
         return None

@@ -47,12 +47,15 @@ class OrderCost:
     goods_eur: Decimal | None  # every line priced in EUR, else None
     share: Decimal | None  # % of freight in the cost with freight
     lines: tuple[LineCost, ...]
+    # Why the estimate covers only part of the order: "overflow" (what does not fit pays no
+    # freight yet), "no_package" (a line cannot be laid) — review WP7.
+    incomplete: tuple[str, ...] = ()
 
 
-def shipment_day(db: Session, order: orders.Order) -> date | None:
-    if order.state.eta is None or order.state.route is None:
+def _after_port(db: Session, route_id: int | None) -> int | None:
+    if route_id is None:
         return None
-    route = current_version(db, RouteVersion, "route_id", order.state.route)
+    route = current_version(db, RouteVersion, "route_id", route_id)
     if route is None:
         return None
     after_port = (
@@ -63,34 +66,63 @@ def shipment_day(db: Session, order: orders.Order) -> date | None:
     )
     if any(days is None for days in after_port):
         return None
-    return order.state.eta - timedelta(days=sum(d for d in after_port if d is not None))
+    return int(sum(d for d in after_port if d is not None))
+
+
+def shipment_day(db: Session, order: orders.Order, eta: date | None = None) -> date | None:
+    """The day the goods arriving on ``eta`` (the order's ETA if None) leave the port."""
+    arrival = eta or order.state.eta
+    days = _after_port(db, order.state.route)
+    if arrival is None or days is None:
+        return None
+    return arrival - timedelta(days=days)
 
 
 def cost(db: Session, order: orders.Order) -> OrderCost:
     found = composition.layout(db, order)
-    containers = len(found.containers) if found is not None else 0
     rows = {line.product: sku.current(db, line.product) for line in order.state.lines}
-    volumes = {
-        line.product: (
-            line.quantity * row.pack_volume_m3
-            if row is not None and row.pack_volume_m3 is not None and row.pack_volume_m3 > 0
-            else None
-        )
-        for line in order.state.lines
-        for row in (rows[line.product],)
+    unit = {
+        product: row.pack_volume_m3
+        if row is not None and row.pack_volume_m3 is not None and row.pack_volume_m3 > 0
+        else None
+        for product, row in rows.items()
     }
+    # What each container carries, by the volume each part takes; a frozen container keeps the
+    # volumes of its approval, and its own ETA gives its shipment day.
+    carried: list[tuple[date | None, dict[int, Decimal]]] = []
+    if order.state.boxes:
+        for box in order.state.boxes:
+            parts: dict[int, Decimal] = {}
+            for (product, _quantity), volume in zip(box.parts, box.volumes, strict=False):
+                parts[product] = parts.get(product, ZERO) + volume
+            carried.append((shipment_day(db, order, box.eta), parts))
+    elif found is not None:
+        for container in found.containers:
+            parts = {}
+            for part in container.parts:
+                volume = part.quantity * (unit.get(part.product) or ZERO)
+                parts[part.product] = parts.get(part.product, ZERO) + volume
+            carried.append((shipment_day(db, order), parts))
+    volumes: dict[int, Decimal | None] = {}
+    for _day, parts in carried:
+        for product, volume in parts.items():
+            volumes[product] = (volumes.get(product) or ZERO) + volume
+    for line in order.state.lines:
+        volumes.setdefault(line.product, None)
+    incomplete: list[str] = []
+    if found is not None and found.overflow:
+        incomplete.append("overflow")
+    if found is not None and (found.no_data or found.too_big):
+        incomplete.append("no_package")
     day = shipment_day(db, order)
     active = [r for r in rates.current_rates(db) if r.active]
-    freight = freight_domain.order_freight(
-        rates.domain_rates_of(active),
-        order.state.route,
-        order.state.container_type,
-        day,
-        containers,
-        volumes,
+    freight = (
+        freight_domain.containers_freight(
+            rates.domain_rates_of(active), order.state.route, order.state.container_type, carried
+        )
+        if found is not None
+        else freight_domain.OrderFreight(None, 0, None, None, {}, ("no_container",))
     )
-    if found is None and "no_container" not in freight.missing:
-        freight = freight_domain.OrderFreight(None, 0, None, None, {}, ("no_container",))
     eur_rates = {c: v.eur_per_unit for c, v in rates.exchange_rates(db).items()}
     erply_currency = rules.current(db)["erply_price_currency"].value
     lines: list[LineCost] = []
@@ -112,7 +144,7 @@ def cost(db: Session, order: orders.Order) -> OrderCost:
         lines.append(
             LineCost(
                 line.product,
-                volumes[line.product],
+                volumes.get(line.product),
                 estimate.amount,
                 estimate.currency,
                 estimate.eur,
@@ -136,4 +168,5 @@ def cost(db: Session, order: orders.Order) -> OrderCost:
         goods_eur,
         freight_domain.freight_share(goods_eur, freight_eur),
         tuple(lines),
+        tuple(incomplete),
     )

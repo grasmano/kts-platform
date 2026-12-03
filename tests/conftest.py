@@ -135,7 +135,7 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
                 "supply_planner.business_rule_version, supply_planner.planning_run, "
                 "supply_planner.planning_result, "
                 "supply_planner.supply_order, supply_planner.supply_order_version, "
-                "supply_planner.supply_order_line, "
+                "supply_planner.supply_order_line, supply_planner.supply_order_container, "
                 "erply.raw_record, erply.sync_run, "
                 "erply.sync_error, erply.dataset_freshness, erply.stock_state, "
                 "erply.stock_history, "

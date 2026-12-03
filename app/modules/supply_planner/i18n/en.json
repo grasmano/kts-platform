@@ -689,5 +689,20 @@
   "ui.order.invalid.variant": "No such variant.",
   "ui.order.invalid.no_next_draft": "No draft of the next window.",
   "ui.order.invalid.no_container": "No container type.",
-  "ui.order.invalid.no_route_days": "No route days or calendar."
+  "ui.order.invalid.no_route_days": "No route days or calendar.",
+  "ui.order.frozen": "The layout of the approved order was frozen at approval and does not change with the references.",
+  "ui.order.own_eta": "the container's own ETA",
+  "ui.order.container_eta": "Container ETA",
+  "ui.order.action.container_eta": "container ETA changed",
+  "ui.order.action.variant": "variant applied",
+  "ui.order.invalid.container": "Container not found.",
+  "ui.order.invalid.boxes": "The layout of an approved order does not change.",
+  "ui.order.invalid.other_factory": "A product of another factory does not belong to this factory's order.",
+  "ui.order.reason.incomplete": "cannot be calculated in full",
+  "ui.order.reason.below_moq": "below MOQ",
+  "ui.order.reason.not_multiple": "not a multiple",
+  "ui.order.reason.constraints_unchecked": "container constraints not confirmed as checked",
+  "ui.order.missing.overflow": "overflow without freight — estimate incomplete",
+  "ui.order.missing.no_package": "a line without package — estimate incomplete",
+  "ui.missing.no_package": "no package volume"
 }
