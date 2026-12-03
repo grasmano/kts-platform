@@ -244,6 +244,7 @@ def build(
     kind: str,
     param: int | None,
     following: orders.Order | None = None,
+    search_next: bool = True,
 ) -> Variant:
     """One variant of the draft, rebuilt from the current data. Every variant but "as
     recommended" keeps the draft's own quantities (review WP7)."""
@@ -268,7 +269,10 @@ def build(
         )
     elif kind == "top_up":
         state = _with_count(db, order, current)
-        following = following or _next_draft(db, order)
+        # Applying passes the next draft read under the lock — or none, and then none is taken:
+        # a draft that appears meanwhile is never used unlocked (review WP7 verify 2).
+        if following is None and search_next:
+            following = _next_draft(db, order)
         if following is None:
             missing.append("no_next_draft")
         elif composition.spec_of(db, state.container_type) is None:
@@ -291,7 +295,7 @@ def build(
         raise orders.InvalidValue("variant")
     shown = _as(order, state)
     layout = composition.layout(db, shown)
-    cost = order_cost.cost(db, shown)
+    cost = order_cost.cost(db, shown, layout)
     # Per unit of what the containers carry: what overflows pays no freight (review WP7 verify).
     units = (
         sum((part.quantity for c in layout.containers for part in c.parts), ZERO)
@@ -358,7 +362,7 @@ def apply(
         following = again
     if (kind, param) not in _candidates(db, order):
         raise orders.InvalidValue("variant")
-    chosen = build(db, order, kind, param, following)
+    chosen = build(db, order, kind, param, following, search_next=False)
     if chosen.missing:
         raise orders.InvalidValue(chosen.missing[0])
     outcome = orders.save(

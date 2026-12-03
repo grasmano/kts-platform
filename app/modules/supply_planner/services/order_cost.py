@@ -20,6 +20,7 @@ from typing import Final
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
+from app.modules.supply_planner.domain import composition as composition_domain
 from app.modules.supply_planner.domain import cost as cost_domain
 from app.modules.supply_planner.domain import freight as freight_domain
 from app.modules.supply_planner.models import RouteVersion
@@ -78,8 +79,12 @@ def shipment_day(db: Session, order: orders.Order, eta: date | None = None) -> d
     return arrival - timedelta(days=days)
 
 
-def cost(db: Session, order: orders.Order) -> OrderCost:
-    found = composition.layout(db, order)
+def cost(
+    db: Session, order: orders.Order, laid: composition_domain.Layout | None = None
+) -> OrderCost:
+    """``laid`` — the layout already made for the order: the freight, its units and the marks
+    of an incomplete estimate then come from that one layout (review WP7 verify 2)."""
+    found = laid if laid is not None else composition.layout(db, order)
     rows = {line.product: sku.current(db, line.product) for line in order.state.lines}
     unit = {
         product: row.pack_volume_m3

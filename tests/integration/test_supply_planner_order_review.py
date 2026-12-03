@@ -279,3 +279,92 @@ def test_a_route_with_a_stage_without_days_is_no_data(
         D(100),
         D(24),
     )
+
+
+def test_the_card_shows_each_container_freight_and_eta_history(
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int]
+) -> None:
+    """Two containers approved, ETA 3 May (shipped 3 April): rate 3 000 EUR until 30 April, 4 000
+    from 1 May. The second container's ETA moves to 10 June (shipped 11 May, 4 000): the card
+    shows 7 000 EUR as 3000 + 4000 (it showed "2 x 3000"), and the history shows container 2 on
+    2027-06-10 (review WP7 verify 2)."""
+    with Session(engine) as db:
+        other = second(db, world)
+        order_id = approved(db, world, [world["product"], other])
+        order = orders.get(db, order_id)
+        assert order is not None and order.state.route and order.state.container_type
+        for start, end, amount in (
+            (date(2027, 1, 1), date(2027, 4, 30), 3000),
+            (date(2027, 5, 1), None, 4000),
+        ):
+            rates.save_rate(
+                db,
+                ACTOR,
+                None,
+                rates.RateValues(
+                    order.state.route,
+                    order.state.container_type,
+                    start,
+                    end,
+                    D(amount),
+                    "EUR",
+                    None,
+                    True,
+                ),
+                MANUAL,
+                "x",
+            )
+        orders.move_container(db, ACTOR, order_id, 2, date(2027, 6, 10), "vessel late")
+        db.commit()
+    sign_in(
+        client,
+        make_person(engine, app, "buyer", ("supply_planner.viewer", "supply_planner.financials")),
+    )
+    page = client.get(f"/supply-planner/orders/{order_id}").text
+    assert "7000 EUR (3000 + 4000)" in page
+    assert "2 — 2027-06-10" in page
+
+
+def test_the_package_is_judged_on_the_layout_that_is_frozen(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Two SKUs of 120 in two containers; SKU-2 has no package when the layout is prepared, and
+    gets 0.5 m³ right after. The check reads the package of the prepared layout: "no package" —
+    refused; nothing frozen without SKU-2's place (it passed and froze one container, review WP7
+    verify 2)."""
+    with Session(engine) as db:
+        other = second(db, world)
+        results(db, world, {world["product"]: ([], []), other: ([], [])})
+        order_id = draft(db, world, [world["product"], other])
+        order = orders.get(db, order_id)
+        assert order is not None
+        orders.save(db, ACTOR, order_id, replace(order.state, containers=2), "edit", "x")
+        (plant,) = logistics.current_factories(db)
+        sku.save(
+            db,
+            ACTOR,
+            other,
+            sku.SkuValues(plant.factory_id, None, None, None, None, None, None, "active"),
+            MANUAL,
+            "x",
+        )
+        real = approval.prepare
+
+        def prepared_then_packed(*args: object, **kwargs: object) -> object:
+            found = real(*args, **kwargs)  # type: ignore[arg-type]
+            sku.save(
+                db,
+                ACTOR,
+                other,
+                sku.SkuValues(plant.factory_id, None, None, D("0.5"), D(5), None, None, "active"),
+                MANUAL,
+                "x",
+            )
+            return found
+
+        with (
+            mock.patch.object(approval, "prepare", prepared_then_packed),
+            pytest.raises(approval.Blocked) as refused,
+        ):
+            approval.approve(db, ACTOR, order_id, "x", TODAY)
+    assert "no_package" in refused.value.readiness.lines[other]

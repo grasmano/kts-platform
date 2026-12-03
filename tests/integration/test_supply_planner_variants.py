@@ -387,3 +387,49 @@ def test_variants_keep_the_draft_quantities_and_top_up_moves_exactly_what_it_tak
             (ids["sku2"], D(24)),
         }
         assert [(x.product, x.quantity) for x in rest.state.lines] == [(ids["sku2"], D(72))]
+
+
+def test_a_variant_with_overflow_shares_freight_over_what_is_laid(
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int]
+) -> None:
+    """The draft orders 144 of SKU-1 in one container A (60 m³): 120 laid, 24 overflow.
+    "Postpone" keeps them: freight 3 000 EUR over the 120 laid — 25 a unit, not 3 000 / 144 —
+    and the estimate is marked incomplete on the screen (review WP7 verify 2)."""
+    with Session(engine) as db:
+        draft, _following, _ids = setup(db, world)
+        order = orders.get(db, draft)
+        assert order is not None
+        more = (replace(order.state.lines[0], quantity=D(144)),)
+        orders.save(db, ACTOR, draft, replace(order.state, lines=more), "edit", "x")
+        order = orders.get(db, draft)
+        assert order is not None
+        later = variants.build(db, order, "postpone", None)
+        db.commit()
+    assert later.cost.freight.total == D(3000) and later.per_unit == D(25)
+    assert later.cost.incomplete == ("overflow",)
+    sign_in(
+        client,
+        make_person(engine, app, "buyer", ("supply_planner.viewer", "supply_planner.financials")),
+    )
+    page = client.get(f"/supply-planner/orders/{draft}/variants").text
+    assert "переполнение без перевозки" in page
+
+
+def test_a_next_draft_that_appears_while_waiting_makes_top_up_stale(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """No next draft when "top up" looks before locking; one appears while it waits: refused as
+    stale — never taken from unlocked (review WP7 verify 2)."""
+    from unittest import mock
+
+    with Session(engine) as db:
+        draft, following, _ids = setup(db, world)
+        order = orders.get(db, draft)
+        assert order is not None
+        appeared = variants._next_draft(db, order)
+        with (
+            mock.patch.object(variants, "_next_draft", side_effect=[None, appeared, appeared]),
+            pytest.raises(orders.InvalidValue, match="stale"),
+        ):
+            variants.apply(db, ACTOR, draft, "top_up", None, "fill")
+        assert orders.get(db, following).state.lines[0].quantity == D(96)  # type: ignore[union-attr]

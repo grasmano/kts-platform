@@ -187,3 +187,20 @@ def test_topping_up_takes_few_layouts_whatever_the_quantity(monkeypatch: object)
     # Once the 4 m³ is out, part of the million units is taken back into the free room, as far
     # as the draft's own lines keep their places.
     assert found[5] > 0
+
+
+def test_topping_up_makes_a_line_of_odd_quantity_whole() -> None:
+    """The review's case (verify 2): two containers of 10 m³, the draft lies as 1 + 6 and 5 m³;
+    the first line is product 1 — 1 m³ a unit, multiple 2, 1 unit here and 5 in the next window.
+    Taking 3 makes it 4 (whole) and fills the first container to 10 m³: 4 + 6, then 5 — taken 3,
+    the next window keeps 2 (it took 2: 3 and 3, neither whole, 9 m³)."""
+    from app.modules.supply_planner.domain.composition import top_up
+
+    spec = Spec(D(10), D(1000))
+    items = [
+        Item(1, D(1), D(1), D(1), D(2), date(2027, 3, 8)),
+        Item(2, D(1), D(6), D(1), None, date(2027, 3, 9)),
+        Item(3, D(1), D(5), D(1), None, date(2027, 3, 10)),
+    ]
+    extras = [Item(1, D(5), D(1), D(1), D(2), date(2027, 3, 8))]
+    assert top_up(items, extras, spec, 2) == {1: D(3)}

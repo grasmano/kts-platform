@@ -98,6 +98,14 @@ def readiness(
     prepared = prepared or prepare(db, order)
     found = prepared.layout
     too_big = set(found.too_big) if found is not None else set()
+    packaged = {
+        item.product
+        for item in prepared.items
+        if item.unit_volume is not None
+        and item.unit_volume > 0
+        and item.unit_weight is not None
+        and item.unit_weight > 0
+    }
     facts: list[domain.LineFacts] = []
     for line in order.state.lines:
         result = planning_run.current_result(db, line.product, order.warehouse_id)
@@ -116,11 +124,9 @@ def readiness(
                 has_calendar=has_calendar,
                 has_moq=rule.moq is not None,
                 has_multiple=rule.multiple is not None,
-                has_package=row is not None
-                and row.pack_volume_m3 is not None
-                and row.pack_volume_m3 > 0
-                and row.pack_weight_kg is not None
-                and row.pack_weight_kg > 0,
+                # The package as the layout judged it — one reading for the check and the
+                # freeze (review WP7 verify 2).
+                has_package=line.product in packaged,
                 stale=stale,
                 fits=line.product not in too_big,
                 incomplete=tuple(str(x) for x in stored.get("incomplete", [])),

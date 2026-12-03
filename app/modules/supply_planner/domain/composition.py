@@ -212,16 +212,14 @@ def fill_free(
 def top_up(
     items: Sequence[Item], extras: Sequence[Item], spec: Spec, count: int | None
 ) -> dict[int, Decimal]:
-    """What the draft takes from the next window to fill its containers (ORD-09): the free room
-    filled by urgency (``fill_free``), then given back — least urgent first, one multiple at a
-    time — until the merged lines, laid again by urgency, overflow nothing: a more urgent part
-    taken never pushes one of the draft's own lines out (review WP7). The draft's own
-    quantities stay; each grows exactly by what is taken. Product -> quantity taken."""
-    laid = compose(items, spec, count)
-    taken = fill_free(laid, items, extras, spec)
-    by_product = {item.product: item for item in extras}
+    """What the draft takes from the next window to fill its containers (ORD-09). The next
+    window's lines go by urgency; of each, the most that keeps the merged lines laid by urgency
+    without overflow — a part taken never pushes one of the draft's own lines out (review WP7) —
+    and that leaves the draft's line a whole number of multiples (its own quantity may not be
+    one: the first step makes it whole, review WP7 verify 2), or all of the next window's line.
+    Found by halving: the work grows with the logarithm of the quantity. Product -> taken."""
     own = {item.product: item for item in items}
-    least_urgent = sorted(taken, key=lambda p: urgency(by_product[p]), reverse=True)
+    taken: dict[int, Decimal] = {}
 
     def merged() -> list[Item]:
         found = [
@@ -235,42 +233,37 @@ def top_up(
     def fits() -> bool:
         return not compose(merged(), spec, count).overflow
 
-    # Least urgent first: the most of it, in whole multiples, that keeps the layout — found by
-    # halving, so the work grows with the logarithm of the quantity, not with it (review WP7
-    # verify: one multiple at a time made millions of layouts).
-    for product in least_urgent:
-        if fits():
-            break
-        step = by_product[product].multiple if _known(by_product[product].multiple) else ONE
-        assert step is not None
-        whole = taken[product]
-        low, high = 0, int(whole / step)  # whole multiples kept: low fits (checked), high not
-        taken[product] = ZERO
-        if not fits():
-            continue  # even without it the layout overflows: give it back, try the next
-        while high - low > 1:
-            middle = (low + high) // 2
-            taken[product] = step * middle
-            if fits():
-                low = middle
-            else:
-                high = middle
-        taken[product] = step * low
-    # What was given back while another part still pushed the draft out is tried again, most
-    # urgent first, by halving the same way: the room left after the pusher went is used.
-    wanted = {item.product: item.quantity for item in extras if item.product in taken}
-    for product in reversed(least_urgent):
-        if taken[product] >= wanted[product]:
+    by_product = {item.product: item for item in extras}
+    if not fits():
+        return {}  # the draft overflows already: nothing more goes in
+    for item in sorted(extras, key=urgency):
+        if not (_known(item.unit_volume) and _known(item.unit_weight)) or item.quantity <= 0:
             continue
-        step = by_product[product].multiple if _known(by_product[product].multiple) else ONE
+        step = item.multiple if _known(item.multiple) else ONE
         assert step is not None
-        low, high = int(taken[product] / step), int(wanted[product] / step) + 1
+        have = own[item.product].quantity if item.product in own else ZERO
+        first = (-have) % step or step  # the first amount that makes the line whole
+        whole = item.quantity
+        aligned = int((whole - first) / step) + 1 if whole >= first else 0
+
+        top = aligned + (1 if _grid(aligned, first, step, aligned, whole) != whole else 0)
+        low, high = 0, top + 1  # amount(low) fits, amount(high) is beyond the top
         while high - low > 1:
             middle = (low + high) // 2
-            taken[product] = min(step * middle, wanted[product])
+            taken[item.product] = _grid(middle, first, step, aligned, whole)
             if fits():
                 low = middle
             else:
                 high = middle
-        taken[product] = min(step * low, wanted[product])
+        taken[item.product] = _grid(low, first, step, aligned, whole)
     return {p: q for p, q in taken.items() if q > 0}
+
+
+def _grid(index: int, first: Decimal, step: Decimal, aligned: int, whole: Decimal) -> Decimal:
+    """The amounts a top-up may take, in order: index 0 — nothing; 1…aligned — first + step x
+    (index - 1); aligned + 1 — all of the next window's line."""
+    if index == 0:
+        return ZERO
+    if index <= aligned:
+        return first + step * (index - 1)
+    return whole
