@@ -11,7 +11,14 @@ from app.modules.supply_planner.domain import calendar as cal
 from app.modules.supply_planner.domain import forecast as fc
 from app.modules.supply_planner.domain import pipeline
 from app.modules.supply_planner.domain.demand import Availability, DemandWeek
-from app.modules.supply_planner.domain.needs import Link, Need, ReserveLine, Shipment, needs_state
+from app.modules.supply_planner.domain.needs import (
+    Link,
+    Need,
+    ReserveLine,
+    Shipment,
+    allocate,
+    needs_state,
+)
 from app.modules.supply_planner.domain.plan import spread_by_months, spread_even
 from app.modules.supply_planner.domain.projection import Shortfall, Week, project, risk, unavoidable
 from app.modules.supply_planner.domain.quality import case, under_forecast
@@ -54,21 +61,20 @@ def test_the_one_off_part_is_capped_by_the_link() -> None:
 
 
 def test_a_manual_allocation_is_checked_per_line_and_for_completeness() -> None:
-    """Shipment 100, two open linked lines of 60. 50 + 50 on one line exceeds its 60: refused.
-    10 on one line leaves 90 unassigned while 110 could take it: the mark stays."""
+    """Shipment 100, two open linked lines of 60. 50 + 50 on one line exceeds its 60: refused
+    when saved; saved before, the calculation leaves it out — the draft 60 on 10/1 and 40 on
+    10/2, rest 120 - 100 = 20 — with the conflict marked (review WP6 verify 3). 10 on one line
+    leaves 90 unassigned while 110 could take it: the mark stays."""
     need = Need(1, 7, 1, FIRST, D(120))
     links = [Link(1, (10, 1), D(60)), Link(1, (10, 2), D(60))]
     reserves = [ReserveLine((10, 1), 7, 1, D(60), True), ReserveLine((10, 2), 7, 1, D(60), True)]
     shipments = [Shipment((20, 1), 7, FIRST, D(100), (10,))]
+    over = {(20, 1): [((10, 1), D(50)), ((10, 1), D(50))]}
     with pytest.raises(ValueError):
-        needs_state(
-            [need],
-            links,
-            reserves,
-            shipments,
-            "physical",
-            {(20, 1): [((10, 1), D(50)), ((10, 1), D(50))]},
-        )
+        allocate(reserves, shipments, links, {1: FIRST}, over, strict=True)
+    left_out = needs_state([need], links, reserves, shipments, "physical", over)
+    assert left_out.allocations[(20, 1)] == (((10, 1), D(60)), ((10, 2), D(40)))
+    assert left_out.needs[0].rest == D(20) and left_out.needs[0].conflict
     partial = needs_state(
         [need], links, reserves, shipments, "physical", {(20, 1): [((10, 1), D(10))]}
     )

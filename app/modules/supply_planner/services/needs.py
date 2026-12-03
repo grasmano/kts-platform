@@ -353,7 +353,11 @@ def _check_allocation(
 ) -> None:
     """The allocation as the calculation will apply it, before it is saved: the sum per line
     against what is still open on it after earlier shipments (D-18). A refused allocation never
-    becomes a version that only fails the calculation later (review WP6 verify)."""
+    becomes a version the calculation cannot apply (review WP6 verify).
+
+    Strict for this shipment only: another saved allocation that synchronised data already made
+    impossible never stops correcting this one. Refused too when this one makes another saved
+    allocation impossible — a new conflict (review WP6 verify 3)."""
     product = next(
         (p for p in sku.module_products(db) if p.external_id == shipment.product_external_id),
         None,
@@ -361,18 +365,20 @@ def _check_allocation(
     if product is None:
         raise InvalidValue("allocation")
     found = product_inputs(db, product, utc_now().date())
+    weeks = {n.id: n.week for n in found.needs}
     manual = parse_manual(found.manual)
+    before = domain.allocate(
+        found.reserves, found.shipments, found.links, weeks, manual, strict=False
+    )
     manual[ref] = list(parts)
     try:
-        domain.allocate(
-            found.reserves,
-            found.shipments,
-            found.links,
-            {n.id: n.week for n in found.needs},
-            manual,
+        after = domain.allocate(
+            found.reserves, found.shipments, found.links, weeks, manual, strict={ref}
         )
     except ValueError:
         raise InvalidValue("allocation") from None
+    if after.conflicts - before.conflicts:
+        raise InvalidValue("allocation")
 
 
 @dataclass(frozen=True)
@@ -539,12 +545,16 @@ def product_inputs(db: Session, product: catalog_read.ProductFacts, as_of: date)
 @dataclass(frozen=True)
 class AmbiguousShipment:
     """A shipping line whose base documents hold a line of the pair's needs that the draft
-    allocation could not settle (SP08 (8)): what the draft gave, what may be chosen."""
+    allocation could not settle (SP08 (8)), or whose saved manual allocation the calculation
+    could not apply (a conflict, review WP6 verify 3): what the calculation gave, what may be
+    chosen, and the saved manual allocation if there is one."""
 
     ref: domain.LineRef
     quantity: Decimal
     draft: tuple[tuple[domain.LineRef, Decimal], ...]
     candidates: tuple[domain.LineRef, ...]
+    manual: tuple[tuple[domain.LineRef, Decimal], ...] = ()
+    conflict: bool = False
 
 
 def ambiguous_shipments(
@@ -555,17 +565,19 @@ def ambiguous_shipments(
     as_of: date,
 ) -> list[AmbiguousShipment]:
     found = inputs(db, product, warehouse, as_of)
+    manual = parse_manual(found.manual)
     result = domain.needs_state(
-        found.needs, found.links, found.reserves, found.shipments, basis, parse_manual(found.manual)
+        found.needs, found.links, found.reserves, found.shipments, basis, manual
     )
-    lines = {
-        link.link.line
+    own = [
+        link
         for state in result.needs
         if state.need.warehouse == warehouse.id
         for link in state.links
-        if link.ambiguous
-    }
-    documents = {line[0] for line in lines}
+        if link.ambiguous or link.conflict
+    ]
+    documents = {link.link.line[0] for link in own if not link.link.is_sale}
+    sales = {link.link.line for link in own if link.link.is_sale}
     reserves = [r.ref for r in found.reserves]
     return [
         AmbiguousShipment(
@@ -573,7 +585,9 @@ def ambiguous_shipments(
             s.quantity,
             tuple(result.allocations.get(s.ref, ())),
             tuple(ref for ref in reserves if ref[0] in s.base_documents),
+            tuple(manual.get(s.ref, ())),
+            s.ref in result.conflicts,
         )
         for s in found.shipments
-        if documents & set(s.base_documents)
+        if documents & set(s.base_documents) or s.ref in sales
     ]

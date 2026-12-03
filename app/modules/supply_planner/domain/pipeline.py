@@ -25,7 +25,7 @@ from app.modules.supply_planner.domain import receipts as rc
 from app.modules.supply_planner.domain import recommendation as rec
 from app.modules.supply_planner.domain.demand import planning_stock
 
-ALGORITHM: Final = "wp6-3"
+ALGORITHM: Final = "wp6-4"
 ZERO: Final = Decimal(0)
 
 
@@ -195,6 +195,10 @@ def compute(inputs: PairInputs) -> PairResult:
             need_by_week[index] += state.rest
         if state.ambiguous:
             flags.append("ambiguous_shipment")
+        if state.conflict:
+            # A saved manual allocation the synchronised data made impossible: not applied, the
+            # draft stands in until the planner corrects or removes it (review WP6 verify 3).
+            flags.append("allocation_conflict")
         if state.possible_double_count:
             flags.append("possible_double_count")
     receipts = rc.by_week(inputs.incoming, horizon)

@@ -11,6 +11,7 @@ from app.modules.supply_planner.domain.needs import (
     Need,
     ReserveLine,
     Shipment,
+    allocate,
     needs_state,
 )
 
@@ -122,15 +123,23 @@ def test_8_draft_order_and_manual_allocation() -> None:
 
 
 def test_an_unlinked_line_takes_a_shipment_first_and_a_wrong_manual_allocation_is_refused() -> None:
+    """Saving: 101 on a line of 150 from a shipment of 100, or a line not of its base documents —
+    refused (strict). Calculating such a saved allocation: left out, the draft stands — the
+    unlinked line takes the 100, the linked line 0, rest 300 — and the link is marked a conflict."""
     links = [Link(1, (10, 2), D(150))]
     reserves = [reserve(10, 1, 150), reserve(10, 2, 150)]
     shipments = [ship(20, 100, 10)]
     (state,) = needs_state([NEED], links, reserves, shipments, "physical").needs
     assert state.links[0].shipped == D(0)  # the unlinked line took the 100
-    with pytest.raises(ValueError):
-        needs_state([NEED], links, reserves, shipments, "physical", {(20, 1): [((10, 1), D(101))]})
-    with pytest.raises(ValueError):
-        needs_state([NEED], links, reserves, shipments, "physical", {(20, 1): [((99, 1), D(10))]})
+    assert not state.conflict
+    for wrong in ([((10, 1), D(101))], [((99, 1), D(10))]):
+        with pytest.raises(ValueError):
+            allocate(reserves, shipments, links, {1: W10}, {(20, 1): wrong}, strict=True)
+        result = needs_state([NEED], links, reserves, shipments, "physical", {(20, 1): wrong})
+        (state,) = result.needs
+        assert result.allocations[(20, 1)] == (((10, 1), D(100)),)
+        assert (state.links[0].shipped, state.rest) == (D(0), D(300))
+        assert state.conflict and state.links[0].conflict and result.conflicts == {(20, 1)}
 
 
 def test_a_linked_sale_extinguishes_its_quantity() -> None:

@@ -113,6 +113,11 @@ class AllocationForm(_CardForm):
     parts: Parts
 
 
+class AllocationOffForm(_CardForm):
+    document_id: Erply
+    stable_row_id: Erply
+
+
 class OutageForm(_CardForm):
     start: Day
     end: Day
@@ -165,7 +170,13 @@ def card(
     found_needs = needs.current_needs(db, product_id, warehouse_id)
     can_edit = auth.has(SUPPLY_PLANNER_EDIT)
     ambiguous: list[needs.AmbiguousShipment] = []
-    if can_edit and current is not None and "ambiguous_shipment" in current.flags:
+    # The form also where a saved allocation cannot be applied: the planner corrects or removes
+    # it from here (review WP6 verify 3).
+    if (
+        can_edit
+        and current is not None
+        and {"ambiguous_shipment", "allocation_conflict"} & set(current.flags)
+    ):
         basis = str(settings_store.current(db, "supply_planner.stock_basis"))
         ambiguous = needs.ambiguous_shipments(db, product, warehouse, basis, business_today())
     manual_warehouse = warehouse.source_system != "erply"
@@ -484,6 +495,46 @@ def allocate_shipment(
             data.stable_row_id,
             parts_of(data.parts),
             True,
+            origin,
+            data.reason,
+        )
+
+    return _change(request, db, auth, product_id, warehouse_id, data, save)
+
+
+@router.post("/{product_id}/{warehouse_id}/allocations/off")
+def remove_allocation(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: Planner,
+    product_id: Id,
+    warehouse_id: Id,
+    data: Annotated[AllocationOffForm, Form()],
+) -> Response:
+    """The saved manual allocation of a shipping line this card shows is removed: the shipment
+    goes back to its draft. The way out of an allocation the synchronised data made impossible
+    (review WP6 verify 3); nothing is checked against the lines, so it is never refused."""
+
+    def save(origin: Origin) -> str:
+        pair = _pair(db, product_id, warehouse_id)
+        if pair is None or pair[1].source_system != "erply":
+            return "missing"
+        basis = str(settings_store.current(db, "supply_planner.stock_basis"))
+        offered = {
+            a.ref
+            for a in needs.ambiguous_shipments(db, pair[0], pair[1], basis, business_today())
+            if a.manual
+        }
+        if (data.document_id, data.stable_row_id) not in offered:
+            return "missing"
+        return needs.allocate(
+            db,
+            auth.actor(request),
+            data.document_id,
+            data.stable_row_id,
+            [],
+            False,
             origin,
             data.reason,
         )

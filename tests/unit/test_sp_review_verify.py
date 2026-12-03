@@ -5,7 +5,14 @@ from datetime import timedelta
 from decimal import Decimal
 
 from app.modules.supply_planner.domain import pipeline
-from app.modules.supply_planner.domain.needs import Link, Need, ReserveLine, Shipment, needs_state
+from app.modules.supply_planner.domain.needs import (
+    Link,
+    Need,
+    ReserveLine,
+    Shipment,
+    allocate,
+    needs_state,
+)
 from app.modules.supply_planner.domain.recommendation import ceil_to
 from tests.unit.test_sp_review_core import FIRST, inputs
 
@@ -101,21 +108,44 @@ def test_rounding_to_a_tiny_multiple_of_a_huge_value_ends_exactly() -> None:
 
 def test_a_manual_part_on_a_reserve_shipped_in_full_is_refused() -> None:
     """One line of 60; the first shipment of 60 took all of it; a manual part of 10 of the second
-    shipment on that line cannot be applied: refused, not ignored."""
+    shipment on that line cannot be applied: refused when saved (strict), not ignored. Saved
+    before (review WP6 verify 3): the calculation leaves it out — the line got 60, rest 0 — and
+    marks the conflict instead of failing."""
     import pytest
 
+    links = [Link(1, (10, 1), D(60))]
+    reserves = [ReserveLine((10, 1), 7, 1, D(60), True)]
+    shipments = [
+        Shipment((20, 1), 7, FIRST, D(60), (10,)),
+        Shipment((21, 1), 7, FIRST, D(10), (10,)),
+    ]
+    manual = {(21, 1): [((10, 1), D(10))]}
     with pytest.raises(ValueError):
-        needs_state(
-            [Need(1, 7, 1, FIRST, D(60))],
-            [Link(1, (10, 1), D(60))],
-            [ReserveLine((10, 1), 7, 1, D(60), True)],
-            [
-                Shipment((20, 1), 7, FIRST, D(60), (10,)),
-                Shipment((21, 1), 7, FIRST, D(10), (10,)),
-            ],
-            "physical",
-            {(21, 1): [((10, 1), D(10))]},
-        )
+        allocate(reserves, shipments, links, {1: FIRST}, manual, strict=True)
+    with pytest.raises(ValueError):  # strict for the shipment being saved only
+        allocate(reserves, shipments, links, {1: FIRST}, manual, strict={(21, 1)})
+    result = needs_state(
+        [Need(1, 7, 1, FIRST, D(60))], links, reserves, shipments, "physical", manual
+    )
+    (state,) = result.needs
+    assert (state.links[0].shipped, state.rest) == (D(60), D(0))
+    assert state.conflict and result.conflicts == {(21, 1)}
+
+
+def test_a_conflict_elsewhere_never_stops_checking_another_shipment() -> None:
+    """Lines A 10/1 and B 11/1 of 60; shipment 20/1 of 60 on order 10 takes A in full; the saved
+    10 of 21/1 on A is now impossible. Checking 22/1 (40 on order 11) by hand, 40 on B, strict for
+    22/1 only: accepted — B has 60 open; 21/1 stays a conflict, not a refusal."""
+    reserves = [ReserveLine((10, 1), 7, 1, D(60), True), ReserveLine((11, 1), 7, 1, D(60), True)]
+    shipments = [
+        Shipment((20, 1), 7, FIRST, D(60), (10,)),
+        Shipment((21, 1), 7, FIRST, D(10), (10,)),
+        Shipment((22, 1), 7, FIRST, D(40), (11,)),
+    ]
+    manual = {(21, 1): [((10, 1), D(10))], (22, 1): [((11, 1), D(40))]}
+    done = allocate(reserves, shipments, [], {}, manual, strict={(22, 1)})
+    assert done.allocations[(22, 1)] == (((11, 1), D(40)),)
+    assert done.conflicts == {(21, 1)} and done.conflict_lines == {(10, 1)}
 
 
 def test_an_overdue_need_with_unknown_stock_engages_no_rule() -> None:
@@ -129,4 +159,4 @@ def test_an_overdue_need_with_unknown_stock_engages_no_rule() -> None:
 
 
 def test_the_algorithm_version_names_the_changed_results() -> None:
-    assert pipeline.ALGORITHM == "wp6-3"
+    assert pipeline.ALGORITHM == "wp6-4"

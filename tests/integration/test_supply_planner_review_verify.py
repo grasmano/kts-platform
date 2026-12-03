@@ -450,15 +450,50 @@ def two_shipments(db: Session, world: dict[str, int]) -> None:
 
 
 def test_a_part_on_a_reserve_shipped_in_full_is_refused_before_saving(
-    engine: Engine, world: dict[str, int]
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int], card: str
 ) -> None:
-    """Shipment 30/1 of 50 and 31/1 of 50 both by hand on A (60): the first is saved, the second
-    finds 10 left on A and asks 50 — refused, no version."""
+    """The only reserve A (10/1) of 60, linked to a need of 60; shipments 30/1 of 60 and 31/1 of
+    10, both on order 10, in this order. Through the card's form: 30/1 = 60 on A — saved, A is
+    shipped in full; 31/1 = 10 on A — nothing is open on A: 422, still one version (review WP6
+    verify 3: the test asked 50 of the 10 left, which passed before the fix too)."""
     with Session(engine) as db:
-        two_shipments(db, world)
-        assert needs.allocate(db, ACTOR, 30, 1, [((10, 1), D(50))], True, MANUAL, "x") == "saved"
-        with pytest.raises(needs.InvalidValue):
-            needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(50))], True, MANUAL, "x")
+        db.add(line(10, 1, 60, reserve=True))
+        for document, amount in ((30, 60), (31, 10)):
+            db.add(
+                SalesLine(
+                    document_id=document,
+                    stable_row_id=1,
+                    doc_type="INVWAYBILL",
+                    doc_date=date(2027, 2, 10),
+                    warehouse_external_id=1,
+                    product_external_id=1,
+                    amount=D(amount),
+                    base_documents=[10],
+                )
+            )
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+        db.commit()
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW):
+        first = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="30", stable_row_id="1", parts="10/1=60"),
+        )
+        assert first.status_code == 200
+        second = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="31", stable_row_id="1", parts="10/1=10"),
+        )
+    assert second.status_code == 422
+    with Session(engine) as db:
         assert len(db.scalars(select(AllocationVersion)).all()) == 1
 
 
@@ -532,3 +567,184 @@ def test_a_form_answered_not_found_can_be_corrected_and_sent_again(
     assert again.status_code == 200 and "уже была отправлена" not in again.text
     with Session(engine) as db:
         assert len(needs.current_links(db, [need_id])) == 1
+
+
+# --- the narrow check of the verify-2 fixes (docs/reviews/2026-12-03-wp6-verify-3.md) ---------
+
+
+def allocated_then_synchronised(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+    earlier_bases: list[int],
+    earlier_amount: int,
+) -> None:
+    """Reserves A (10/1, linked to a need of 60) and B (11/1, unlinked) of 60 each; shipment 31/1
+    of 10 of 10 February based on orders 10 and 11: room 120 > 10 — ambiguous, the card shows the
+    form. The planner allocates 31/1 = 10 on A through it: saved, complete — no mark. Then the
+    synchronisation brings shipment 30/1 of ``earlier_amount`` of 5 February based on
+    ``earlier_bases``: it goes first and takes A in full, so 10 on A can no longer be applied."""
+    with Session(engine) as db:
+        db.add_all([line(10, 1, 60, reserve=True), line(11, 1, 60, reserve=True)])
+        db.add(
+            SalesLine(
+                document_id=31,
+                stable_row_id=1,
+                doc_type="INVWAYBILL",
+                doc_date=date(2027, 2, 10),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=D(10),
+                base_documents=[10, 11],
+            )
+        )
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    assert f'action="{card}/allocations"' in client.get(card).text
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW + timedelta(minutes=1)):
+        saved = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="31", stable_row_id="1", parts="10/1=10"),
+        )
+    assert saved.status_code == 200
+    with Session(engine) as db:
+        current = planning_run.current_result(db, world["product"], world["main"])
+        assert current is not None and not {"ambiguous_shipment", "allocation_conflict"} & set(
+            current.flags
+        )
+        db.add(
+            SalesLine(
+                document_id=30,
+                stable_row_id=1,
+                doc_type="INVWAYBILL",
+                doc_date=date(2027, 2, 5),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=D(earlier_amount),
+                base_documents=earlier_bases,
+            )
+        )
+        db.commit()
+
+
+def current_flags(engine: Engine, world: dict[str, int]) -> list[str]:
+    with Session(engine) as db:
+        current = planning_run.current_result(db, world["product"], world["main"])
+        assert current is not None
+        return list(current.flags)
+
+
+def test_an_allocation_made_impossible_by_the_synchronisation_is_marked_and_removed_on_the_card(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """The earlier shipment 30/1 of 120 on orders 10 and 11 takes A 60 and B 60. The run after
+    the synchronisation: no calc_error (it was — the pair lost its result), the saved 10 on A is
+    left out and the pair is marked "allocation conflict"; the card shows the form and the button
+    to remove it. Sending 10 on A again is still refused (422). Removing it: saved as a second,
+    inactive version, the pair recalculated at once — no mark, no error."""
+    allocated_then_synchronised(engine, app, client, factory, world, card, [10, 11], 120)
+    planning_run.run_all(factory, "test", NOW + timedelta(minutes=2))
+    flags = current_flags(engine, world)
+    assert "calc_error" not in flags and "allocation_conflict" in flags
+    page = client.get(card).text
+    assert f'action="{card}/allocations/off"' in page and "распределение не применимо" in page
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW + timedelta(minutes=3)):
+        again = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="31", stable_row_id="1", parts="10/1=10"),
+        )
+        assert again.status_code == 422
+        removed = post_form(
+            client,
+            card,
+            f"{card}/allocations/off",
+            form(document_id="31", stable_row_id="1"),
+        )
+    assert removed.status_code == 200
+    flags = current_flags(engine, world)
+    assert not {"calc_error", "allocation_conflict"} & set(flags)
+    with Session(engine) as db:
+        versions = db.scalars(select(AllocationVersion).order_by(AllocationVersion.id)).all()
+        assert [v.active for v in versions] == [True, False]
+        assert needs.manual_allocations(db) == {}
+
+
+def test_an_allocation_made_impossible_by_the_synchronisation_is_corrected_on_the_card(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """The earlier shipment 30/1 of 60 on order 10 only takes A in full; B keeps 60 open. The
+    saved 10 on A is left out, the pair marked. The planner corrects it on the card to 10 on B:
+    saved — B is open — and the pair recalculated at once without the mark."""
+    allocated_then_synchronised(engine, app, client, factory, world, card, [10], 60)
+    planning_run.run_all(factory, "test", NOW + timedelta(minutes=2))
+    flags = current_flags(engine, world)
+    assert "calc_error" not in flags and "allocation_conflict" in flags
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW + timedelta(minutes=3)):
+        corrected = post_form(
+            client,
+            card,
+            f"{card}/allocations",
+            form(document_id="31", stable_row_id="1", parts="11/1=10"),
+        )
+    assert corrected.status_code == 200
+    assert not {"calc_error", "allocation_conflict", "ambiguous_shipment"} & set(
+        current_flags(engine, world)
+    )
+    with Session(engine) as db:
+        assert needs.manual_allocations(db) == {(31, 1): [((11, 1), D(10))]}
+
+
+def test_an_allocation_that_would_make_another_impossible_is_refused(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """A (linked to a need of 60) and B (unlinked) of 60; shipment 30/1 of 60 of 5 February and
+    31/1 of 10 of 10 February, both on orders 10 and 11. The draft gives 30/1 to B (unlinked
+    first), so 10 of 31/1 on A is saved. Then 30/1 by hand as 60 on A would leave nothing on A
+    for the saved 10 of 31/1 — a new conflict: refused, still one version."""
+    with Session(engine) as db:
+        db.add_all([line(10, 1, 60, reserve=True), line(11, 1, 60, reserve=True)])
+        for document, day, amount in ((30, date(2027, 2, 5), 60), (31, date(2027, 2, 10), 10)):
+            db.add(
+                SalesLine(
+                    document_id=document,
+                    stable_row_id=1,
+                    doc_type="INVWAYBILL",
+                    doc_date=day,
+                    warehouse_external_id=1,
+                    product_external_id=1,
+                    amount=D(amount),
+                    base_documents=[10, 11],
+                )
+            )
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+        assert needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(10))], True, MANUAL, "x") == "saved"
+        with pytest.raises(needs.InvalidValue):
+            needs.allocate(db, ACTOR, 30, 1, [((10, 1), D(60))], True, MANUAL, "x")
+        assert len(db.scalars(select(AllocationVersion)).all()) == 1

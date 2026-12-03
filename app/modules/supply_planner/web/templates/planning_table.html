@@ -42,7 +42,7 @@
   <div class="col-md-2">
     <select class="form-select form-select-sm" name="flagged" aria-label="{{ t('supply_planner.ui.table.flag_filter') }}">
       <option value="">{{ t("supply_planner.ui.table.any_flag") }}</option>
-      {% for f in ("risk", "missed_deadline", "assumption", "incomplete", "possible_double_count", "ambiguous_shipment", "eta_passed", "late_receipt", "stale") %}<option value="{{ f }}"{% if f == flagged %} selected{% endif %}>{{ t("supply_planner.ui.flag." ~ f) }}</option>{% endfor %}
+      {% for f in ("risk", "missed_deadline", "assumption", "incomplete", "possible_double_count", "ambiguous_shipment", "allocation_conflict", "eta_passed", "late_receipt", "stale") %}<option value="{{ f }}"{% if f == flagged %} selected{% endif %}>{{ t("supply_planner.ui.flag." ~ f) }}</option>{% endfor %}
     </select>
   </div>
   <div class="col-md-1"><button class="btn btn-sm btn-secondary" type="submit">{{ t("supply_planner.ui.table.apply") }}</button></div>
@@ -81,7 +81,7 @@
       <td>{% if c and c.freight_per_unit %}{{ c.freight_per_unit }} {{ c.freight_currency }}{% elif c %}{{ t("supply_planner.ui.table.no_rate") }}{% else %}—{% endif %}</td>
       <td>{% if c and c.with_freight %}{{ c.with_freight }} {{ c.currency }}{% else %}—{% endif %}</td>
       {% endif %}
-      <td>{% for f in result.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}{% if "eta_moved" in result.changes %}<span class="badge text-bg-info">{{ t("supply_planner.ui.change.eta_moved") }}</span>{% endif %}</td>
+      <td>{% for f in result.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error', 'allocation_conflict') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}{% if "eta_moved" in result.changes %}<span class="badge text-bg-info">{{ t("supply_planner.ui.change.eta_moved") }}</span>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>

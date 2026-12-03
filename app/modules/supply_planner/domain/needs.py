@@ -11,6 +11,10 @@ sale. A link holds quantities, not a state:
   a draft order is used — unlinked lines first, then linked ones from the latest need week, then
   document id and stableRowID — and the links are flagged "ambiguous shipment" until the user
   allocates by hand (a manual allocation replaces the draft). A linked sale is shipped in full.
+  A saved manual allocation that synchronised data made impossible (an earlier shipment now takes
+  what it named) is not applied by the calculation: the shipment gets its draft and the lines of
+  its base documents the mark "allocation conflict" until the planner corrects or removes it; a
+  new manual allocation that cannot be applied is refused (``strict``).
 - ``reserved`` = min(link - shipped, the line's current reserve) while the reserve is active.
 - ``dropped`` = link - shipped - reserved: it extinguishes nothing.
 
@@ -24,6 +28,7 @@ link first; one shipment never extinguishes two needs.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -77,6 +82,7 @@ class LinkState:
     reserved: Decimal
     dropped: Decimal
     ambiguous: bool
+    conflict: bool = False  # a saved manual allocation touching the line was not applied
 
     def extinguished(self, basis: str) -> Decimal:
         if basis == "available":
@@ -93,6 +99,7 @@ class NeedState:
     rest: Decimal
     ambiguous: bool
     possible_double_count: bool
+    conflict: bool = False  # a saved manual allocation of one of its lines was not applied
 
 
 @dataclass(frozen=True)
@@ -100,6 +107,34 @@ class Result:
     needs: tuple[NeedState, ...]
     allocations: Mapping[LineRef, tuple[tuple[LineRef, Decimal], ...]]  # shipment -> lines
     one_off: Mapping[LineRef, Decimal] = field(default_factory=dict)  # shipment -> not in H
+    conflicts: frozenset[LineRef] = frozenset()  # shipments whose manual allocation was not applied
+
+
+@dataclass(frozen=True)
+class Allocated:
+    shipped: dict[LineRef, Decimal]  # per reserving line
+    allocations: dict[LineRef, tuple[tuple[LineRef, Decimal], ...]]  # per shipment
+    ambiguous: set[LineRef]  # reserving lines touched by an ambiguous draft allocation
+    conflicts: set[LineRef]  # shipments whose saved manual allocation was not applied
+    conflict_lines: set[LineRef]  # reserving lines those shipments and their parts touch
+
+
+def _manual_parts(
+    ship: Shipment, parts: Sequence[tuple[LineRef, Decimal]], allowed: Mapping[LineRef, Decimal]
+) -> dict[LineRef, Decimal] | None:
+    """The parts summed per line, or None when they cannot be applied: a part not above zero, a
+    line not open among the shipment's candidates, more than is open on a line, or more than the
+    shipment holds."""
+    per_line: dict[LineRef, Decimal] = {}
+    for ref, qty in parts:
+        if qty <= 0:
+            return None
+        per_line[ref] = per_line.get(ref, ZERO) + qty
+    if sum(per_line.values(), ZERO) > ship.quantity or any(
+        ref not in allowed or qty > allowed[ref] for ref, qty in per_line.items()
+    ):
+        return None
+    return per_line
 
 
 def allocate(
@@ -108,18 +143,38 @@ def allocate(
     links: Sequence[Link],
     need_weeks: Mapping[int, date],
     manual: Mapping[LineRef, Sequence[tuple[LineRef, Decimal]]],
-) -> tuple[
-    dict[LineRef, Decimal], dict[LineRef, tuple[tuple[LineRef, Decimal], ...]], set[LineRef]
-]:
-    """(shipped per reserving line, allocation per shipment, reserving lines touched by an
-    ambiguous draft allocation)."""
+    strict: bool | AbstractSet[LineRef] = True,
+) -> Allocated:
+    """Every shipping line in full among the reserving lines of its base documents.
+
+    ``strict`` — checking an allocation before it is saved: a manual allocation that cannot be
+    applied raises ``ValueError`` (``True`` — any; a set — of those shipments only, the one being
+    saved). Otherwise — the calculation: a saved manual allocation that synchronised data made
+    impossible is not applied; the shipment gets its draft, and the shipment and every reserving
+    line of its base documents or named in it are reported as a conflict (review WP6 verify 3)."""
     by_doc: dict[int, list[ReserveLine]] = {}
     for line in reserves:
         by_doc.setdefault(line.ref[0], []).append(line)
+    known = {line.ref for line in reserves}
     linked_week = {link.line: need_weeks[link.need] for link in links}
     shipped: dict[LineRef, Decimal] = {line.ref: ZERO for line in reserves}
     allocations: dict[LineRef, tuple[tuple[LineRef, Decimal], ...]] = {}
     ambiguous: set[LineRef] = set()
+    conflicts: set[LineRef] = set()
+    conflict_lines: set[LineRef] = set()
+
+    def refuse(ship: Shipment) -> None:
+        if strict is True or (not isinstance(strict, bool) and ship.ref in strict):
+            raise ValueError("manual allocation")
+        conflicts.add(ship.ref)
+        conflict_lines.update(
+            line.ref
+            for doc in set(ship.base_documents)
+            for line in by_doc.get(doc, [])
+            if line.product == ship.product
+        )
+        conflict_lines.update(ref for ref, _qty in manual[ship.ref] if ref in known)
+
     for ship in sorted(shipments, key=lambda s: (s.day, s.ref[0], s.ref[1])):
         candidates = [
             line
@@ -131,29 +186,24 @@ def allocate(
             # A manual part where nothing is open (a reserve shipped in full by earlier
             # shipments) cannot be applied: refused, never silently ignored (review WP6 verify).
             if any(qty > 0 for _ref, qty in manual.get(ship.ref, ())):
-                raise ValueError("manual allocation")
+                refuse(ship)
             continue  # nothing to allocate: never ambiguous (review WP6 verify)
         room = sum((line.quantity - shipped[line.ref] for line in candidates), ZERO)
         if ship.ref in manual:
-            per_line: dict[LineRef, Decimal] = {}
-            for ref, qty in manual[ship.ref]:
-                if qty <= 0:
-                    raise ValueError("manual allocation")
-                per_line[ref] = per_line.get(ref, ZERO) + qty
             allowed = {line.ref: line.quantity - shipped[line.ref] for line in candidates}
-            if sum(per_line.values(), ZERO) > ship.quantity or any(
-                ref not in allowed or qty > allowed[ref] for ref, qty in per_line.items()
-            ):
-                raise ValueError("manual allocation")
-            for ref, qty in per_line.items():
-                shipped[ref] += qty
-            allocations[ship.ref] = tuple(sorted(per_line.items()))
-            # A manual allocation that leaves part of what could be allocated unassigned is
-            # incomplete: the mark stays (D-18), with one candidate line too — one line settles
-            # where the shipment goes, not how much of it.
-            if sum(per_line.values(), ZERO) < min(ship.quantity, room):
-                ambiguous.update(line.ref for line in candidates)
-            continue
+            per_line = _manual_parts(ship, manual[ship.ref], allowed)
+            if per_line is None:
+                refuse(ship)  # not strict: the draft below, as if never allocated by hand
+            else:
+                for ref, qty in per_line.items():
+                    shipped[ref] += qty
+                allocations[ship.ref] = tuple(sorted(per_line.items()))
+                # A manual allocation that leaves part of what could be allocated unassigned is
+                # incomplete: the mark stays (D-18), with one candidate line too — one line
+                # settles where the shipment goes, not how much of it.
+                if sum(per_line.values(), ZERO) < min(ship.quantity, room):
+                    ambiguous.update(line.ref for line in candidates)
+                continue
         unclear = len(candidates) > 1 and ship.quantity < room
         if unclear:
             # Draft: unlinked first, then linked from the latest need week, then document and row.
@@ -177,7 +227,7 @@ def allocate(
             if left == 0:
                 break
         allocations[ship.ref] = tuple(given_list)
-    return shipped, allocations, ambiguous
+    return Allocated(shipped, allocations, ambiguous, conflicts, conflict_lines)
 
 
 def needs_state(
@@ -194,8 +244,10 @@ def needs_state(
     all_needs = list(needs)
     weeks = {n.id: n.week for n in all_needs}
     # The physical allocation: every shipping line in full among the reserving lines of its base
-    # documents — it says what is still open on each line.
-    shipped, allocations, ambiguous = allocate(reserves, shipments, links, weeks, manual or {})
+    # documents — it says what is still open on each line. Not strict: a saved manual allocation
+    # made impossible by synchronised data never stops the calculation (review WP6 verify 3).
+    done = allocate(reserves, shipments, links, weeks, manual or {}, strict=False)
+    shipped, allocations, ambiguous = done.shipped, done.allocations, done.ambiguous
     # What a shipping line extinguishes: a line linked directly as a sale is spent on that link
     # first, only the rest goes to the reserving lines it was allocated to, in allocation order —
     # so one shipment never extinguishes two needs, and a reserve shipped in full is never taken
@@ -224,20 +276,21 @@ def needs_state(
         own: list[LinkState] = []
         for link in (x for x in links if x.need == need.id):
             if link.is_sale:
-                done = link.quantity
+                taken = link.quantity
                 held = ZERO
             else:
                 line = reserve_by_ref.get(link.line)
-                done = min(link.quantity, credited.get(link.line, ZERO))
+                taken = min(link.quantity, credited.get(link.line, ZERO))
                 current = line.quantity - shipped[link.line] if line and line.active else ZERO
-                held = max(ZERO, min(link.quantity - done, current))
+                held = max(ZERO, min(link.quantity - taken, current))
             own.append(
                 LinkState(
                     link,
-                    done,
+                    taken,
                     held,
-                    link.quantity - done - held,
+                    link.quantity - taken - held,
                     link.line in ambiguous and link.line in reserve_by_ref,
+                    link.line in done.conflict_lines or link.line in done.conflicts,
                 )
             )
         extinguished = sum((s.extinguished(basis) for s in own), ZERO)
@@ -258,6 +311,7 @@ def needs_state(
                 max(ZERO, need.quantity - extinguished),
                 any(s.ambiguous for s in own),
                 similar,
+                any(s.conflict for s in own),
             )
         )
     # One-off quantities (D-18): what shipments brought to a linked line, up to the link's
@@ -274,4 +328,4 @@ def needs_state(
     for link in links:
         if link.is_sale:
             one_off[link.line] = one_off.get(link.line, ZERO) + link.quantity
-    return Result(tuple(states), allocations, one_off)
+    return Result(tuple(states), allocations, one_off, frozenset(done.conflicts))

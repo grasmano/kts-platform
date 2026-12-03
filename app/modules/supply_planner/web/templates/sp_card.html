@@ -15,7 +15,7 @@
 {% if r %}
 <section class="mb-4" aria-labelledby="card-summary">
   <h2 class="h5" id="card-summary">{{ t("supply_planner.ui.card.summary") }}</h2>
-  <p>{% for f in current.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}</p>
+  <p>{% for f in current.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error', 'allocation_conflict') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}</p>
   <dl class="row small">
     <dt class="col-md-3">{{ t("supply_planner.ui.card.components") }}</dt>
     <dd class="col-md-9">H = {{ r.h or "—" }}; w = {{ r.w }} ({{ t("supply_planner.ui.card.w." ~ r.w_source) }}); S — {{ t("supply_planner.ui.card.s." ~ r.seasonality_source) }}; G = {{ r.growth_pct }} %</dd>
@@ -111,11 +111,17 @@
   <h2 class="h5" id="card-ambiguous">{{ t("supply_planner.ui.card.ambiguous") }}</h2>
   <p class="small muted">{{ t("supply_planner.ui.card.ambiguous_help") }}</p>
   {% for a in ambiguous %}
-  <div class="small mb-2">{{ t("supply_planner.ui.card.shipment") }} {{ a.ref[0] }}/{{ a.ref[1] }}: {{ a.quantity | plain }} · {{ t("supply_planner.ui.card.draft") }}: {% for ref, q in a.draft %}{{ ref[0] }}/{{ ref[1] }}={{ q | plain }}{% if not loop.last %}; {% endif %}{% else %}—{% endfor %} · {{ t("supply_planner.ui.card.candidates") }}: {% for ref in a.candidates %}{{ ref[0] }}/{{ ref[1] }}{% if not loop.last %}, {% endif %}{% endfor %}
+  <div class="small mb-2">{{ t("supply_planner.ui.card.shipment") }} {{ a.ref[0] }}/{{ a.ref[1] }}: {{ a.quantity | plain }} · {{ t("supply_planner.ui.card.draft") }}: {% for ref, q in a.draft %}{{ ref[0] }}/{{ ref[1] }}={{ q | plain }}{% if not loop.last %}; {% endif %}{% else %}—{% endfor %} · {{ t("supply_planner.ui.card.candidates") }}: {% for ref in a.candidates %}{{ ref[0] }}/{{ ref[1] }}{% if not loop.last %}, {% endif %}{% endfor %}{% if a.manual %} · {{ t("supply_planner.ui.card.manual") }}: {% for ref, q in a.manual %}{{ ref[0] }}/{{ ref[1] }}={{ q | plain }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}
+    {% if a.conflict %}<div class="text-danger" role="alert"><span class="badge text-bg-danger me-1">{{ t("supply_planner.ui.flag.allocation_conflict") }}</span>{{ t("supply_planner.ui.card.conflict") }}</div>{% endif %}
     <form method="post" action="{{ base }}/allocations" class="row g-1 mt-1">{{ csrf() }}<input type="hidden" name="document_id" value="{{ a.ref[0] }}"><input type="hidden" name="stable_row_id" value="{{ a.ref[1] }}">
       <div class="col-md-3"><input class="form-control form-control-sm" name="parts" required maxlength="1000" placeholder="{{ t('supply_planner.ui.card.parts') }}" aria-label="{{ t('supply_planner.ui.card.parts') }}" title="{{ t('supply_planner.ui.card.parts') }}"></div>
       {{ save() }}
     </form>
+    {% if a.manual %}
+    <form method="post" action="{{ base }}/allocations/off" class="row g-1 mt-1">{{ csrf() }}<input type="hidden" name="document_id" value="{{ a.ref[0] }}"><input type="hidden" name="stable_row_id" value="{{ a.ref[1] }}">
+      {{ origin_fields(origins, today) }}<input type="hidden" name="submission" value="{{ new_token() }}"><div class="col-md-2"><button class="btn btn-sm btn-outline-danger" type="submit">{{ t("supply_planner.ui.card.remove_allocation") }}</button></div>
+    </form>
+    {% endif %}
   </div>
   {% endfor %}
 </section>
