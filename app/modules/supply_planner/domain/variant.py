@@ -107,3 +107,38 @@ def metrics(
         peak,
         holding,
     )
+
+
+@dataclass(frozen=True)
+class Totals:
+    """A variant's metrics over its lines: the earliest arrival and first shortage, the sums of
+    the rest; a money sum is None when any line has none (nothing is substituted)."""
+
+    arrival_week: int | None
+    first_shortage: int | None
+    shortage: Decimal
+    surplus: Decimal
+    capital_weeks: Decimal | None
+    peak_capital: Decimal | None
+    holding_cost: Decimal | None
+
+
+def totals(found: Sequence[Metrics]) -> Totals:
+    def earliest(values: Sequence[int | None]) -> int | None:
+        known = [v for v in values if v is not None]
+        return min(known) if known else None
+
+    def money(values: Sequence[Decimal | None]) -> Decimal | None:
+        if not values or any(v is None for v in values):
+            return None
+        return sum((v for v in values if v is not None), ZERO)
+
+    return Totals(
+        earliest([m.arrival_week for m in found]),
+        earliest([m.first_shortage for m in found]),
+        sum((m.shortage for m in found), ZERO),
+        sum((m.surplus for m in found), ZERO),
+        money([m.capital_weeks for m in found]),
+        money([m.peak_capital for m in found]),
+        money([m.holding_cost for m in found]),
+    )

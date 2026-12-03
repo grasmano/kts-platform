@@ -45,6 +45,7 @@ from app.modules.supply_planner.services import (
     reference,
     sku,
     submission,
+    variants,
 )
 from app.modules.supply_planner.services import run as planning_run
 from app.modules.supply_planner.services.versioning import MODULE
@@ -118,6 +119,11 @@ class LinkForm(_Form):
 
 class PlainForm(_Form):
     pass
+
+
+class VariantForm(_Form):
+    kind: Annotated[str, Field(pattern=r"^(recommended|top_up|postpone|container|route)$")]
+    param: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0  # 0 — none
 
 
 def number(text: str) -> Decimal:
@@ -741,3 +747,52 @@ def _check_po_line(db: Session, order: orders.Order, product_id: int, ref: tuple
     )
     if row is None or row.warehouse_external_id != warehouse.external_id:
         raise ValueError("po_line")
+
+
+@router.get("/{order_id}/variants")
+def compare(request: Request, db: DB, auth: Viewer, order_id: Id) -> Response:
+    """The variants of a draft side by side (ORD-09, O12): no single score, no automatic choice;
+    money only with ``financials``."""
+    order = orders.get(db, order_id)
+    if order is None or order.state.status != domain.DRAFT:
+        return render(request, "sp_card_missing.html", 404, db=db, nav=navigation(auth))
+    return render(
+        request,
+        "sp_order_variants.html",
+        db=db,
+        nav=navigation(auth),
+        order=order,
+        variants=variants.variants(db, order),
+        financials=auth.has(SUPPLY_PLANNER_FINANCIALS),
+        can_edit=auth.has(SUPPLY_PLANNER_EDIT),
+        new_token=submission.new_token,
+        **_names(db),
+    )
+
+
+@router.post("/{order_id}/variants/apply")
+def apply_variant(
+    request: Request,
+    db: DB,
+    _w: Write,
+    auth: Planner,
+    order_id: Id,
+    data: Annotated[VariantForm, Form()],
+) -> Response:
+    """The chosen variant, rebuilt on the server, as a new version of the draft (ORD-09)."""
+    return _act(
+        request,
+        db,
+        auth,
+        order_id,
+        data,
+        lambda order: variants.apply(
+            db,
+            auth.actor(request),
+            order_id,
+            data.kind,
+            data.param or None,
+            data.reason,
+            data.version,
+        ),
+    )

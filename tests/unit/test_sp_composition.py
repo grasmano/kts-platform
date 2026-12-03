@@ -96,3 +96,18 @@ def test_a_multiple_larger_than_a_container_never_fits() -> None:
 def test_no_container_data_refuses() -> None:
     with pytest.raises(ValueError):
         compose([Item(1, D(1), D(1), D(1), None)], Spec(D(0), D(100)))
+
+
+def test_free_room_is_filled_with_the_next_window_by_urgency() -> None:
+    """The draft: 72 units of 0.5 m³ — 36 m³ of 60, 24 m³ free. Next window: product 3 (risk 15
+    March) 96 units of 0.5 m³ in multiples of 24, product 2 (risk 8 March) 10 units of 1 m³. By
+    urgency product 2 first: 10 m³; then 14 m³ left — product 3 in multiples of 24 (12 m³): 24."""
+    from app.modules.supply_planner.domain.composition import fill_free
+
+    items = [Item(1, D(72), D("0.5"), D(1), D(24))]
+    layout = compose(items, SPEC, 1)
+    extras = [
+        Item(3, D(96), D("0.5"), D(1), D(24), date(2027, 3, 15)),
+        Item(2, D(10), D(1), D(1), None, date(2027, 3, 8)),
+    ]
+    assert fill_free(layout, items, extras, SPEC) == {2: D(10), 3: D(24)}

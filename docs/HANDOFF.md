@@ -30,7 +30,11 @@
     `tests/integration/test_supply_planner_order_screens.py` (O04, O06, O07, O09, O10)).
   - ✅ Срез 7 (выгрузка XLSX: `services/order_export.py`, маршрут `…/export.xlsx`; D-71; тесты
     `tests/integration/test_supply_planner_order_export.py` — O08).
-  - Следующий — срез 8 (сравнение вариантов черновика, 5 ч).
+  - ✅ Срез 8 (сравнение вариантов: `services/variants.py`, `domain.composition.fill_free`,
+    `domain.variant.totals`, экран `…/variants` и применение; D-71; тесты
+    `tests/integration/test_supply_planner_variants.py` — O12, T23, T24).
+  - Следующий шаг: отложенная [P2] verify-6 (пакетное чтение отгрузок с распределением), карта
+    приёмки O01–O12, полный прогон, ревью Codex на Sol (`standard`) по D-67.
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):

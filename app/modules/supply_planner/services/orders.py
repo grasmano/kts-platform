@@ -42,6 +42,7 @@ ACTIONS: Final = (
     "cancel",
     "eta",
     "po_link",
+    "variant",
 )
 
 DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
@@ -51,6 +52,7 @@ DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
         "status",
         "lines",
         "eta",
+        "variant",
         "origin",
         "reason",
         "created",
@@ -196,6 +198,7 @@ def _store(
     action: str,
     reason: str,
     created: bool,
+    variant: str | None = None,
 ) -> None:
     now = utc_now()
     version = SupplyOrderVersion(
@@ -243,6 +246,7 @@ def _store(
             "status": state.status,
             "lines": len(state.lines),
             "eta": state.eta.isoformat() if state.eta else None,
+            "variant": variant,
             "origin": MANUAL.kind,
             "reason": reason,
             "created": created,
@@ -294,10 +298,11 @@ def save(
     action: str,
     reason: str,
     expected_version: int | None = None,
+    variant: str | None = None,
 ) -> Outcome:
-    """A new version of the order made by ``action``. ``expected_version`` — the version the
-    user saw: a change made meanwhile by someone else refuses this one ("stale"), never silently
-    overwritten."""
+    """A new version of the order made by ``action``; ``variant`` — the variant applied (ORD-09).
+    ``expected_version`` — the version the user saw: a change made meanwhile by someone else
+    refuses this one ("stale"), never silently overwritten."""
     if action not in ACTIONS or action == "create":
         raise InvalidValue("action")
     text = _reason(reason)
@@ -321,7 +326,7 @@ def save(
     _check_po_links(db, order.id, before, state)
     current.valid_to = utc_now()
     db.flush()
-    _store(db, actor, order, state, action, text, created=False)
+    _store(db, actor, order, state, action, text, created=False, variant=variant)
     if before.status in domain.INCOMING or state.status in domain.INCOMING:
         # An approved order is a receipt of its pair (D-17): approving, moving its ETA, linking
         # it to a PO, receiving or cancelling it recalculates the pairs of its warehouse.

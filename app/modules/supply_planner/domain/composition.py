@@ -167,3 +167,38 @@ def _fits_whole(quantity: Decimal, used: tuple[Decimal, Decimal], spec: Spec, it
 def needed_containers(items: Sequence[Item], spec: Spec) -> int:
     """How many containers lay every placeable item with no overflow."""
     return len(compose(items, spec).containers)
+
+
+def fill_free(
+    layout: Layout, items: Sequence[Item], extras: Sequence[Item], spec: Spec
+) -> dict[int, Decimal]:
+    """What of ``extras`` (the next window's lines) fits into the free room of the containers of
+    ``layout`` — by urgency, container after container, in whole multiples, never above volume
+    or weight; the layout's own lines stay where they are (ORD-09 "top up to full containers").
+    Product -> quantity taken."""
+    by_product = {item.product: item for item in items}
+    used = [
+        (
+            sum((p.quantity * (by_product[p.product].unit_volume or ZERO) for p in c.parts), ZERO),
+            sum((p.quantity * (by_product[p.product].unit_weight or ZERO) for p in c.parts), ZERO),
+        )
+        for c in layout.containers
+    ]
+    taken: dict[int, Decimal] = {}
+    for item in sorted(extras, key=urgency):
+        if not (_known(item.unit_volume) and _known(item.unit_weight)) or item.quantity <= 0:
+            continue
+        step = item.multiple if _known(item.multiple) else ONE
+        assert step is not None and item.unit_volume is not None and item.unit_weight is not None
+        left = item.quantity
+        for index, (volume, weight) in enumerate(used):
+            if left <= 0:
+                break
+            room = _fits(spec.volume - volume, spec.weight - weight, item, step)
+            take = min(left, room)
+            if take <= 0:
+                continue
+            used[index] = (volume + take * item.unit_volume, weight + take * item.unit_weight)
+            taken[item.product] = taken.get(item.product, ZERO) + take
+            left -= take
+    return taken

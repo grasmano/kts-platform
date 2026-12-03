@@ -46,3 +46,20 @@ def test_no_price_no_capital_and_no_rate_no_holding_cost() -> None:
 def test_no_delivery_in_the_horizon() -> None:
     found = metrics(D(0), WEEKS, [Delivery(9, D(100))], RESERVE, (DEF, DEF), D(1), D(1))
     assert (found.arrival_week, found.surplus, found.first_shortage) == (None, D(0), 0)
+
+
+def test_totals_take_the_earliest_weeks_and_sum_the_rest() -> None:
+    """Two lines: arrivals 8 and 9, first shortage none and 10, shortages 0 and 5, capital 100 and
+    50; a money sum with one line unpriced is unknown."""
+    from app.modules.supply_planner.domain.variant import Metrics, totals
+
+    a = Metrics(8, None, Decimal(0), Decimal(10), Decimal(1), Decimal(100), Decimal(20), Decimal(1))
+    b = Metrics(9, 10, Decimal(5), Decimal(3), Decimal(1), Decimal(50), Decimal(10), None)
+    found = totals([a, b])
+    assert (found.arrival_week, found.first_shortage, found.shortage, found.surplus) == (
+        8,
+        10,
+        Decimal(5),
+        Decimal(13),
+    )
+    assert (found.capital_weeks, found.holding_cost) == (Decimal(150), None)
