@@ -129,7 +129,7 @@ def test_a_manual_part_on_a_reserve_shipped_in_full_is_refused() -> None:
     )
     (state,) = result.needs
     assert (state.links[0].shipped, state.rest) == (D(60), D(0))
-    assert state.conflict and result.conflicts == {(21, 1)}
+    assert state.conflict and result.conflicts == {(21, 1): frozenset({(10, 1)})}
 
 
 def test_a_conflict_elsewhere_never_stops_checking_another_shipment() -> None:
@@ -145,7 +145,7 @@ def test_a_conflict_elsewhere_never_stops_checking_another_shipment() -> None:
     manual = {(21, 1): [((10, 1), D(10))], (22, 1): [((11, 1), D(40))]}
     done = allocate(reserves, shipments, [], {}, manual, strict={(22, 1)})
     assert done.allocations[(22, 1)] == (((11, 1), D(40)),)
-    assert done.conflicts == {(21, 1)} and done.conflict_lines == {(10, 1)}
+    assert done.conflicts == {(21, 1): frozenset({(10, 1)})}
 
 
 def test_an_overdue_need_with_unknown_stock_engages_no_rule() -> None:
@@ -160,3 +160,24 @@ def test_an_overdue_need_with_unknown_stock_engages_no_rule() -> None:
 
 def test_the_algorithm_version_names_the_changed_results() -> None:
     assert pipeline.ALGORITHM == "wp6-4"
+
+
+def test_a_conflict_touches_a_line_named_in_it_but_no_longer_a_base() -> None:
+    """Lines A 10/1 and B 11/1 of 60; shipment 31/1 of 10 is now based on order 11 only, its saved
+    10 is on A. A is no longer a candidate: left out, the draft gives 10 to B. The conflict
+    touches B (its base) and A (named): a need linked to A is marked — the card of A finds the
+    shipment by A (review WP6 verify 4)."""
+    links = [Link(1, (10, 1), D(60))]
+    reserves = [ReserveLine((10, 1), 7, 1, D(60), True), ReserveLine((11, 1), 7, 1, D(60), True)]
+    shipments = [Shipment((31, 1), 7, FIRST, D(10), (11,))]
+    result = needs_state(
+        [Need(1, 7, 1, FIRST, D(60))],
+        links,
+        reserves,
+        shipments,
+        "physical",
+        {(31, 1): [((10, 1), D(10))]},
+    )
+    assert result.allocations[(31, 1)] == (((11, 1), D(10)),)
+    assert result.conflicts == {(31, 1): frozenset({(10, 1), (11, 1)})}
+    assert result.needs[0].conflict and result.needs[0].rest == D(60)

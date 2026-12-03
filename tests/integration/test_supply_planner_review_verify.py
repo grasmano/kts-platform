@@ -748,3 +748,144 @@ def test_an_allocation_that_would_make_another_impossible_is_refused(
         with pytest.raises(needs.InvalidValue):
             needs.allocate(db, ACTOR, 30, 1, [((10, 1), D(60))], True, MANUAL, "x")
         assert len(db.scalars(select(AllocationVersion)).all()) == 1
+
+
+# --- the narrow check of the verify-3 fix (docs/reviews/2026-12-03-wp6-verify-4.md) -----------
+
+
+def saved_on_a(engine: Engine, world: dict[str, int]) -> None:
+    """A (10/1, linked to a need of 60) and B (11/1) of 60; shipment 31/1 of 10 of 10 February on
+    orders 10 and 11, saved by hand as 10 on A."""
+    with Session(engine) as db:
+        db.add_all([line(10, 1, 60, reserve=True), line(11, 1, 60, reserve=True)])
+        db.add(
+            SalesLine(
+                document_id=31,
+                stable_row_id=1,
+                doc_type="INVWAYBILL",
+                doc_date=date(2027, 2, 10),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=D(10),
+                base_documents=[10, 11],
+            )
+        )
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+        assert needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(10))], True, MANUAL, "x") == "saved"
+        db.commit()
+
+
+def test_a_shipment_no_longer_based_on_the_named_line_is_shown_on_the_marked_card(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """The synchronisation leaves order 11 the only base of 31/1: 10 on A cannot be applied, the
+    draft gives 10 to B. A's pair is marked "allocation conflict", and its card shows 31/1 with
+    the button to remove it (it found nothing: the shipment is no longer based on order 10).
+    Removed: no mark."""
+    saved_on_a(engine, world)
+    with Session(engine) as db:
+        db.execute(update(SalesLine).where(SalesLine.document_id == 31).values(base_documents=[11]))
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    assert "allocation_conflict" in current_flags(engine, world)
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    page = client.get(card).text
+    assert f'action="{card}/allocations/off"' in page and "распределение не применимо" in page
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW + timedelta(minutes=1)):
+        removed = post_form(
+            client,
+            card,
+            f"{card}/allocations/off",
+            form(document_id="31", stable_row_id="1"),
+        )
+    assert removed.status_code == 200
+    assert not {"calc_error", "allocation_conflict"} & set(current_flags(engine, world))
+
+
+def test_an_allocation_is_removed_whatever_amount_the_synchronisation_gave_the_line(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """The synchronisation turns 31/1 into -1: the saved 10 on A cannot be applied, the pair is
+    marked. Removing it through the card is saved (it was 422: 0 > -1 was checked first) and the
+    mark goes."""
+    saved_on_a(engine, world)
+    with Session(engine) as db:
+        db.execute(update(SalesLine).where(SalesLine.document_id == 31).values(amount=D(-1)))
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    assert "allocation_conflict" in current_flags(engine, world)
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW + timedelta(minutes=1)):
+        removed = post_form(
+            client,
+            card,
+            f"{card}/allocations/off",
+            form(document_id="31", stable_row_id="1"),
+        )
+    assert removed.status_code == 200
+    assert not {"calc_error", "allocation_conflict"} & set(current_flags(engine, world))
+    with Session(engine) as db:
+        assert needs.manual_allocations(db) == {}
+
+
+def test_removing_one_allocation_is_saved_even_when_it_makes_a_later_one_a_conflict(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """D-70: A (linked) and B of 60; shipment 30/1 of 60 of 5 February and 31/1 of 10 of 10
+    February, both on orders 10 and 11. By hand: 30/1 — 5 on A (incomplete: the pair is marked
+    ambiguous, the card shows it), 31/1 — 10 on B (B has 60 open: 30/1 took only A's 5). Removing
+    30/1 through the card: its draft gives all 60 to B (unlinked first), so 10 of 31/1 on B can no
+    longer be applied. The removal is saved anyway; 31/1 is a conflict, the pair is marked."""
+    with Session(engine) as db:
+        db.add_all([line(10, 1, 60, reserve=True), line(11, 1, 60, reserve=True)])
+        for document, day, amount in ((30, date(2027, 2, 5), 60), (31, date(2027, 2, 10), 10)):
+            db.add(
+                SalesLine(
+                    document_id=document,
+                    stable_row_id=1,
+                    doc_type="INVWAYBILL",
+                    doc_date=day,
+                    warehouse_external_id=1,
+                    product_external_id=1,
+                    amount=D(amount),
+                    base_documents=[10, 11],
+                )
+            )
+        needs.save_need(
+            db, ACTOR, None, world["product"], world["main"], W10, D(60), "Chain", True, MANUAL, "x"
+        )
+        (need,) = needs.current_needs(db, world["product"], world["main"])
+        needs.save_link(db, ACTOR, None, need.confirmed_need_id, 10, 1, D(60), True, MANUAL, "x")
+        assert needs.allocate(db, ACTOR, 30, 1, [((10, 1), D(5))], True, MANUAL, "x") == "saved"
+        assert needs.allocate(db, ACTOR, 31, 1, [((11, 1), D(10))], True, MANUAL, "x") == "saved"
+        db.commit()
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW):
+        removed = post_form(
+            client,
+            card,
+            f"{card}/allocations/off",
+            form(document_id="30", stable_row_id="1"),
+        )
+    assert removed.status_code == 200
+    assert "allocation_conflict" in current_flags(engine, world)
+    with Session(engine) as db:
+        assert needs.manual_allocations(db) == {(31, 1): [((11, 1), D(10))]}

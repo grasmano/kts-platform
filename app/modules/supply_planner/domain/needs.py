@@ -107,7 +107,8 @@ class Result:
     needs: tuple[NeedState, ...]
     allocations: Mapping[LineRef, tuple[tuple[LineRef, Decimal], ...]]  # shipment -> lines
     one_off: Mapping[LineRef, Decimal] = field(default_factory=dict)  # shipment -> not in H
-    conflicts: frozenset[LineRef] = frozenset()  # shipments whose manual allocation was not applied
+    # shipment whose saved manual allocation was not applied -> the reserving lines it touches
+    conflicts: Mapping[LineRef, frozenset[LineRef]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -115,8 +116,14 @@ class Allocated:
     shipped: dict[LineRef, Decimal]  # per reserving line
     allocations: dict[LineRef, tuple[tuple[LineRef, Decimal], ...]]  # per shipment
     ambiguous: set[LineRef]  # reserving lines touched by an ambiguous draft allocation
-    conflicts: set[LineRef]  # shipments whose saved manual allocation was not applied
-    conflict_lines: set[LineRef]  # reserving lines those shipments and their parts touch
+    # Shipments whose saved manual allocation was not applied -> the reserving lines each touches:
+    # those of its base documents and those named in it. Kept per shipment, so a card finds the
+    # shipment behind its pair's mark (review WP6 verify 4).
+    conflicts: dict[LineRef, frozenset[LineRef]]
+
+    @property
+    def conflict_lines(self) -> set[LineRef]:
+        return {ref for lines in self.conflicts.values() for ref in lines}
 
 
 def _manual_parts(
@@ -160,20 +167,20 @@ def allocate(
     shipped: dict[LineRef, Decimal] = {line.ref: ZERO for line in reserves}
     allocations: dict[LineRef, tuple[tuple[LineRef, Decimal], ...]] = {}
     ambiguous: set[LineRef] = set()
-    conflicts: set[LineRef] = set()
-    conflict_lines: set[LineRef] = set()
+    conflicts: dict[LineRef, frozenset[LineRef]] = {}
 
     def refuse(ship: Shipment) -> None:
         if strict is True or (not isinstance(strict, bool) and ship.ref in strict):
             raise ValueError("manual allocation")
-        conflicts.add(ship.ref)
-        conflict_lines.update(
-            line.ref
-            for doc in set(ship.base_documents)
-            for line in by_doc.get(doc, [])
-            if line.product == ship.product
+        conflicts[ship.ref] = frozenset(
+            {
+                line.ref
+                for doc in set(ship.base_documents)
+                for line in by_doc.get(doc, [])
+                if line.product == ship.product
+            }
+            | {ref for ref, _qty in manual[ship.ref] if ref in known}
         )
-        conflict_lines.update(ref for ref, _qty in manual[ship.ref] if ref in known)
 
     for ship in sorted(shipments, key=lambda s: (s.day, s.ref[0], s.ref[1])):
         candidates = [
@@ -227,7 +234,7 @@ def allocate(
             if left == 0:
                 break
         allocations[ship.ref] = tuple(given_list)
-    return Allocated(shipped, allocations, ambiguous, conflicts, conflict_lines)
+    return Allocated(shipped, allocations, ambiguous, conflicts)
 
 
 def needs_state(
@@ -271,6 +278,7 @@ def needs_state(
         credit_parts[ship_ref] = tuple(given)
     reserve_by_ref = {line.ref: line for line in reserves}
     linked_refs = {link.line for link in links}
+    touched = done.conflict_lines
     states: list[NeedState] = []
     for need in all_needs:
         own: list[LinkState] = []
@@ -290,7 +298,7 @@ def needs_state(
                     held,
                     link.quantity - taken - held,
                     link.line in ambiguous and link.line in reserve_by_ref,
-                    link.line in done.conflict_lines or link.line in done.conflicts,
+                    link.line in touched or link.line in done.conflicts,
                 )
             )
         extinguished = sum((s.extinguished(basis) for s in own), ZERO)
@@ -328,4 +336,4 @@ def needs_state(
     for link in links:
         if link.is_sale:
             one_off[link.line] = one_off.get(link.line, ZERO) + link.quantity
-    return Result(tuple(states), allocations, one_off, frozenset(done.conflicts))
+    return Result(tuple(states), allocations, one_off, done.conflicts)

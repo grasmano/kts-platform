@@ -139,7 +139,11 @@ def test_an_unlinked_line_takes_a_shipment_first_and_a_wrong_manual_allocation_i
         (state,) = result.needs
         assert result.allocations[(20, 1)] == (((10, 1), D(100)),)
         assert (state.links[0].shipped, state.rest) == (D(0), D(300))
-        assert state.conflict and state.links[0].conflict and result.conflicts == {(20, 1)}
+        assert (
+            state.conflict
+            and state.links[0].conflict
+            and result.conflicts == {(20, 1): frozenset({(10, 1), (10, 2)})}
+        )
 
 
 def test_a_linked_sale_extinguishes_its_quantity() -> None:

@@ -297,17 +297,22 @@ def allocate(
         for r in erply_read.reserving_rows(db, shipment.product_external_id)
         if r.document_id in shipment.base_documents
     }
-    total = Decimal(0)
-    for ref, quantity in parts:
-        if ref not in candidates or not quantity.is_finite() or quantity <= 0:
-            raise InvalidValue("allocation")
-        if quantity > candidates[ref].amount:
-            raise InvalidValue("allocation")
-        total += quantity
-    if total > shipment.amount:
-        raise InvalidValue("allocation")
     if active:
+        total = Decimal(0)
+        for ref, quantity in parts:
+            if ref not in candidates or not quantity.is_finite() or quantity <= 0:
+                raise InvalidValue("allocation")
+            if quantity > candidates[ref].amount:
+                raise InvalidValue("allocation")
+            total += quantity
+        if total > shipment.amount:
+            raise InvalidValue("allocation")
         _check_allocation(db, shipment, (document_id, stable_row_id), parts)
+    elif parts:
+        raise InvalidValue("allocation")  # removing stores no parts
+    # Removing is never checked against the lines: whatever the synchronised data became (a
+    # negative amount included), the planner can always take an allocation off (review WP6
+    # verify 4).
     entity = db.scalars(
         select(Allocation).where(
             Allocation.document_id == document_id, Allocation.stable_row_id == stable_row_id
@@ -377,7 +382,7 @@ def _check_allocation(
         )
     except ValueError:
         raise InvalidValue("allocation") from None
-    if after.conflicts - before.conflicts:
+    if set(after.conflicts) - set(before.conflicts):
         raise InvalidValue("allocation")
 
 
@@ -578,6 +583,10 @@ def ambiguous_shipments(
     ]
     documents = {link.link.line[0] for link in own if not link.link.is_sale}
     sales = {link.link.line for link in own if link.link.is_sale}
+    # A conflict marks the pair through the lines it touches — of its base documents or named in
+    # its saved allocation, which may no longer be one of them: the card shows the shipment by
+    # those same lines (review WP6 verify 4).
+    marked = {link.link.line for link in own if link.conflict}
     reserves = [r.ref for r in found.reserves]
     return [
         AmbiguousShipment(
@@ -589,5 +598,7 @@ def ambiguous_shipments(
             s.ref in result.conflicts,
         )
         for s in found.shipments
-        if documents & set(s.base_documents) or s.ref in sales
+        if documents & set(s.base_documents)
+        or s.ref in sales
+        or marked & result.conflicts.get(s.ref, frozenset())
     ]
