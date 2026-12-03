@@ -33,8 +33,11 @@
   - ✅ Срез 8 (сравнение вариантов: `services/variants.py`, `domain.composition.fill_free`,
     `domain.variant.totals`, экран `…/variants` и применение; D-71; тесты
     `tests/integration/test_supply_planner_variants.py` — O12, T23, T24).
-  - Следующий шаг: отложенная [P2] verify-6 (пакетное чтение отгрузок с распределением), карта
-    приёмки O01–O12, полный прогон, ревью Codex на Sol (`standard`) по D-67.
+  - ✅ Отложенная [P2] verify-6 закрыта (`9fa3984`); карта приёмки O01–O12 —
+    `docs/analysis/2026-12-03-wp7-acceptance.md` (все O есть; B11, B12 из WP6 закрыты).
+  - **Код WP7 готов** (все 8 срезов). Следующий шаг: полный прогон (память ≥ 2 ГБ), основное ревью
+    Codex на Sol (`standard`, база — `gate-3-supply-calc`), затем проверочное по D-67 и Gate 4
+    (тег `gate-4-orders`).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
