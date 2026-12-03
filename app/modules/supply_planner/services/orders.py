@@ -7,13 +7,14 @@ action is journalled with its author and reason (O04). What an action may change
 of ``domain.orders``; this service checks the references, locks the order and stores.
 """
 
+import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
@@ -31,6 +32,9 @@ from app.modules.supply_planner.services import logistics, recalc, reference, sk
 from app.modules.supply_planner.services.versioning import MODULE, Outcome
 
 MANUAL: Final = Origin("manual")
+PO_LINK_LOCK: Final = int.from_bytes(
+    hashlib.sha256(b"sp.orders.po_link").digest()[:8], "big", signed=True
+)
 ACTIONS: Final = (
     "create",
     "edit",
@@ -74,6 +78,19 @@ class Order:
     order_week: date
     version: SupplyOrderVersion
     state: domain.State
+
+
+def with_state(order: Order, state: domain.State) -> Order:
+    """The order as it would be with ``state`` — to judge a change before saving it."""
+    return Order(
+        order.id,
+        order.number,
+        order.factory_id,
+        order.warehouse_id,
+        order.order_week,
+        order.version,
+        state,
+    )
 
 
 def _lines(db: Session, version_id: int) -> tuple[domain.Line, ...]:
@@ -146,29 +163,53 @@ def history(db: Session, order_id: int) -> list[SupplyOrderVersion]:
     )
 
 
-def _check_references(db: Session, factory_id: int, warehouse_id: int, state: domain.State) -> None:
-    """The container type is current and active, the route goes from this factory to this
-    warehouse, every product belongs to the module (ORD-03, D-68)."""
-    if state.container_type is not None and not any(
-        c.container_type_id == state.container_type and c.active
-        for c in reference.current_container_types(db)
+def _check_references(
+    db: Session,
+    factory_id: int,
+    warehouse_id: int,
+    state: domain.State,
+    before: domain.State | None = None,
+) -> None:
+    """What a version newly names: the container type is current and active, the route goes from
+    this factory to this warehouse, every new product belongs to the module and to the order's
+    factory (ORD-01). What was already there is not checked again: a container type taken off
+    later never stops receiving or cancelling an order (review WP7)."""
+    if state.container_type is not None and (
+        before is None or state.container_type != before.container_type
     ):
-        raise InvalidValue("container_type")
-    if state.route is not None and not any(
-        r.route_id == state.route
-        and r.active
-        and (r.factory_id, r.warehouse_id) == (factory_id, warehouse_id)
-        for r in logistics.current_routes(db)
-    ):
-        raise InvalidValue("route")
-    known = {p.id for p in sku.module_products(db)}
-    if any(line.product not in known for line in state.lines):
-        raise InvalidValue("product")
+        if not any(
+            c.container_type_id == state.container_type and c.active
+            for c in reference.current_container_types(db)
+        ):
+            raise InvalidValue("container_type")
+    if state.route is not None and (before is None or state.route != before.route):
+        if not any(
+            r.route_id == state.route
+            and r.active
+            and (r.factory_id, r.warehouse_id) == (factory_id, warehouse_id)
+            for r in logistics.current_routes(db)
+        ):
+            raise InvalidValue("route")
+    old = {line.product for line in before.lines} if before is not None else set()
+    new = [line.product for line in state.lines if line.product not in old]
+    if new:
+        known = {p.id for p in sku.module_products(db)}
+        if any(product not in known for product in new):
+            raise InvalidValue("product")
+        if any(
+            (row := sku.current(db, product)) is None or row.factory_id != factory_id
+            for product in new
+        ):
+            raise InvalidValue("other_factory")
 
 
 def _check_po_links(db: Session, order_id: int, before: domain.State, after: domain.State) -> None:
     """A PO line is linked to one order line only: one receipt never stands for two lines."""
     old = {line.po_line for line in before.lines if line.po_line is not None}
+    if any(line.po_line is not None and line.po_line not in old for line in after.lines):
+        # Links of every order go one after the other: two orders never both pass the check
+        # for one PO line before either is committed (review WP7).
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": PO_LINK_LOCK})
     for line in after.lines:
         if line.po_line is None or line.po_line in old:
             continue
@@ -322,7 +363,7 @@ def save(
             return "unchanged"
     except domain.Refused as exc:
         raise InvalidValue(str(exc.args[0])) from None
-    _check_references(db, order.factory_id, order.warehouse_id, state)
+    _check_references(db, order.factory_id, order.warehouse_id, state, before)
     _check_po_links(db, order.id, before, state)
     current.valid_to = utc_now()
     db.flush()

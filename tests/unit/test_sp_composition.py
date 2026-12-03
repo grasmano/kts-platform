@@ -111,3 +111,14 @@ def test_free_room_is_filled_with_the_next_window_by_urgency() -> None:
         Item(2, D(10), D(1), D(1), None, date(2027, 3, 8)),
     ]
     assert fill_free(layout, items, extras, SPEC) == {2: D(10), 3: D(24)}
+
+
+def test_a_huge_quantity_stops_at_the_limit_of_containers() -> None:
+    """One unit of 60 m³ a container; 600 units: 500 containers at most, 100 overflow — the work
+    and the objects stop at the limit (review WP7: it opened 600)."""
+    from app.modules.supply_planner.domain.composition import MAX_CONTAINERS
+
+    layout = compose([Item(1, D(600), D(60), D(1), None)], SPEC)
+    assert len(layout.containers) == MAX_CONTAINERS == 500
+    assert layout.overflow == (Part(1, D(100)),)
+    assert needed_containers([Item(1, D(600), D(60), D(1), None)], SPEC) == 500

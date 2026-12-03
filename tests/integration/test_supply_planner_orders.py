@@ -2,6 +2,8 @@
 changed in place. Synthetic data on the world of the run tests (SKU-1 in Main, factory "Plant"
 with its default route)."""
 
+import threading
+import time
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -13,8 +15,8 @@ from sqlalchemy.orm import Session
 from app.core.audit.models import AuditLog
 from app.modules.supply_planner.domain import orders as domain
 from app.modules.supply_planner.models import SupplyOrderLine, SupplyOrderVersion
-from app.modules.supply_planner.services import logistics, orders
-from tests.integration.test_supply_planner_run import ACTOR, factory, world
+from app.modules.supply_planner.services import logistics, orders, reference, sku
+from tests.integration.test_supply_planner_run import ACTOR, MANUAL, factory, world
 
 pytestmark = pytest.mark.db
 
@@ -149,3 +151,118 @@ def test_the_eta_keeps_its_history(engine: Engine, world: dict[str, int]) -> Non
             orders.save(db, ACTOR, order_id, replace(approved, eta=day), "eta", "factory moved it")
         etas = [v.eta for v in orders.history(db, order_id)]
         assert etas == [date(2027, 5, 24), date(2027, 5, 17), date(2027, 5, 3), date(2027, 5, 3)]
+
+
+def test_a_product_of_another_factory_is_refused(engine: Engine, world: dict[str, int]) -> None:
+    """SKU-9 belongs to "Plant 2": it cannot be added to an order of "Plant" (review WP7)."""
+    from app.catalog.models import Product
+
+    with Session(engine) as db:
+        order_id, state = draft(db, world)
+        (plant,) = logistics.current_factories(db)
+        _, other = logistics.save_factory(
+            db,
+            ACTOR,
+            None,
+            logistics.FactoryValues(plant.manufacturer_id, "Plant 2", None, None, True),
+            MANUAL,
+            "x",
+        )
+        foreign = Product(
+            source_system="erply", external_id=9, name="P9", code="SKU-9", brand_external_id=18
+        )
+        db.add(foreign)
+        db.flush()
+        sku.save(
+            db,
+            ACTOR,
+            foreign.id,
+            sku.SkuValues(other, None, None, None, None, None, None, "active"),
+            MANUAL,
+            "x",
+        )
+        with pytest.raises(orders.InvalidValue, match="other_factory"):
+            orders.save(
+                db,
+                ACTOR,
+                order_id,
+                replace(state, lines=(*state.lines, domain.Line(foreign.id, D(24)))),
+                "edit",
+                "x",
+            )
+
+
+def test_a_container_type_taken_off_later_never_stops_receiving(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Approved with "40HC"; the type is then made inactive: the order is still ordered and
+    received (it was refused: the type was checked again on every version)."""
+    with Session(engine) as db:
+        _, container = reference.save_container_type(
+            db,
+            ACTOR,
+            None,
+            reference.ContainerValues("40HC", D(60), D(20000), None, True),
+            MANUAL,
+            "x",
+        )
+        assert container
+        order_id, state = draft(db, world)
+        with_type = replace(state, container_type=container)
+        orders.save(db, ACTOR, order_id, with_type, "edit", "x")
+        orders.save(db, ACTOR, order_id, replace(with_type, status=domain.APPROVED), "approve", "x")
+        reference.save_container_type(
+            db,
+            ACTOR,
+            container,
+            reference.ContainerValues("40HC", D(60), D(20000), None, False),
+            MANUAL,
+            "x",
+        )
+        for status, action in (
+            (domain.ORDERED, "order"),
+            (domain.SHIPPED, "ship"),
+            (domain.RECEIVED, "receive"),
+        ):
+            assert (
+                orders.save(db, ACTOR, order_id, replace(with_type, status=status), action, "x")
+                == "saved"
+            )
+
+
+def test_two_orders_linking_one_po_line_go_one_after_the_other(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Orders A and B approved; A links PO 500/1 and holds its transaction; B links the same line.
+    B waits for the lock of PO links, then sees A's link: refused (both passed, review WP7)."""
+    with Session(engine) as db:
+        first, state = draft(db, world)
+        approved = replace(state, status=domain.APPROVED)
+        orders.save(db, ACTOR, first, approved, "approve", "x")
+        (plant,) = logistics.current_factories(db)
+        second = orders.create(
+            db, ACTOR, plant.factory_id, world["main"], date(2027, 3, 22), state, "x"
+        )
+        orders.save(db, ACTOR, second, approved, "approve", "x")
+        db.commit()
+    linked = replace(approved, lines=(replace(approved.lines[0], po_line=(500, 1)),))
+    holder = Session(engine)
+    assert orders.save(holder, ACTOR, first, linked, "po_link", "x") == "saved"
+    outcome: list[object] = []
+
+    def other() -> None:
+        with Session(engine) as db:
+            try:
+                outcome.append(orders.save(db, ACTOR, second, linked, "po_link", "x"))
+                db.commit()
+            except orders.InvalidValue as exc:
+                outcome.append(exc)
+
+    worker = threading.Thread(target=other)
+    worker.start()
+    time.sleep(0.5)
+    assert worker.is_alive()  # waiting for the lock of PO links
+    holder.commit()
+    holder.close()
+    worker.join(10)
+    assert len(outcome) == 1 and isinstance(outcome[0], orders.InvalidValue)

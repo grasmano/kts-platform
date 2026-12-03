@@ -10,6 +10,7 @@ without it the screen answers 403 and journals the refusal (O09).
 
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,7 @@ from app.catalog import read as catalog_read
 from app.core.audit.journal import Actor
 from app.modules.supply_planner.domain import approval as domain
 from app.modules.supply_planner.domain import orders as order_domain
-from app.modules.supply_planner.models import FactoryVersion, RouteVersion
+from app.modules.supply_planner.models import ContainerTypeVersion, FactoryVersion, RouteVersion
 from app.modules.supply_planner.services import composition, logistics, orders, rules, sku
 from app.modules.supply_planner.services import run as planning_run
 from app.modules.supply_planner.services.versioning import Outcome, current_version
@@ -31,7 +32,26 @@ class Blocked(ValueError):
         self.readiness = readiness
 
 
-def readiness(db: Session, order: orders.Order, today: date) -> domain.Readiness:
+def constraints_of(db: Session, container_type_id: int | None) -> str | None:
+    """The container type's constraints as typed (free text, Q-27); None — none set."""
+    if container_type_id is None:
+        return None
+    found = current_version(db, ContainerTypeVersion, "container_type_id", container_type_id)
+    text = (found.constraints or "").strip() if found is not None else ""
+    return text or None
+
+
+def _meets(quantity: Decimal, moq: Decimal | None, multiple: Decimal | None) -> tuple[bool, bool]:
+    """(not below MOQ, a whole number of multiples); an unknown rule is "no MOQ" or "no
+    multiple" instead (O02)."""
+    meets_moq = moq is None or quantity >= moq
+    meets_multiple = multiple is None or multiple <= 0 or quantity % multiple == 0
+    return meets_moq, meets_multiple
+
+
+def readiness(
+    db: Session, order: orders.Order, today: date, constraints_checked: bool = False
+) -> domain.Readiness:
     warehouse = next((w for w in catalog_read.warehouses(db) if w.id == order.warehouse_id), None)
     stale = planning_run.context(db, today).stale_for(warehouse) if warehouse is not None else True
     states = rules.current(db)
@@ -52,7 +72,9 @@ def readiness(db: Session, order: orders.Order, today: date) -> domain.Readiness
         result = planning_run.current_result(db, line.product, order.warehouse_id)
         row = sku.current(db, line.product)
         rule = sku.order_rule(row, factory)
-        used = list((result.result or {}).get("rules_used", [])) if result is not None else []
+        stored = (result.result or {}) if result is not None else {}
+        used = list(stored.get("rules_used", []))
+        meets_moq, meets_multiple = _meets(line.quantity, rule.moq, rule.multiple)
         facts.append(
             domain.LineFacts(
                 product=line.product,
@@ -70,9 +92,17 @@ def readiness(db: Session, order: orders.Order, today: date) -> domain.Readiness
                 and row.pack_weight_kg > 0,
                 stale=stale,
                 fits=line.product not in too_big,
+                incomplete=tuple(str(x) for x in stored.get("incomplete", [])),
+                meets_moq=meets_moq,
+                meets_multiple=meets_multiple,
             )
         )
-    return domain.readiness(facts, found is not None, found is not None and bool(found.overflow))
+    return domain.readiness(
+        facts,
+        found is not None,
+        found is not None and bool(found.overflow),
+        constraints_of(db, order.state.container_type) is not None and not constraints_checked,
+    )
 
 
 def approve(
@@ -82,6 +112,7 @@ def approve(
     reason: str,
     today: date,
     expected_version: int | None = None,
+    constraints_checked: bool = False,
 ) -> Outcome:
     """Approve the whole draft; refused with every reason while anything blocks (O10)."""
     order = orders.get(db, order_id)
@@ -89,7 +120,7 @@ def approve(
         return "missing"
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("status")
-    found = readiness(db, order, today)
+    found = readiness(db, order, today, constraints_checked)
     if not found.ready:
         raise Blocked(found)
     return orders.save(
@@ -110,23 +141,32 @@ def approve_ready(
     reason: str,
     today: date,
     expected_version: int | None = None,
+    constraints_checked: bool = False,
 ) -> tuple[Outcome, int | None]:
     """One action (D-61): the blocked lines go to a new draft of the same group, the rest is
-    approved. Refused when the order itself is blocked or no line is ready. (outcome, the new
-    draft holding the blocked lines — None when nothing was blocked)."""
+    approved. The order's own conditions — container, overflow, constraints — are judged on the
+    lines that stay: lines that fit once the blocked ones are out are approved (review WP7).
+    Refused when no line is ready or what stays is not ready. (outcome, the new draft holding the
+    blocked lines — None when nothing was blocked)."""
     order = orders.get(db, order_id)
     if order is None:
         return "missing", None
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("status")
-    found = readiness(db, order, today)
+    found = readiness(db, order, today, constraints_checked)
     blocked = set(found.blocked)
     ready = tuple(line for line in order.state.lines if line.product not in blocked)
-    if found.order or not ready:
+    if not ready:
         raise Blocked(found)
     if not blocked:
-        return approve(db, actor, order_id, reason, today, expected_version), None
+        return (
+            approve(db, actor, order_id, reason, today, expected_version, constraints_checked),
+            None,
+        )
     kept = replace(order.state, lines=ready)
+    staying = readiness(db, orders.with_state(order, kept), today, constraints_checked)
+    if not staying.ready:
+        raise Blocked(staying)
     # The draft keeps only what is ready, then it is approved: two versions, both journalled.
     orders.save(db, actor, order_id, kept, "edit", reason, expected_version)
     moved = order_domain.State(
@@ -140,11 +180,7 @@ def approve_ready(
     new_id = orders.create(
         db, actor, order.factory_id, order.warehouse_id, order.order_week, moved, reason
     )
-    after = orders.get(db, order_id)
-    assert after is not None
-    if not readiness(db, after, today).ready:
-        raise Blocked(readiness(db, after, today))
     outcome = orders.save(
-        db, actor, order_id, replace(after.state, status=order_domain.APPROVED), "approve", reason
+        db, actor, order_id, replace(kept, status=order_domain.APPROVED), "approve", reason
     )
     return outcome, new_id

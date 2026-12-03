@@ -21,9 +21,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Final
 
+from app.modules.supply_planner.domain import composition
+
 ZERO: Final = Decimal(0)
 MAX_QUANTITY: Final = Decimal("1000000000")
-MAX_CONTAINERS: Final = 500
+MAX_CONTAINERS: Final = composition.MAX_CONTAINERS
 
 DRAFT: Final = "draft"
 APPROVED: Final = "approved"

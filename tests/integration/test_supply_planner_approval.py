@@ -1,6 +1,7 @@
 """Approval checked on the server line by line (WP7 slice 5; ORD-04, D-49, D-61, O10). World of the
 run tests at 1 March 2027 08:00 (data read 5 minutes before); SKU-1 and SKU-2 packed at 0.5 m³ and
-5 kg, factory MOQ 100 and multiple 24, container "40HC" 60 m³ / 20 000 kg. Current results are
+5 kg, factory MOQ 100 and multiple 24, container "40HC" 60 m³ / 20 000 kg; a line orders 120
+(60 m³ — one full container). Current results are
 written by hand with the flags and rules each case needs."""
 
 from collections.abc import Iterator
@@ -9,7 +10,7 @@ from decimal import Decimal
 from unittest import mock
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Product
@@ -109,7 +110,7 @@ def draft(db: Session, world: dict[str, int], products: list[int]) -> int:
         container,
         route.route_id,
         date(2027, 5, 3),
-        tuple(domain.Line(p, D(48)) for p in products),
+        tuple(domain.Line(p, D(120)) for p in products),
         1,
     )
     return orders.create(db, ACTOR, plant.factory_id, world["main"], date(2027, 3, 8), state, "x")
@@ -174,8 +175,10 @@ def test_stale_data_of_the_warehouse_blocks(engine: Engine, world: dict[str, int
 def test_blocked_lines_go_to_a_new_draft_and_the_rest_is_approved(
     engine: Engine, world: dict[str, int]
 ) -> None:
-    """SKU-1 ready, SKU-2 "ambiguous shipment": one action — SKU-1 approved in this order, SKU-2
-    in a new draft of the same factory, warehouse and week; both journalled."""
+    """SKU-1 ready, SKU-2 "ambiguous shipment"; together 120 m³ overflow the one container, alone
+    SKU-1 fills it: one action — SKU-1 approved in this order, SKU-2 in a new draft of the same
+    factory, warehouse and week; both journalled (the overflow of the whole draft refused it,
+    review WP7)."""
     with Session(engine) as db:
         other = second(db, world)
         results(db, world, {world["product"]: ([], []), other: (["ambiguous_shipment"], [])})
@@ -232,3 +235,68 @@ def test_an_order_without_container_or_with_overflow_is_blocked_whole(
         with pytest.raises(approval.Blocked) as refused:
             approval.approve(db, ACTOR, order_id, "x", TODAY)
     assert refused.value.readiness.order == ("no_container",)
+
+
+def test_quantities_must_keep_moq_and_the_multiple(engine: Engine, world: dict[str, int]) -> None:
+    """MOQ 100, multiple 24: 96 is below MOQ, 110 not a whole number of multiples — both blocked;
+    120 ready (O02)."""
+    with Session(engine) as db:
+        results(db, world, {world["product"]: ([], [])})
+        order_id = draft(db, world, [world["product"]])
+        order = orders.get(db, order_id)
+        assert order is not None
+        for quantity, reason in ((96, "below_moq"), (110, "not_multiple")):
+            state = domain.State(
+                domain.DRAFT,
+                order.state.container_type,
+                order.state.route,
+                order.state.eta,
+                (domain.Line(world["product"], D(quantity)),),
+                1,
+            )
+            assert approval.readiness(db, orders.with_state(order, state), TODAY).lines == {
+                world["product"]: (reason,)
+            }
+
+
+def test_an_incomplete_calculation_blocks_and_a_price_assumption_does_not(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """The result could not set the reserve ("no_reserve", D-70): blocked. Its only assumption is
+    the currency of Erply's price — it prices the order, never blocks it (D-49 p. 4)."""
+    with Session(engine) as db:
+        results(db, world, {world["product"]: ([], ["erply_price_currency"])})
+        db.execute(
+            update(PlanningResult).values(
+                result={"rules_used": ["erply_price_currency"], "incomplete": ["no_reserve"]}
+            )
+        )
+        order_id = draft(db, world, [world["product"]])
+        found = approval.readiness(db, orders.get(db, order_id), TODAY)  # type: ignore[arg-type]
+    assert found.lines == {world["product"]: ("incomplete:no_reserve",)}
+
+
+def test_container_constraints_must_be_confirmed_as_checked(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """The container type says "at most two coils" — free text the program cannot check: approval
+    is refused until the approver confirms it was checked."""
+    with Session(engine) as db:
+        results(db, world, {world["product"]: ([], [])})
+        order_id = draft(db, world, [world["product"]])
+        order = orders.get(db, order_id)
+        assert order is not None and order.state.container_type is not None
+        reference.save_container_type(
+            db,
+            ACTOR,
+            order.state.container_type,
+            reference.ContainerValues("40HC", D(60), D(20000), "at most two coils", True),
+            MANUAL,
+            "x",
+        )
+        with pytest.raises(approval.Blocked) as refused:
+            approval.approve(db, ACTOR, order_id, "x", TODAY)
+        assert refused.value.readiness.order == ("constraints_unchecked",)
+        assert (
+            approval.approve(db, ACTOR, order_id, "x", TODAY, constraints_checked=True) == "saved"
+        )

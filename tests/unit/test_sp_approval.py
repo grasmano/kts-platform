@@ -64,3 +64,22 @@ def test_the_order_needs_a_container_and_no_overflow() -> None:
     assert found.order == ("no_container", "overflow") and found.blocked == (2,)
     assert not found.ready
     assert readiness([READY], True, False).ready
+
+
+def test_moq_multiple_incomplete_and_price_rules() -> None:
+    blocked = replace(
+        READY,
+        assumptions=("erply_price_currency", "freight_basis", "holding_rate", "eta"),
+        incomplete=("no_reserve",),
+        meets_moq=False,
+        meets_multiple=False,
+    )
+    assert line_reasons(blocked) == (
+        "assumption:eta",
+        "incomplete:no_reserve",
+        "below_moq",
+        "not_multiple",
+    )
+    assert readiness([READY], True, False, constraints_unchecked=True).order == (
+        "constraints_unchecked",
+    )

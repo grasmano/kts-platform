@@ -24,6 +24,8 @@ from typing import Final
 ZERO: Final = Decimal(0)
 HUNDRED: Final = Decimal(100)
 ONE: Final = Decimal(1)
+# No layout opens more containers: a larger quantity is overflow, never unbounded work (review WP7).
+MAX_CONTAINERS: Final = 500
 
 
 @dataclass(frozen=True)
@@ -106,11 +108,13 @@ def _container(parts: list[Part], items: dict[int, Item], spec: Spec) -> Contain
 
 
 def compose(items: Sequence[Item], spec: Spec, count: int | None = None) -> Layout:
-    """Lay the items into ``count`` containers (None — as many as needed: no overflow)."""
+    """Lay the items into ``count`` containers (None — as many as needed up to
+    ``MAX_CONTAINERS``; what does not fit even then is overflow)."""
     if not (_known(spec.volume) and _known(spec.weight)):
         raise ValueError("container")
     if count is not None and count < 0:
         raise ValueError("count")
+    limit = MAX_CONTAINERS if count is None else min(count, MAX_CONTAINERS)
     by_product = {item.product: item for item in items}
     no_data = tuple(
         sorted(i.product for i in items if not (_known(i.unit_volume) and _known(i.unit_weight)))
@@ -138,7 +142,7 @@ def compose(items: Sequence[Item], spec: Spec, count: int | None = None) -> Layo
                 _fits(spec.volume - used[-1][0], spec.weight - used[-1][1], item, step) <= 0
                 and not _fits_whole(left, used[-1], spec, item)
             ):
-                if count is not None and len(loads) >= count:
+                if len(loads) >= limit:
                     overflow.append(Part(item.product, left))
                     break
                 loads.append([])
@@ -165,7 +169,8 @@ def _fits_whole(quantity: Decimal, used: tuple[Decimal, Decimal], spec: Spec, it
 
 
 def needed_containers(items: Sequence[Item], spec: Spec) -> int:
-    """How many containers lay every placeable item with no overflow."""
+    """How many containers lay every placeable item with no overflow — at most
+    ``MAX_CONTAINERS``: beyond it the layout shows the overflow."""
     return len(compose(items, spec).containers)
 
 
