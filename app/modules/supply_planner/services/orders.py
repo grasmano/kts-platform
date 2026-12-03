@@ -163,6 +163,30 @@ def _check_references(db: Session, factory_id: int, warehouse_id: int, state: do
         raise InvalidValue("product")
 
 
+def _check_po_links(db: Session, order_id: int, before: domain.State, after: domain.State) -> None:
+    """A PO line is linked to one order line only: one receipt never stands for two lines."""
+    old = {line.po_line for line in before.lines if line.po_line is not None}
+    for line in after.lines:
+        if line.po_line is None or line.po_line in old:
+            continue
+        taken = db.execute(
+            select(SupplyOrderLine.id)
+            .join(SupplyOrderVersion, SupplyOrderVersion.id == SupplyOrderLine.version_id)
+            .where(
+                SupplyOrderVersion.valid_to.is_(None),
+                SupplyOrderVersion.order_id != order_id,
+                SupplyOrderVersion.status != domain.CANCELLED,
+                SupplyOrderLine.po_document_id == line.po_line[0],
+                SupplyOrderLine.po_stable_row_id == line.po_line[1],
+            )
+        ).first()
+        if taken is not None:
+            raise InvalidValue("po_line_taken")
+    links = [line.po_line for line in after.lines if line.po_line is not None]
+    if len(set(links)) != len(links):
+        raise InvalidValue("po_line_taken")
+
+
 def _store(
     db: Session,
     actor: Actor,
@@ -293,6 +317,7 @@ def save(
     except domain.Refused as exc:
         raise InvalidValue(str(exc.args[0])) from None
     _check_references(db, order.factory_id, order.warehouse_id, state)
+    _check_po_links(db, order.id, before, state)
     current.valid_to = utc_now()
     db.flush()
     _store(db, actor, order, state, action, text, created=False)

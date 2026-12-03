@@ -46,6 +46,7 @@ def navigation(auth: AuthContext) -> list[tuple[str, str]]:
     """The module's screens this user may open: (path, text key)."""
     links = [(TABLE_PATH, "supply_planner.ui.nav.table")]
     links.append((DATA_QUALITY_PATH, "supply_planner.ui.nav.data_quality"))
+    links.append(("/supply-planner/orders", "supply_planner.ui.nav.orders"))
     if auth.has(SUPPLY_PLANNER_EDIT):
         links.append(("/supply-planner/plans", "supply_planner.ui.nav.plans"))
     if auth.has(SUPPLY_PLANNER_ADMIN):

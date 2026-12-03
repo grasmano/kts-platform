@@ -41,6 +41,7 @@ from app.modules.logistics_audit.web import page as logistics_audit_page
 from app.modules.supply_planner.web import card as supply_planner_card
 from app.modules.supply_planner.web import data_quality as supply_planner_data_quality
 from app.modules.supply_planner.web import logistics as supply_planner_logistics
+from app.modules.supply_planner.web import orders as supply_planner_orders
 from app.modules.supply_planner.web import planning as supply_planner_planning
 from app.modules.supply_planner.web import plans as supply_planner_plans
 from app.modules.supply_planner.web import rates as supply_planner_rates
@@ -175,6 +176,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(supply_planner_planning.router)
     app.include_router(supply_planner_rules.router)
     app.include_router(supply_planner_card.router)
+    app.include_router(supply_planner_orders.router)
     app.mount(
         logistics_audit_page.STATIC_PATH,
         logistics_audit_page.static_files(),

@@ -23,7 +23,12 @@
     черновика; D-71; тесты `tests/unit/test_sp_approval.py`,
     `tests/integration/test_supply_planner_approval.py` — O10). Право `approve` и 403 (O09) — в
     срезе 6 на экране.
-  - Следующий — срез 6 (экраны, ETA, связь с PO, поступления).
+  - ✅ Срез 6 (утверждённый заказ — поступление до связи с PO, `services/orders.incoming`;
+    экраны `web/orders.py`, `sp_orders.html`, `sp_order.html`, ссылка «Заказы» в навигации;
+    единственность связи со строкой PO в сервисе; D-71; тесты
+    `tests/integration/test_supply_planner_order_receipts.py` (O07, T16),
+    `tests/integration/test_supply_planner_order_screens.py` (O04, O06, O07, O09, O10)).
+  - Следующий — срез 7 (экспорт XLSX).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
