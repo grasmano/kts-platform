@@ -22,6 +22,7 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from app.catalog import read as catalog_read
+from app.core.audit import journal
 from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import (
     SUPPLY_PLANNER_APPROVE,
@@ -29,6 +30,7 @@ from app.core.auth.permissions import (
     SUPPLY_PLANNER_FINANCIALS,
     SUPPLY_PLANNER_VIEW,
 )
+from app.core.errors import request_language
 from app.core.web.forms import FormModel, TrimmedReason
 from app.integrations.erply import read as erply_read
 from app.modules.supply_planner.domain import orders as domain
@@ -38,16 +40,19 @@ from app.modules.supply_planner.services import (
     drafts,
     logistics,
     order_cost,
+    order_export,
     orders,
     reference,
     sku,
     submission,
 )
 from app.modules.supply_planner.services import run as planning_run
+from app.modules.supply_planner.services.versioning import MODULE
 from app.modules.supply_planner.web.planning import navigation
 from app.modules.supply_planner.web.reference import business_today, render
 
 ORDERS_PATH: Final = "/supply-planner/orders"
+XLSX: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 STATUS_ACTIONS: Final = {
     domain.DRAFT: "reopen",
     domain.ORDERED: "order",
@@ -236,6 +241,37 @@ def order_page(
 @router.get("/{order_id}")
 def order_view(request: Request, db: DB, auth: Viewer, order_id: Id) -> Response:
     return order_page(request, db, auth, order_id)
+
+
+@router.get("/{order_id}/export.xlsx")
+def export(request: Request, db: DB, auth: Viewer, order_id: Id) -> Response:
+    """The approved order as XLSX for the PO typed into Erply by hand (ORD-07, O08); money and
+    freight only with ``financials``. Journalled apart: a GET writes nothing of its own."""
+    order = orders.get(db, order_id)
+    if order is None:
+        return render(request, "sp_card_missing.html", 404, db=db, nav=navigation(auth))
+    financials = auth.has(SUPPLY_PLANNER_FINANCIALS)
+    try:
+        found = order_export.export(db, order, financials, request_language(request))
+    except order_export.NotExportable:
+        return order_page(
+            request, db, auth, order_id, 409, error="supply_planner.ui.order.not_exportable"
+        )
+    journal.write_separately(
+        request.app.state.sessions,
+        auth.actor(request),
+        module=MODULE,
+        action="supply_planner.order_exported",
+        outcome="success",
+        object_type="supply_order",
+        object_id=order.id,
+        details={"number": order.number, "status": order.state.status, "financials": financials},
+    )
+    return Response(
+        found.content,
+        media_type=XLSX,
+        headers={"Content-Disposition": f'attachment; filename="{found.filename}"'},
+    )
 
 
 def _recalculate(db: Session, order_id: int) -> None:

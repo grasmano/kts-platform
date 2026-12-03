@@ -55,6 +55,7 @@ DETAIL_KEYS: Final[dict[str, tuple[str, ...]]] = {
         "reason",
         "created",
     ),
+    "supply_planner.order_exported": ("number", "status", "financials"),
 }
 
 

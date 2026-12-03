@@ -648,5 +648,21 @@
   "ui.order.invalid.action": "Unknown action.",
   "ui.order.invalid.order_week": "The order week must start on a Monday.",
   "ui.order.invalid.factory": "Factory not found.",
-  "ui.order.invalid.warehouse": "Warehouse not found."
+  "ui.order.invalid.warehouse": "Warehouse not found.",
+  "ui.export.number": "Order number",
+  "ui.export.erply_id": "Erply product ID",
+  "ui.export.code": "Code",
+  "ui.export.name": "Name",
+  "ui.export.quantity": "Quantity",
+  "ui.export.warehouse": "Warehouse",
+  "ui.export.eta": "ETA",
+  "ui.export.assumptions": "Assumptions",
+  "ui.export.price": "Price",
+  "ui.export.currency": "Currency",
+  "ui.export.cost": "Estimated cost",
+  "ui.export.freight": "Freight of the line",
+  "ui.export.freight_currency": "Freight currency",
+  "ui.export.freight_total": "Freight of the order",
+  "ui.order.export": "Export XLSX",
+  "ui.order.not_exportable": "Only an approved order is exported."
 }

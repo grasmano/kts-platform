@@ -648,5 +648,21 @@
   "ui.order.invalid.action": "Неизвестное действие.",
   "ui.order.invalid.order_week": "Неделя заказа должна начинаться с понедельника.",
   "ui.order.invalid.factory": "Завод не найден.",
-  "ui.order.invalid.warehouse": "Склад не найден."
+  "ui.order.invalid.warehouse": "Склад не найден.",
+  "ui.export.number": "Номер заказа",
+  "ui.export.erply_id": "ID товара Erply",
+  "ui.export.code": "Код",
+  "ui.export.name": "Наименование",
+  "ui.export.quantity": "Количество",
+  "ui.export.warehouse": "Склад",
+  "ui.export.eta": "ETA",
+  "ui.export.assumptions": "Допущения",
+  "ui.export.price": "Цена",
+  "ui.export.currency": "Валюта",
+  "ui.export.cost": "Ориентировочная стоимость",
+  "ui.export.freight": "Перевозка по строке",
+  "ui.export.freight_currency": "Валюта перевозки",
+  "ui.export.freight_total": "Перевозка по заказу",
+  "ui.order.export": "Выгрузить XLSX",
+  "ui.order.not_exportable": "Выгружается только утверждённый заказ."
 }

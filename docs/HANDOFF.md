@@ -28,7 +28,9 @@
     единственность связи со строкой PO в сервисе; D-71; тесты
     `tests/integration/test_supply_planner_order_receipts.py` (O07, T16),
     `tests/integration/test_supply_planner_order_screens.py` (O04, O06, O07, O09, O10)).
-  - Следующий — срез 7 (экспорт XLSX).
+  - ✅ Срез 7 (выгрузка XLSX: `services/order_export.py`, маршрут `…/export.xlsx`; D-71; тесты
+    `tests/integration/test_supply_planner_order_export.py` — O08).
+  - Следующий — срез 8 (сравнение вариантов черновика, 5 ч).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
