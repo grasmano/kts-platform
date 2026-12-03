@@ -101,6 +101,7 @@ def state_of(db: Session, version: SupplyOrderVersion) -> domain.State:
         version.route_id,
         version.eta,
         _lines(db, version.id),
+        version.container_count,
     )
 
 
@@ -178,6 +179,7 @@ def _store(
         container_type_id=state.container_type,
         route_id=state.route,
         eta=state.eta,
+        container_count=state.containers,
         origin=MANUAL.kind,
         reason=reason,
         valid_from=now,

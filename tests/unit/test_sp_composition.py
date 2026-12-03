@@ -1,0 +1,98 @@
+"""Basic composition of containers (WP7 slice 3; ORD-03, D-36; O03, T21, T22). Container of the
+examples: 60 m³ and 20 000 kg. Every expected layout is worked out by hand in the docstring."""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.modules.supply_planner.domain.composition import (
+    Item,
+    Part,
+    Spec,
+    compose,
+    needed_containers,
+)
+
+D = Decimal
+SPEC = Spec(D(60), D(20000))
+
+
+def test_lines_go_by_urgency_then_cover() -> None:
+    """Risk weeks: product 2 on 8 March, product 1 on 15 March, product 3 none; product 4 also 8
+    March but 1 week of cover against 2 for product 2. Order: 4, 2, 1, 3."""
+    items = [
+        Item(1, D(10), D(1), D(1), None, date(2027, 3, 15)),
+        Item(2, D(10), D(1), D(1), None, date(2027, 3, 8), D(2)),
+        Item(3, D(10), D(1), D(1), None, None),
+        Item(4, D(10), D(1), D(1), None, date(2027, 3, 8), D(1)),
+    ]
+    (only,) = compose(items, SPEC).containers
+    assert [p.product for p in only.parts] == [4, 2, 1, 3]
+    assert (only.volume, only.volume_pct, only.volume_left) == (D(40), D(40) * 100 / 60, D(20))
+
+
+def test_volume_is_never_exceeded_and_a_line_is_split_by_its_multiple() -> None:
+    """T21. 0.5 m³ a unit, 5 kg; 150 units in multiples of 24. One container holds 120 units by
+    volume (60 / 0.5) — 5 multiples of 24 = 120 exactly; the other 30 — 1 multiple (24) plus the
+    remainder 6 — go to the second container: 15 m³, 25 %."""
+    layout = compose([Item(1, D(150), D("0.5"), D(5), D(24))], SPEC)
+    first, second = layout.containers
+    assert first.parts == (Part(1, D(120)),) and first.volume == D(60)
+    assert second.parts == (Part(1, D(30)),) and second.volume_pct == D(25)
+    assert all(c.volume <= SPEC.volume and c.weight <= SPEC.weight for c in layout.containers)
+
+
+def test_weight_is_never_exceeded() -> None:
+    """T22. 0.01 m³ but 250 kg a unit, 100 units, multiple 10: by weight 20 000 / 250 = 80 units
+    a container (by volume 6 000) — 80 in the first (100 % by weight, 0.8 m³), 20 in the second."""
+    first, second = compose([Item(1, D(100), D("0.01"), D(250), D(10))], SPEC).containers
+    assert (first.parts, first.weight, first.weight_pct) == ((Part(1, D(80)),), D(20000), D(100))
+    assert second.parts == (Part(1, D(20)),) and second.weight == D(5000)
+
+
+def test_the_overflow_is_shown_not_decided() -> None:
+    """One container allowed; 150 units of 0.5 m³: 120 fit, 30 overflow — the user chooses
+    another container or moving it to the next window."""
+    layout = compose([Item(1, D(150), D("0.5"), D(5), D(24))], SPEC, count=1)
+    assert len(layout.containers) == 1 and layout.overflow == (Part(1, D(30)),)
+    assert needed_containers([Item(1, D(150), D("0.5"), D(5), D(24))], SPEC) == 2
+
+
+def test_lines_follow_one_another_into_the_next_container() -> None:
+    """Product 1 (urgent): 100 units of 0.5 m³ — 50 m³. Product 2: 40 units of 0.5 m³, multiple
+    10: 10 m³ left = 20 units in the first container, 20 in the second."""
+    first, second = compose(
+        [
+            Item(1, D(100), D("0.5"), D(1), None, date(2027, 3, 8)),
+            Item(2, D(40), D("0.5"), D(1), D(10), date(2027, 3, 15)),
+        ],
+        SPEC,
+    ).containers
+    assert first.parts == (Part(1, D(100)), Part(2, D(20))) and first.volume_left == 0
+    assert second.parts == (Part(2, D(20)),)
+
+
+def test_missing_or_zero_package_data_is_no_data() -> None:
+    layout = compose(
+        [
+            Item(1, D(10), None, D(1), None),
+            Item(2, D(10), D(0), D(1), None),
+            Item(3, D(10), D(1), D(-1), None),
+            Item(4, D(10), D(1), D(1), None),
+        ],
+        SPEC,
+    )
+    assert layout.no_data == (1, 2, 3)
+    assert [p.product for c in layout.containers for p in c.parts] == [4]
+
+
+def test_a_multiple_larger_than_a_container_never_fits() -> None:
+    """Multiple 100 of 1 m³ — 100 m³ against 60: never fits, named; nothing loops."""
+    layout = compose([Item(1, D(200), D(1), D(1), D(100))], SPEC)
+    assert layout.too_big == (1,) and layout.containers == ()
+
+
+def test_no_container_data_refuses() -> None:
+    with pytest.raises(ValueError):
+        compose([Item(1, D(1), D(1), D(1), None)], Spec(D(0), D(100)))

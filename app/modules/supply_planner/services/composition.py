@@ -1,0 +1,170 @@
+"""The containers of an order (WP7 slice 3; ORD-03, D-36, O03): its lines laid by the pure
+``domain.composition``, and the two explicit answers to an overflow — another container, or the
+rest moved to the draft of the next order window.
+
+A line's unit volume and weight are the product's package (Q-27: the package of one unit), its
+split step the effective multiple (product, else factory); its urgency the week of risk and the
+cover of the result it came from. Without a container type, or one without volume or payload,
+there is no layout: "no data", nothing substituted.
+"""
+
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
+from typing import Final
+
+from sqlalchemy.orm import Session
+
+from app.core.audit.journal import Actor
+from app.modules.supply_planner.domain import composition as domain
+from app.modules.supply_planner.domain import orders as order_domain
+from app.modules.supply_planner.models import ContainerTypeVersion, FactoryVersion, PlanningResult
+from app.modules.supply_planner.services import orders, sku
+from app.modules.supply_planner.services.versioning import Outcome, current_version
+
+ZERO: Final = Decimal(0)
+
+
+def spec_of(db: Session, container_type_id: int | None) -> domain.Spec | None:
+    if container_type_id is None:
+        return None
+    found = current_version(db, ContainerTypeVersion, "container_type_id", container_type_id)
+    if found is None or not found.active or found.volume_m3 <= 0 or found.max_weight_kg <= 0:
+        return None
+    return domain.Spec(found.volume_m3, found.max_weight_kg)
+
+
+def items_of(db: Session, factory_id: int, lines: Sequence[order_domain.Line]) -> list[domain.Item]:
+    factory = current_version(db, FactoryVersion, "factory_id", factory_id)
+    found: list[domain.Item] = []
+    for line in lines:
+        row = sku.current(db, line.product)
+        rule = sku.order_rule(row, factory)
+        result = db.get(PlanningResult, line.result_id) if line.result_id is not None else None
+        cover = (result.result or {}).get("cover_weeks") if result is not None else None
+        found.append(
+            domain.Item(
+                line.product,
+                line.quantity,
+                row.pack_volume_m3 if row is not None else None,
+                row.pack_weight_kg if row is not None else None,
+                rule.multiple,
+                result.risk_week if result is not None else None,
+                Decimal(str(cover)) if cover is not None else None,
+            )
+        )
+    return found
+
+
+def layout(db: Session, order: orders.Order) -> domain.Layout | None:
+    """The order's lines in its containers; None — no container type with volume and payload."""
+    spec = spec_of(db, order.state.container_type)
+    if spec is None:
+        return None
+    return domain.compose(
+        items_of(db, order.factory_id, order.state.lines), spec, order.state.containers
+    )
+
+
+def needed(db: Session, factory_id: int, state: order_domain.State) -> int | None:
+    """How many containers the lines need with no overflow; None — no layout possible."""
+    spec = spec_of(db, state.container_type)
+    if spec is None:
+        return None
+    count = domain.needed_containers(items_of(db, factory_id, state.lines), spec)
+    return count or None
+
+
+def add_container(
+    db: Session, actor: Actor, order_id: int, reason: str, expected_version: int | None = None
+) -> Outcome:
+    """The overflow answered with one more container."""
+    order = orders.get(db, order_id)
+    if order is None:
+        return "missing"
+    count = (order.state.containers or 0) + 1
+    return orders.save(
+        db,
+        actor,
+        order_id,
+        replace(order.state, containers=count),
+        "edit",
+        reason,
+        expected_version,
+    )
+
+
+def move_overflow(
+    db: Session, actor: Actor, order_id: int, reason: str, expected_version: int | None = None
+) -> tuple[Outcome, int | None]:
+    """The overflow answered by moving it to the next order window: the lines of this draft give
+    up what does not fit, the draft of the same factory and warehouse for the next week takes it
+    (made if there is none). (outcome, the order that took it)."""
+    order = orders.get(db, order_id)
+    if order is None:
+        return "missing", None
+    if order.state.status != order_domain.DRAFT:
+        raise orders.InvalidValue("not_editable")
+    found = layout(db, order)
+    if found is None or not found.overflow:
+        return "unchanged", None
+    moved = {part.product: part.quantity for part in found.overflow}
+    kept = tuple(
+        replace(line, quantity=line.quantity - moved.get(line.product, ZERO))
+        for line in order.state.lines
+        if line.quantity - moved.get(line.product, ZERO) > 0
+    )
+    outcome = orders.save(
+        db,
+        actor,
+        order_id,
+        replace(order.state, lines=kept),
+        "edit",
+        reason,
+        expected_version,
+    )
+    week = order.order_week + timedelta(weeks=1)
+    target = next(
+        (
+            o
+            for o in (orders.get(db, x.id) for x, _v in orders.orders_of(db, [order_domain.DRAFT]))
+            if o is not None
+            and (o.factory_id, o.warehouse_id, o.order_week)
+            == (order.factory_id, order.warehouse_id, week)
+        ),
+        None,
+    )
+    taken = {line.product: line for line in order.state.lines}
+    if target is None:
+        lines = tuple(
+            order_domain.Line(product, quantity, result_id=taken[product].result_id)
+            for product, quantity in sorted(moved.items())
+        )
+        state = order_domain.State(
+            order_domain.DRAFT,
+            order.state.container_type,
+            order.state.route,
+            order.state.eta + timedelta(weeks=1) if order.state.eta else None,
+            lines,
+        )
+        state = replace(state, containers=needed(db, order.factory_id, state))
+        new_id = orders.create(db, actor, order.factory_id, order.warehouse_id, week, state, reason)
+        return outcome, new_id
+    merged = {line.product: line for line in target.state.lines}
+    for product, quantity in moved.items():
+        if product in merged:
+            merged[product] = replace(merged[product], quantity=merged[product].quantity + quantity)
+        else:
+            merged[product] = order_domain.Line(
+                product, quantity, result_id=taken[product].result_id
+            )
+    orders.save(
+        db,
+        actor,
+        target.id,
+        replace(target.state, lines=tuple(merged[p] for p in sorted(merged))),
+        "edit",
+        reason,
+    )
+    return outcome, target.id

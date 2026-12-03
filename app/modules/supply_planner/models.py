@@ -786,6 +786,7 @@ class SupplyOrderVersion(_Version, Base):
         BigInteger, ForeignKey(f"{SCHEMA}.route.id"), nullable=True
     )
     eta: Mapped[date | None] = mapped_column(Date, nullable=True)
+    container_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class SupplyOrderLine(Base):

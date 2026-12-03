@@ -16,7 +16,7 @@ suggestion the planner applies by an explicit action.
 import hashlib
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -30,7 +30,7 @@ from app.modules.supply_planner.domain import calendar as cal
 from app.modules.supply_planner.domain import orders as domain
 from app.modules.supply_planner.domain.demand import week_of
 from app.modules.supply_planner.models import PlanningResult, RouteVersion
-from app.modules.supply_planner.services import logistics, orders, reference, sku
+from app.modules.supply_planner.services import composition, logistics, orders, reference, sku
 from app.modules.supply_planner.services import run as planning_run
 
 ZERO: Final = Decimal(0)
@@ -185,6 +185,8 @@ def build(db: Session, actor: Actor, reason: str) -> Built:
             _eta(db, factory, warehouse, first_deadline),
             tuple(_line(r) for r in results),
         )
+        # As many containers as the lines need: an overflow later is answered explicitly.
+        state = replace(state, containers=composition.needed(db, factory, state))
         created.append(orders.create(db, actor, factory, warehouse, week, state, reason))
     return Built(tuple(created), tuple(sorted(kept)), tuple(skipped))
 

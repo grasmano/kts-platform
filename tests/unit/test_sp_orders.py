@@ -128,3 +128,13 @@ def test_the_rounding_is_what_moq_and_the_multiple_added() -> None:
     """Needed 100, multiple 24: 120 ordered — 20 added; no need known — no rounding."""
     assert Line(7, D(120), D(100), D(120)).rounding == D(20)
     assert Line(7, D(120)).rounding is None
+
+
+def test_the_number_of_containers_is_positive_and_changes_only_in_a_draft() -> None:
+    assert check_change(DRAFT_STATE, replace(DRAFT_STATE, containers=2))
+    for bad in (0, -1, 501):
+        with pytest.raises(Refused, match="containers"):
+            check_change(DRAFT_STATE, replace(DRAFT_STATE, containers=bad))
+    approved = moved(DRAFT_STATE, APPROVED)
+    with pytest.raises(Refused, match="not_editable"):
+        check_change(approved, replace(approved, containers=2))

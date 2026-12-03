@@ -6,8 +6,9 @@ action ("reopen", with a reason): a run never changes it (ORD-05).
 
 What a new version may change depends on the status it leaves and the one it reaches:
 
-- lines (products and quantities), the container type and the route — only from a draft to a
-  draft: an approved order is changed only through a reopened draft and a new approval;
+- lines (products and quantities), the container type, the number of containers and the route —
+  only from a draft to a draft: an approved order is changed only through a reopened draft and
+  a new approval;
 - the link of a line to a line of an Erply PO — while approved or ordered (the PO exists);
 - the ETA — until the goods are received (its history is the versions, ORD-06);
 - the status — only along the moves above; approving changes nothing else, so what is approved is
@@ -22,6 +23,7 @@ from typing import Final
 
 ZERO: Final = Decimal(0)
 MAX_QUANTITY: Final = Decimal("1000000000")
+MAX_CONTAINERS: Final = 500
 
 DRAFT: Final = "draft"
 APPROVED: Final = "approved"
@@ -70,6 +72,7 @@ class State:
     route: int | None
     eta: date | None
     lines: tuple[Line, ...]
+    containers: int | None = None  # how many containers the lines are laid into (ORD-03)
 
 
 class Refused(ValueError):
@@ -79,6 +82,7 @@ class Refused(ValueError):
 def _content(state: State) -> tuple[object, ...]:
     return (
         state.container_type,
+        state.containers,
         state.route,
         tuple(replace(line, po_line=None) for line in state.lines),
     )
@@ -99,6 +103,8 @@ def check_change(before: State | None, after: State) -> bool:
     if after.status not in STATUSES:
         raise Refused("status")
     check_lines(after.lines)
+    if after.containers is not None and not 0 < after.containers <= MAX_CONTAINERS:
+        raise Refused("containers")
     if before is None:
         if after.status != DRAFT:
             raise Refused("status")

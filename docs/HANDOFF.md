@@ -11,7 +11,11 @@
     `tests/unit/test_sp_orders.py`, `tests/integration/test_supply_planner_orders.py`).
   - ✅ Срез 2 (черновики из рекомендаций и отклонения: `services/drafts.py`; D-71; тесты
     `tests/integration/test_supply_planner_drafts.py` — O01, O02, O05).
-  - Следующий — срез 3 (компоновка контейнеров).
+  - ✅ Срез 3 (компоновка: `domain/composition.py`, `services/composition.py`, число контейнеров в
+    версии — миграция 0027, «ещё контейнер» и «перенос в следующее окно»; D-71; тесты
+    `tests/unit/test_sp_composition.py`, `tests/integration/test_supply_planner_composition.py` —
+    O03, T21, T22).
+  - Следующий — срез 4 (стоимость перевозки заказа).
 - **Было: Gate 3 закрыт 03.12.2026 (тег `gate-3-supply-calc`).**
   Ход ревью WP6 (всё на Astra high, «да» владельца на Astra для ревью WP6 и всех его проверок дано
   02.12.2026):
