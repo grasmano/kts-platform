@@ -509,6 +509,21 @@ def product_inputs(db: Session, product: catalog_read.ProductFacts, as_of: date)
                 rows[(found.document_id, found.stable_row_id)] = found
     shipments = erply_read.shipping_rows(db, product.external_id, {ref[0] for ref in rows})
     shipments = [s for s in shipments if (s.document_id, s.stable_row_id) not in rows]
+    # A shipping line with an active manual allocation stays an input even when the
+    # synchronisation left it no base document with a reserve: its allocation is then a conflict
+    # the card shows and removes, never an active version nobody sees (review WP6 verify 5).
+    manual = manual_allocations(db)
+    found_refs = {(s.document_id, s.stable_row_id) for s in shipments}
+    for ref in sorted(manual):
+        if ref in found_refs or ref in rows:
+            continue
+        line = erply_read.sales_row(db, *ref)
+        if (
+            line is not None
+            and not line.reserve_goods
+            and line.product_external_id == product.external_id
+        ):
+            shipments.append(line)
     return Inputs(
         [
             domain.Need(n.confirmed_need_id, product.id, n.warehouse_id, n.week, n.quantity)
@@ -543,7 +558,7 @@ def product_inputs(db: Session, product: catalog_read.ProductFacts, as_of: date)
             )
             for s in shipments
         ],
-        {f"{d}:{r}": parts for (d, r), parts in manual_allocations(db).items()},
+        {f"{d}:{r}": parts for (d, r), parts in manual.items()},
     )
 
 

@@ -889,3 +889,53 @@ def test_removing_one_allocation_is_saved_even_when_it_makes_a_later_one_a_confl
     assert "allocation_conflict" in current_flags(engine, world)
     with Session(engine) as db:
         assert needs.manual_allocations(db) == {(31, 1): [((11, 1), D(10))]}
+
+
+# --- the narrow check of the verify-4 fixes (docs/reviews/2026-12-03-wp6-verify-5.md) ----------
+
+
+def test_a_shipment_left_without_any_reserving_base_is_shown_and_removed_on_the_card(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    card: str,
+) -> None:
+    """The synchronisation makes order 99 — no reserving line — the only base of 31/1. The
+    shipment is still read for its active allocation (it fell out of the inputs, the saved 10 on
+    A stayed active, unseen): no candidate, so 10 on A is a conflict touching A; A's pair is
+    marked, its card shows the button; removed — no mark, no active allocation."""
+    saved_on_a(engine, world)
+    with Session(engine) as db:
+        db.execute(update(SalesLine).where(SalesLine.document_id == 31).values(base_documents=[99]))
+        db.commit()
+    planning_run.run_all(factory, "test", NOW)
+    assert "allocation_conflict" in current_flags(engine, world)
+    sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
+    page = client.get(card).text
+    assert f'action="{card}/allocations/off"' in page and "распределение не применимо" in page
+    with mock.patch.object(planning_run, "utc_now", return_value=NOW + timedelta(minutes=1)):
+        removed = post_form(
+            client,
+            card,
+            f"{card}/allocations/off",
+            form(document_id="31", stable_row_id="1"),
+        )
+    assert removed.status_code == 200
+    assert not {"calc_error", "allocation_conflict"} & set(current_flags(engine, world))
+    with Session(engine) as db:
+        assert needs.manual_allocations(db) == {}
+
+
+def test_removing_with_parts_is_refused_and_keeps_the_allocation(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Removing stores no parts: a removal that names 10 on A is refused, the saved 10 on A stays
+    active, still one version."""
+    saved_on_a(engine, world)
+    with Session(engine) as db:
+        with pytest.raises(needs.InvalidValue):
+            needs.allocate(db, ACTOR, 31, 1, [((10, 1), D(10))], False, MANUAL, "x")
+        assert needs.manual_allocations(db) == {(31, 1): [((10, 1), D(10))]}
+        assert len(db.scalars(select(AllocationVersion)).all()) == 1
