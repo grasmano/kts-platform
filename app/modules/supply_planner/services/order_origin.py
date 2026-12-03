@@ -4,12 +4,13 @@ confirmed by KTS or no data — and the business rules of the line's calculation
 assumptions. Read as they are now, beside the line."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Final
 
 from sqlalchemy.orm import Session
 
 from app.modules.supply_planner.models import FactoryVersion, RouteVersion, SkuVersion
-from app.modules.supply_planner.services import orders, rules, sku
+from app.modules.supply_planner.services import logistics, orders, rules, sku
 from app.modules.supply_planner.services import run as planning_run
 from app.modules.supply_planner.services.versioning import current_version
 
@@ -23,6 +24,8 @@ class LineOrigin:
     lead_time: str
     package: str
     assumptions: tuple[str, ...]  # rule codes of the line's calculation still assumptions
+    moq_value: Decimal | None = None  # the values themselves (ORD-02)
+    multiple_value: Decimal | None = None
 
 
 def origins(db: Session, order: orders.Order) -> dict[int, LineOrigin]:
@@ -32,7 +35,12 @@ def origins(db: Session, order: orders.Order) -> dict[int, LineOrigin]:
         if order.state.route is not None
         else None
     )
-    lead = route.origin if route is not None else NO_DATA
+    # A route whose stage has no days gives no lead time: "no data", whatever its class.
+    lead = (
+        route.origin
+        if route is not None and not logistics.lead_time_of(route).missing()
+        else NO_DATA
+    )
     states = rules.current(db)
     found: dict[int, LineOrigin] = {}
     for line in order.state.lines:
@@ -53,5 +61,7 @@ def origins(db: Session, order: orders.Order) -> dict[int, LineOrigin]:
             if row is not None and row.pack_volume_m3 is not None and row.pack_weight_kg is not None
             else NO_DATA,
             tuple(rules.assumptions(states, used)),
+            rule.moq,
+            rule.multiple,
         )
     return found

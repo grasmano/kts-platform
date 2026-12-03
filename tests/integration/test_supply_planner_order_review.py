@@ -2,14 +2,20 @@
 container's own ETA, freight only for what is laid. The world of the approval tests: SKU-1 and
 SKU-2 at 0.5 m³ and 5 kg, container "40HC" 60 m³ / 20 000 kg, MOQ 100, multiple 24."""
 
+import secrets
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from app.integrations.erply.models import PurchaseLine
+from app.modules.supply_planner.domain import orders as domain
 from app.modules.supply_planner.services import (
     approval,
     composition,
@@ -17,8 +23,11 @@ from app.modules.supply_planner.services import (
     order_cost,
     orders,
     rates,
+    reference,
+    rules,
     sku,
 )
+from tests.integration.conftest import make_person, post_form, sign_in
 from tests.integration.test_supply_planner_approval import TODAY, at_now, draft, results, second
 from tests.integration.test_supply_planner_run import ACTOR, MANUAL, factory, world
 
@@ -119,3 +128,154 @@ def test_what_overflows_pays_no_freight(engine: Engine, world: dict[str, int]) -
     assert found.freight.total == D(3000) and found.incomplete == ("overflow",)
     by_product = {x.product: x.freight for x in found.lines}
     assert by_product == {world["product"]: D(3000), other: None}
+
+
+# --- the verify review (docs/reviews/2026-12-03-wp7-verify.md) --------------------------------
+
+
+def test_an_order_approved_through_the_form_lives_on_through_the_forms(
+    engine: Engine, app: FastAPI, client: TestClient, world: dict[str, int]
+) -> None:
+    """Approved through the form (its layout frozen); then through the forms: the order's ETA,
+    the container's ETA, reopened, approved again, ordered, linked to PO 500/1, shipped — and,
+    with its container type taken off, received. Every step a version (each was refused with
+    "boxes" or "one_change": the forms dropped the frozen containers)."""
+    with Session(engine) as db:
+        # Every rule set by hand: the real recalculation each approval makes at once (D-41) leaves
+        # nothing that blocks the second approval.
+        for definition in rules.RULES:
+            rules.save(db, ACTOR, definition.code, definition.values[0], MANUAL, "chosen")
+        results(db, world, {world["product"]: ([], [])})
+        order_id = draft(db, world, [world["product"]])
+        db.add(
+            PurchaseLine(
+                document_id=500,
+                stable_row_id=1,
+                doc_type="PRCORDER",
+                status="PENDING",
+                doc_date=date(2027, 3, 1),
+                warehouse_external_id=1,
+                product_external_id=1,
+                amount=D(120),
+                delivery_date=date(2027, 5, 3),
+            )
+        )
+        db.commit()
+    sign_in(client, make_person(engine, app, "boss", ("supply_planner.approver",)))
+    base = f"/supply-planner/orders/{order_id}"
+
+    def send(path: str, **fields: str) -> int:
+        with Session(engine) as db:
+            version = str(orders.get(db, order_id).version.id)  # type: ignore[union-attr]
+        data = {"reason": "step", "submission": secrets.token_urlsafe(24), "version": version}
+        return int(post_form(client, base, f"{base}{path}", {**data, **fields}).status_code)
+
+    assert send("/approve") in (200, 303)
+    with Session(engine) as db:
+        assert len(orders.get(db, order_id).state.boxes) == 1  # type: ignore[union-attr]
+    assert send("/eta", eta="2027-05-10") in (200, 303)
+    assert send("/containers/eta", position="1", eta="2027-05-17") in (200, 303)
+    assert send("/status", status="draft") in (200, 303)
+    assert send("/approve") in (200, 303)
+    assert send("/status", status="ordered") in (200, 303)
+    assert send(
+        "/po-link", product_id=str(world["product"]), document_id="500", stable_row_id="1"
+    ) in (200, 303)
+    assert send("/status", status="shipped") in (200, 303)
+    with Session(engine) as db:
+        order = orders.get(db, order_id)
+        assert order is not None and order.state.container_type is not None
+        reference.save_container_type(
+            db,
+            ACTOR,
+            order.state.container_type,
+            reference.ContainerValues("40HC", D(60), D(20000), None, False),
+            MANUAL,
+            "x",
+        )
+        db.commit()
+    assert send("/status", status="received") in (200, 303)
+    with Session(engine) as db:
+        actions = [v.action for v in reversed(orders.history(db, order_id))]
+        final = orders.get(db, order_id)
+    assert actions == [
+        "create",
+        "approve",
+        "eta",
+        "container_eta",
+        "reopen",
+        "approve",
+        "order",
+        "po_link",
+        "ship",
+        "receive",
+    ]
+    assert final is not None and final.state.status == domain.RECEIVED
+    assert final.state.lines[0].po_line == (500, 1) and len(final.state.boxes) == 1
+
+
+def test_the_layout_frozen_is_the_one_judged_ready(engine: Engine, world: dict[str, int]) -> None:
+    """The package grows from 0.5 to 1 m³ while the approval runs, after its readiness was
+    judged: the frozen layout is still the judged one — 120 units in one container, none lost
+    from the receipts (it froze 48 and lost 72)."""
+    with Session(engine) as db:
+        results(db, world, {world["product"]: ([], [])})
+        order_id = draft(db, world, [world["product"]])
+        real = approval.readiness
+        (plant,) = logistics.current_factories(db)
+
+        def judged_then_changed(*args: object, **kwargs: object) -> object:
+            found = real(*args, **kwargs)  # type: ignore[arg-type]
+            sku.save(
+                db,
+                ACTOR,
+                world["product"],
+                sku.SkuValues(plant.factory_id, None, None, D(1), D(5), None, None, "active"),
+                MANUAL,
+                "x",
+            )
+            return found
+
+        with mock.patch.object(approval, "readiness", judged_then_changed):
+            assert approval.approve(db, ACTOR, order_id, "x", TODAY) == "saved"
+        order = orders.get(db, order_id)
+        assert order is not None
+        (box,) = order.state.boxes
+        assert box.parts == ((world["product"], D(120)),)
+        assert orders.incoming(db, world["product"], world["main"]) == [(date(2027, 5, 3), D(120))]
+
+
+def test_a_route_with_a_stage_without_days_is_no_data(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """The route's sea stage has no days: its lead time is "no data", not the route's class."""
+    from app.modules.supply_planner.services import order_origin
+
+    with Session(engine) as db:
+        order_id = draft(db, world, [world["product"]])
+        (route,) = logistics.current_routes(db)
+        logistics.save_route(
+            db,
+            ACTOR,
+            route.route_id,
+            logistics.RouteValues(
+                route.factory_id,
+                route.port_from_id,
+                route.port_to_id,
+                route.warehouse_id,
+                "Sea",
+                True,
+                True,
+                (0, 10, 0, None, 0, 0, 0),
+            ),
+            MANUAL,
+            "x",
+        )
+        found = order_origin.origins(db, orders.get(db, order_id))  # type: ignore[arg-type]
+    origin = found[world["product"]]
+    assert (origin.lead_time, origin.moq, origin.moq_value, origin.multiple_value) == (
+        "no_data",
+        "manual",
+        D(100),
+        D(24),
+    )

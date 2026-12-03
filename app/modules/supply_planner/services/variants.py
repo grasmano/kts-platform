@@ -169,6 +169,14 @@ def _route_eta(db: Session, order: orders.Order, route_id: int) -> date | None:
         return None
 
 
+def _is_next(order: orders.Order, other: orders.Order) -> bool:
+    return other.state.status == order_domain.DRAFT and (
+        other.factory_id,
+        other.warehouse_id,
+        other.order_week,
+    ) == (order.factory_id, order.warehouse_id, order.order_week + timedelta(weeks=1))
+
+
 def _next_draft(db: Session, order: orders.Order) -> orders.Order | None:
     week = order.order_week + timedelta(weeks=1)
     for found, _version in orders.orders_of(db, [order_domain.DRAFT]):
@@ -230,7 +238,13 @@ def _top_up(
     return merged, taken
 
 
-def build(db: Session, order: orders.Order, kind: str, param: int | None) -> Variant:
+def build(
+    db: Session,
+    order: orders.Order,
+    kind: str,
+    param: int | None,
+    following: orders.Order | None = None,
+) -> Variant:
     """One variant of the draft, rebuilt from the current data. Every variant but "as
     recommended" keeps the draft's own quantities (review WP7)."""
     if order.state.status != order_domain.DRAFT:
@@ -254,7 +268,7 @@ def build(db: Session, order: orders.Order, kind: str, param: int | None) -> Var
         )
     elif kind == "top_up":
         state = _with_count(db, order, current)
-        following = _next_draft(db, order)
+        following = following or _next_draft(db, order)
         if following is None:
             missing.append("no_next_draft")
         elif composition.spec_of(db, state.container_type) is None:
@@ -278,7 +292,12 @@ def build(db: Session, order: orders.Order, kind: str, param: int | None) -> Var
     shown = _as(order, state)
     layout = composition.layout(db, shown)
     cost = order_cost.cost(db, shown)
-    units = sum((line.quantity for line in state.lines), ZERO)
+    # Per unit of what the containers carry: what overflows pays no freight (review WP7 verify).
+    units = (
+        sum((part.quantity for c in layout.containers for part in c.parts), ZERO)
+        if layout is not None
+        else ZERO
+    )
     per_unit = cost.freight.total / units if cost.freight.total is not None and units > 0 else None
     holding_row = rates.holding_rate(db)
     holding = holding_row.percent_a_year if holding_row is not None else None
@@ -295,7 +314,8 @@ def build(db: Session, order: orders.Order, kind: str, param: int | None) -> Var
         lines,
         variant_domain.totals([x.metrics for x in lines]),
         tuple(missing),
-        rules.current(db)["holding_rate"].status if holding_row is not None else None,
+        # The class of the rate the sum is made of (review WP7 verify): its version's origin.
+        holding_row.origin if holding_row is not None else None,
         next_version,
     )
 
@@ -326,9 +346,19 @@ def apply(
         return "missing"
     if expected_version is not None and order.version.id != expected_version:
         raise orders.InvalidValue("stale")
+    if kind == "top_up":
+        # The next draft is the one locked, read again by its id: if it is no longer that
+        # week's draft — or one appeared while none was locked — the variant is stale; another
+        # draft is never locked out of the order of ids (review WP7 verify).
+        again = orders.get(db, following.id) if following is not None else None
+        if (following is None and _next_draft(db, order) is not None) or (
+            following is not None and (again is None or not _is_next(order, again))
+        ):
+            raise orders.InvalidValue("stale")
+        following = again
     if (kind, param) not in _candidates(db, order):
         raise orders.InvalidValue("variant")
-    chosen = build(db, order, kind, param)
+    chosen = build(db, order, kind, param, following)
     if chosen.missing:
         raise orders.InvalidValue(chosen.missing[0])
     outcome = orders.save(

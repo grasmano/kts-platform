@@ -172,7 +172,15 @@ def move_overflow(
         raise orders.InvalidValue("stale")
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("not_editable")
-    target = _draft_of_week(db, order, week)
+    # The target is the draft locked, read again by its id; a change of it meanwhile — or a
+    # draft that appeared while none was locked — makes the move stale (review WP7 verify).
+    if target is None:
+        if _draft_of_week(db, order, week) is not None:
+            raise orders.InvalidValue("stale")
+    else:
+        target = orders.get(db, target.id)
+        if target is None or target.state.status != order_domain.DRAFT:
+            raise orders.InvalidValue("stale")
     found = layout(db, order)
     if found is None or not found.overflow:
         return "unchanged", None

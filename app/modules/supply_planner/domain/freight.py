@@ -108,6 +108,7 @@ class OrderFreight:
     currency: str | None
     per_line: Mapping[int, Decimal]  # product -> its part of the total
     missing: tuple[str, ...]
+    per_container: tuple[Decimal, ...] = ()  # each container's rate, in its order
 
 
 def order_freight(
@@ -175,6 +176,7 @@ def containers_freight(
     currency: str | None = None
     first: Rate | None = None
     carried: dict[int, Decimal] = {}
+    amounts: list[Decimal] = []
     for day, parts in containers:
         assert day is not None
         rate = pick_rate(rates, route_id, container_type_id, day)
@@ -183,10 +185,13 @@ def containers_freight(
         first = first or rate
         currency = rate.currency
         total += rate.amount
+        amounts.append(rate.amount)
         for product, volume in parts.items():
             carried[product] = carried.get(product, Decimal(0)) + volume
     whole = sum(carried.values(), Decimal(0))
     if whole <= 0:
-        return OrderFreight(first, len(containers), total, currency, {}, ("no_volume",))
+        return OrderFreight(
+            first, len(containers), total, currency, {}, ("no_volume",), tuple(amounts)
+        )
     per_line = {product: total * volume / whole for product, volume in carried.items() if volume}
-    return OrderFreight(first, len(containers), total, currency, per_line, ())
+    return OrderFreight(first, len(containers), total, currency, per_line, (), tuple(amounts))

@@ -154,3 +154,36 @@ def test_topping_up_takes_what_keeps_the_layout() -> None:
         1,
     )
     assert taken == {2: D(48)}
+
+
+def test_topping_up_takes_few_layouts_whatever_the_quantity(monkeypatch: object) -> None:
+    """The review's case: the urgent 4 m³ that pushes the 5 out, and a less urgent product of a
+    million units of 0.000004 m³ (4 m³) taken one unit at a time. Halving gives back the million
+    in about 21 layouts (it made a million), and the 4 m³ after it; nothing of the draft moves."""
+    import app.modules.supply_planner.domain.composition as composition_module
+    from app.modules.supply_planner.domain.composition import top_up
+
+    spec = Spec(D(10), D(1000))
+    items = [
+        Item(1, D(1), D(1), D(1), None, date(2027, 3, 8)),
+        Item(2, D(1), D(6), D(1), None, date(2027, 3, 9)),
+        Item(3, D(1), D(5), D(1), None, date(2027, 3, 10)),
+    ]
+    extras = [
+        Item(4, D(1), D(4), D(1), None, date(2027, 3, 1)),
+        Item(5, D(1000000), D("0.000004"), D("0.000001"), None, date(2027, 4, 1)),
+    ]
+    calls: list[int] = []
+    real = composition_module.compose
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(1)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(composition_module, "compose", counted)  # type: ignore[attr-defined]
+    found = top_up(items, extras, spec, 2)
+    assert len(calls) < 100
+    assert 4 not in found  # the urgent 4 m³ would push the draft's 5 m³ out
+    # Once the 4 m³ is out, part of the million units is taken back into the free room, as far
+    # as the draft's own lines keep their places.
+    assert found[5] > 0

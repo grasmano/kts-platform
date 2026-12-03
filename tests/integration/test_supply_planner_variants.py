@@ -278,7 +278,9 @@ def test_the_comparison_screen_shows_money_only_with_financials_and_applies(
         client,
         make_person(engine, app, "planner", ("supply_planner.editor", "supply_planner.financials")),
     )
-    assert "3000 EUR" in client.get(path).text
+    with_money = client.get(path).text
+    assert "3000 EUR" in with_money
+    assert "Хранение, EUR (ручная настройка)" in with_money  # the class of the rate itself
     with Session(engine) as db:
         version = str(orders.get(db, draft).version.id)  # type: ignore[union-attr]
     applied = post_form(
@@ -356,3 +358,32 @@ def test_topping_up_waits_for_an_edit_of_the_next_draft_and_takes_what_is_left(
         assert after is not None and rest is not None
         assert dict((x.product, x.quantity) for x in after.state.lines)[ids["sku2"]] == D(24)
         assert rest.state.status == domain.CANCELLED
+
+
+def test_variants_keep_the_draft_quantities_and_top_up_moves_exactly_what_it_takes(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """The draft orders 96 of SKU-1 though 72 were recommended. "As recommended" shows 72;
+    "postpone" keeps 96 (it showed 72). Top up: 96 x 0.5 = 48 m³, 12 m³ free take 24 of SKU-2;
+    applied, the two drafts together still hold 96 + 96 of SKU-2 + SKU-1's 96 — nothing lost or
+    made: 96 of SKU-1, 24 + 72 of SKU-2 (review WP7 verify)."""
+    with Session(engine) as db:
+        draft, following, ids = setup(db, world)
+        order = orders.get(db, draft)
+        assert order is not None
+        more = (replace(order.state.lines[0], quantity=D(96)),)
+        orders.save(db, ACTOR, draft, replace(order.state, lines=more), "edit", "x")
+        order = orders.get(db, draft)
+        assert order is not None
+        found = {(v.kind, v.param): v for v in variants.variants(db, order)}
+        assert found[("recommended", None)].state.lines[0].quantity == D(72)
+        assert found[("postpone", None)].state.lines[0].quantity == D(96)
+        assert found[("top_up", None)].taken == {ids["sku2"]: D(24)}
+        variants.apply(db, ACTOR, draft, "top_up", None, "fill")
+        after, rest = orders.get(db, draft), orders.get(db, following)
+        assert after is not None and rest is not None
+        assert {(x.product, x.quantity) for x in after.state.lines} == {
+            (world["product"], D(96)),
+            (ids["sku2"], D(24)),
+        }
+        assert [(x.product, x.quantity) for x in rest.state.lines] == [(ids["sku2"], D(72))]

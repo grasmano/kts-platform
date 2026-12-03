@@ -41,7 +41,7 @@
     <tbody>{% for line in order.state.lines %}<tr>
       <td>{{ code(line.product) }}</td><td>{{ line.quantity | plain }}</td><td>{{ line.needed | plain if line.needed is not none else "—" }}</td><td>{{ line.rounding | plain if line.rounding is not none else "—" }}</td><td>{{ line.unavoidable | plain }}</td>
       <td>{% if line.po_line %}{{ line.po_line[0] }}/{{ line.po_line[1] }}{% else %}—{% endif %}</td>
-      <td>{% set o = origins.get(line.product) %}{% if o %}MOQ — {{ t("supply_planner.ui.order.class." ~ o.moq) }}; {{ t("supply_planner.ui.card.multiple") }} — {{ t("supply_planner.ui.order.class." ~ o.multiple) }}; {{ t("supply_planner.ui.order.lead") }} — {{ t("supply_planner.ui.order.class." ~ o.lead_time) }}; {{ t("supply_planner.ui.order.package") }} — {{ t("supply_planner.ui.order.class." ~ o.package) }}{% for a in o.assumptions %}; <span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}: {{ t("supply_planner.ui.rule." ~ a) }}</span>{% endfor %}{% endif %}</td>
+      <td>{% set o = origins.get(line.product) %}{% if o %}MOQ {{ o.moq_value | plain if o.moq_value is not none else "—" }} — {{ t("supply_planner.ui.order.class." ~ o.moq) }}; {{ t("supply_planner.ui.card.multiple") }} {{ o.multiple_value | plain if o.multiple_value is not none else "—" }} — {{ t("supply_planner.ui.order.class." ~ o.multiple) }}; {{ t("supply_planner.ui.order.lead") }} — {{ t("supply_planner.ui.order.class." ~ o.lead_time) }}; {{ t("supply_planner.ui.order.package") }} — {{ t("supply_planner.ui.order.class." ~ o.package) }}{% for a in o.assumptions %}; <span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}: {{ t("supply_planner.ui.rule." ~ a) }}</span>{% endfor %}{% endif %}</td>
       {% if readiness %}<td>{% set rs = readiness.lines.get(line.product, ()) %}{% if rs %}<span class="badge text-bg-danger">{{ t("supply_planner.ui.order.blocked_line") }}</span> {% for r in rs %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}<span class="badge text-bg-success">{{ t("supply_planner.ui.order.ready") }}</span>{% endif %}</td>{% endif %}
       {% if cost %}{% for c in cost.lines if c.product == line.product %}<td>{{ c.goods | plain if c.goods is not none else t("supply_planner.ui.no_data") }} {{ c.currency or "" }}</td><td>{{ c.freight | plain if c.freight is not none else t("supply_planner.ui.no_data") }}</td>{% endfor %}{% endif %}
     </tr>
@@ -95,7 +95,7 @@
   <h2 class="h5" id="order-cost">{{ t("supply_planner.ui.order.cost") }}</h2>
   <dl class="row small">
     <dt class="col-md-3">{{ t("supply_planner.ui.order.shipment_day") }}</dt><dd class="col-md-9">{{ cost.shipment_day or t("supply_planner.ui.no_data") }}</dd>
-    <dt class="col-md-3">{{ t("supply_planner.ui.order.freight") }}</dt><dd class="col-md-9">{% if cost.freight.total is not none %}{{ cost.freight.total | plain }} {{ cost.freight.currency }} ({{ cost.freight.containers }} × {{ cost.freight.rate.amount | plain }}){% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}{% for m in cost.freight.missing %} · {{ t("supply_planner.ui.order.missing." ~ m) }}{% endfor %}</dd>
+    <dt class="col-md-3">{{ t("supply_planner.ui.order.freight") }}</dt><dd class="col-md-9">{% if cost.freight.total is not none %}{{ cost.freight.total | plain }} {{ cost.freight.currency }} ({% for a in cost.freight.per_container %}{{ a | plain }}{% if not loop.last %} + {% endif %}{% endfor %}){% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}{% for m in cost.freight.missing %} · {{ t("supply_planner.ui.order.missing." ~ m) }}{% endfor %}</dd>
     <dt class="col-md-3">{{ t("supply_planner.ui.order.goods") }} (EUR)</dt><dd class="col-md-9">{{ cost.goods_eur | round(2) if cost.goods_eur is not none else t("supply_planner.ui.no_data") }}</dd>
     {% if cost.incomplete %}<dt class="col-md-3"></dt><dd class="col-md-9 text-warning">{% for m in cost.incomplete %}{{ t("supply_planner.ui.order.missing." ~ m) }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
     <dt class="col-md-3">{{ t("supply_planner.ui.order.share") }}</dt><dd class="col-md-9">{{ (cost.share | round(1)) ~ " %" if cost.share is not none else t("supply_planner.ui.no_data") }}</dd>
@@ -115,7 +115,7 @@
 <section class="mb-4" aria-labelledby="order-actions">
   <h2 class="h5" id="order-actions">{{ t("supply_planner.ui.order.actions") }}</h2>
   {% if order.state.status == "draft" and can_approve %}
-  {% macro checked() %}{% if constraints %}<div class="col-md-3 form-check ms-2"><input class="form-check-input" type="checkbox" name="constraints_checked" value="true" id="constraints-{{ caller() }}"><label class="form-check-label small" for="constraints-{{ caller() }}">{{ t("supply_planner.ui.order.constraints_checked") }}</label></div>{% endif %}{% endmacro %}
+  {% macro checked() %}{% if constraints %}<div class="col-md-3 form-check ms-2"><input type="hidden" name="constraints_seen" value="{{ constraints }}"><input class="form-check-input" type="checkbox" name="constraints_checked" value="true" id="constraints-{{ caller() }}"><label class="form-check-label small" for="constraints-{{ caller() }}">{{ t("supply_planner.ui.order.constraints_checked") }}</label></div>{% endif %}{% endmacro %}
   {% if constraints %}<p class="small text-warning">{{ t("supply_planner.ui.order.constraints") }}: {{ constraints }}</p>{% endif %}
   <form method="post" action="{{ base }}/approve" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}all{% endcall %}{{ go("supply_planner.ui.order.approve") }}</form>
   {% if readiness and readiness.blocked %}<form method="post" action="{{ base }}/approve-ready" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}ready{% endcall %}{{ go("supply_planner.ui.order.approve_ready", "outline-primary") }}</form>{% endif %}
@@ -137,6 +137,6 @@
 
 <section class="mb-4" aria-labelledby="order-history">
   <h2 class="h5" id="order-history">{{ t("supply_planner.ui.order.history") }}</h2>
-  <ul class="small">{% for v in history %}<li>{{ v.valid_from.strftime("%Y-%m-%d %H:%M") }} · {{ v.created_by_login }} · {{ t("supply_planner.ui.order.action." ~ v.action) }} · {{ t("supply_planner.ui.order.status." ~ v.status) }} · ETA {{ v.eta or "—" }} — {{ v.reason }}</li>{% endfor %}</ul>
+  <ul class="small">{% for v in history %}<li>{{ v.valid_from.strftime("%Y-%m-%d %H:%M") }} · {{ v.created_by_login }} · {{ t("supply_planner.ui.order.action." ~ v.action) }} · {{ t("supply_planner.ui.order.status." ~ v.status) }} · ETA {{ v.eta or "—" }}{% if box_etas.get(v.id) %} · {{ t("supply_planner.ui.order.containers") }}: {% for e in box_etas[v.id] %}{{ loop.index }} — {{ e or v.eta or "—" }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %} — {{ v.reason }}</li>{% endfor %}</ul>
 </section>
 {% endblock %}

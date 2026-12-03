@@ -297,6 +297,12 @@ def test_container_constraints_must_be_confirmed_as_checked(
         with pytest.raises(approval.Blocked) as refused:
             approval.approve(db, ACTOR, order_id, "x", TODAY)
         assert refused.value.readiness.order == ("constraints_unchecked",)
+        # A confirmation of an older text does not count for the new one (review WP7 verify).
+        with pytest.raises(approval.Blocked):
+            approval.approve(
+                db, ACTOR, order_id, "x", TODAY, constraints_seen="at most three coils"
+            )
         assert (
-            approval.approve(db, ACTOR, order_id, "x", TODAY, constraints_checked=True) == "saved"
+            approval.approve(db, ACTOR, order_id, "x", TODAY, constraints_seen="at most two coils")
+            == "saved"
         )

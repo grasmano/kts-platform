@@ -149,3 +149,41 @@ def test_an_approved_order_moves_nothing(engine: Engine, world: dict[str, int]) 
         )
         with pytest.raises(orders.InvalidValue, match="not_editable"):
             composition.move_overflow(db, ACTOR, order_id, "x")
+
+
+def test_moving_the_overflow_waits_for_an_edit_of_the_next_draft(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """A planner raises the next week's 10 of SKU-1 to 20 and holds the transaction; another
+    moves the 30 that overflow this draft. The move waits for the lock of both drafts, then adds
+    to what is there: 20 + 30 = 50 (it would have written 10 + 30 over the edit, review WP7)."""
+    import threading
+    import time
+
+    with Session(engine) as db:
+        container = packed(db, world)
+        order_id = order_of(db, world, container, 150, 1)
+        next_id = order_of(db, world, container, 10, 1, date(2027, 3, 15))
+        db.commit()
+    holder = Session(engine)
+    target = orders.get(holder, next_id)
+    assert target is not None
+    raised = (replace(target.state.lines[0], quantity=D(20)),)
+    orders.save(holder, ACTOR, next_id, replace(target.state, lines=raised), "edit", "x")
+    outcome: list[object] = []
+
+    def move() -> None:
+        with Session(engine) as db:
+            outcome.append(composition.move_overflow(db, ACTOR, order_id, "next window")[0])
+            db.commit()
+
+    worker = threading.Thread(target=move)
+    worker.start()
+    time.sleep(0.5)
+    assert worker.is_alive()
+    holder.commit()
+    holder.close()
+    worker.join(20)
+    assert outcome == ["saved"]
+    with Session(engine) as db:
+        assert orders.get(db, next_id).state.lines[0].quantity == D(50)  # type: ignore[union-attr]

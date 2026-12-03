@@ -232,11 +232,45 @@ def top_up(
         ]
         return found
 
-    while any(q > 0 for q in taken.values()):
-        if not compose(merged(), spec, count).overflow:
+    def fits() -> bool:
+        return not compose(merged(), spec, count).overflow
+
+    # Least urgent first: the most of it, in whole multiples, that keeps the layout — found by
+    # halving, so the work grows with the logarithm of the quantity, not with it (review WP7
+    # verify: one multiple at a time made millions of layouts).
+    for product in least_urgent:
+        if fits():
             break
-        product = next(p for p in least_urgent if taken[p] > 0)
         step = by_product[product].multiple if _known(by_product[product].multiple) else ONE
         assert step is not None
-        taken[product] = max(ZERO, taken[product] - step)
+        whole = taken[product]
+        low, high = 0, int(whole / step)  # whole multiples kept: low fits (checked), high not
+        taken[product] = ZERO
+        if not fits():
+            continue  # even without it the layout overflows: give it back, try the next
+        while high - low > 1:
+            middle = (low + high) // 2
+            taken[product] = step * middle
+            if fits():
+                low = middle
+            else:
+                high = middle
+        taken[product] = step * low
+    # What was given back while another part still pushed the draft out is tried again, most
+    # urgent first, by halving the same way: the room left after the pusher went is used.
+    wanted = {item.product: item.quantity for item in extras if item.product in taken}
+    for product in reversed(least_urgent):
+        if taken[product] >= wanted[product]:
+            continue
+        step = by_product[product].multiple if _known(by_product[product].multiple) else ONE
+        assert step is not None
+        low, high = int(taken[product] / step), int(wanted[product] / step) + 1
+        while high - low > 1:
+            middle = (low + high) // 2
+            taken[product] = min(step * middle, wanted[product])
+            if fits():
+                low = middle
+            else:
+                high = middle
+        taken[product] = min(step * low, wanted[product])
     return {p: q for p, q in taken.items() if q > 0}

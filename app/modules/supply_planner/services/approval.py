@@ -8,7 +8,7 @@ The right to approve (``supply_planner.approve``) is checked by the screen befor
 without it the screen answers 403 and journals the refusal (O09).
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -50,9 +50,38 @@ def _meets(quantity: Decimal, moq: Decimal | None, multiple: Decimal | None) -> 
     return meets_moq, meets_multiple
 
 
+@dataclass(frozen=True)
+class Prepared:
+    """The layout judged — and, if ready, frozen as it is (review WP7 verify: one reading of the
+    references for both)."""
+
+    spec: composition_domain.Spec | None
+    items: list[composition_domain.Item]
+    layout: composition_domain.Layout | None
+
+
+def prepare(db: Session, order: orders.Order) -> Prepared:
+    spec = composition.spec_of(db, order.state.container_type)
+    items = composition.items_of(db, order.factory_id, order.state.lines)
+    if order.state.boxes:
+        return Prepared(spec, items, composition.frozen_layout(order.state.boxes))
+    laid = (
+        composition_domain.compose(items, spec, order.state.containers)
+        if spec is not None
+        else None
+    )
+    return Prepared(spec, items, laid)
+
+
 def readiness(
-    db: Session, order: orders.Order, today: date, constraints_checked: bool = False
+    db: Session,
+    order: orders.Order,
+    today: date,
+    constraints_seen: str | None = None,
+    prepared: Prepared | None = None,
 ) -> domain.Readiness:
+    """``constraints_seen`` — the constraints text the approver confirmed as checked: it counts
+    only while it is the container type's text now (review WP7 verify)."""
     warehouse = next((w for w in catalog_read.warehouses(db) if w.id == order.warehouse_id), None)
     stale = planning_run.context(db, today).stale_for(warehouse) if warehouse is not None else True
     states = rules.current(db)
@@ -66,7 +95,8 @@ def readiness(
     has_calendar = (
         logistics.calendar_of(logistics.current_calendars(db).get(order.factory_id)) is not None
     )
-    found = composition.layout(db, order)
+    prepared = prepared or prepare(db, order)
+    found = prepared.layout
     too_big = set(found.too_big) if found is not None else set()
     facts: list[domain.LineFacts] = []
     for line in order.state.lines:
@@ -102,8 +132,12 @@ def readiness(
         facts,
         found is not None,
         found is not None and bool(found.overflow),
-        constraints_of(db, order.state.container_type) is not None and not constraints_checked,
+        _unchecked(constraints_of(db, order.state.container_type), constraints_seen),
     )
+
+
+def _unchecked(constraints: str | None, seen: str | None) -> bool:
+    return constraints is not None and (seen or "").strip() != constraints
 
 
 def approve(
@@ -113,36 +147,38 @@ def approve(
     reason: str,
     today: date,
     expected_version: int | None = None,
-    constraints_checked: bool = False,
+    constraints_seen: str | None = None,
 ) -> Outcome:
-    """Approve the whole draft; refused with every reason while anything blocks (O10)."""
+    """Approve the whole draft; refused with every reason while anything blocks (O10). The
+    layout frozen is the one judged ready."""
     order = orders.get(db, order_id)
     if order is None:
         return "missing"
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("status")
-    found = readiness(db, order, today, constraints_checked)
+    prepared = prepare(db, order)
+    found = readiness(db, order, today, constraints_seen, prepared)
     if not found.ready:
         raise Blocked(found)
     return orders.save(
         db,
         actor,
         order_id,
-        _approved(db, order.factory_id, order.state),
+        _approved(order.state, prepared),
         "approve",
         reason,
         expected_version,
     )
 
 
-def _approved(db: Session, factory_id: int, state: order_domain.State) -> order_domain.State:
-    """The approved state with its layout frozen (ORD-05): later changes of packages, multiples
-    or container types never re-lay it."""
-    spec = composition.spec_of(db, state.container_type)
-    assert spec is not None  # a ready order has a container type with volume and payload
-    items = composition.items_of(db, factory_id, state.lines)
-    laid = composition_domain.compose(items, spec, state.containers)
-    return replace(state, status=order_domain.APPROVED, boxes=composition.freeze(laid, spec, items))
+def _approved(state: order_domain.State, prepared: Prepared) -> order_domain.State:
+    """The approved state with the layout judged ready frozen (ORD-05)."""
+    assert prepared.spec is not None and prepared.layout is not None  # a ready order has both
+    return replace(
+        state,
+        status=order_domain.APPROVED,
+        boxes=composition.freeze(prepared.layout, prepared.spec, prepared.items),
+    )
 
 
 def approve_ready(
@@ -152,7 +188,7 @@ def approve_ready(
     reason: str,
     today: date,
     expected_version: int | None = None,
-    constraints_checked: bool = False,
+    constraints_seen: str | None = None,
 ) -> tuple[Outcome, int | None]:
     """One action (D-61): the blocked lines go to a new draft of the same group, the rest is
     approved. The order's own conditions — container, overflow, constraints — are judged on the
@@ -164,18 +200,20 @@ def approve_ready(
         return "missing", None
     if order.state.status != order_domain.DRAFT:
         raise orders.InvalidValue("status")
-    found = readiness(db, order, today, constraints_checked)
+    found = readiness(db, order, today, constraints_seen)
     blocked = set(found.blocked)
     ready = tuple(line for line in order.state.lines if line.product not in blocked)
     if not ready:
         raise Blocked(found)
     if not blocked:
         return (
-            approve(db, actor, order_id, reason, today, expected_version, constraints_checked),
+            approve(db, actor, order_id, reason, today, expected_version, constraints_seen),
             None,
         )
     kept = replace(order.state, lines=ready)
-    staying = readiness(db, orders.with_state(order, kept), today, constraints_checked)
+    staying_order = orders.with_state(order, kept)
+    prepared = prepare(db, staying_order)
+    staying = readiness(db, staying_order, today, constraints_seen, prepared)
     if not staying.ready:
         raise Blocked(staying)
     # The draft keeps only what is ready, then it is approved: two versions, both journalled.
@@ -191,7 +229,5 @@ def approve_ready(
     new_id = orders.create(
         db, actor, order.factory_id, order.warehouse_id, order.order_week, moved, reason
     )
-    outcome = orders.save(
-        db, actor, order_id, _approved(db, order.factory_id, kept), "approve", reason
-    )
+    outcome = orders.save(db, actor, order_id, _approved(kept, prepared), "approve", reason)
     return outcome, new_id

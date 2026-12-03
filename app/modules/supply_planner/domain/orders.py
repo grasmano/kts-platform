@@ -150,7 +150,11 @@ def check_change(before: State | None, after: State) -> bool:
         raise Refused("po_link")
     if after.eta != before.eta and before.status in (RECEIVED, CANCELLED):
         raise Refused("eta")
-    box_etas = [b.eta for b in before.boxes] != [b.eta for b in after.boxes]
+    # A container's own ETA moved: both versions hold the same frozen containers (approving
+    # freezes them, reopening lets them go — neither is a move of a container's ETA).
+    box_etas = len(before.boxes) == len(after.boxes) and [b.eta for b in before.boxes] != [
+        b.eta for b in after.boxes
+    ]
     if after.status == DRAFT:
         if after.boxes:
             raise Refused("boxes")  # a draft is laid live; reopening lets the layout go

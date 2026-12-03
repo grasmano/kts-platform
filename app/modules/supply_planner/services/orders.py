@@ -529,3 +529,18 @@ def orders_page(
         base.order_by(SupplyOrder.id.desc()).offset(max(0, offset)).limit(limit)
     ).all()
     return [(order, version) for order, version in rows], int(total)
+
+
+def container_etas(db: Session, version_ids: Sequence[int]) -> dict[int, list[date | None]]:
+    """Version -> the own ETA of each of its frozen containers (None — the order's): the history
+    of every container's ETA (ORD-06, review WP7 verify)."""
+    if not version_ids:
+        return {}
+    found: dict[int, list[date | None]] = {}
+    for version_id, eta in db.execute(
+        select(SupplyOrderContainer.version_id, SupplyOrderContainer.eta)
+        .where(SupplyOrderContainer.version_id.in_(list(version_ids)))
+        .order_by(SupplyOrderContainer.version_id, SupplyOrderContainer.position)
+    ).all():
+        found.setdefault(version_id, []).append(eta)
+    return found

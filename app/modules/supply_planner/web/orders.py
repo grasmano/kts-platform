@@ -12,6 +12,7 @@ approved, ordered, shipped — recalculates its products at once (D-41, O06).
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Final
@@ -130,6 +131,11 @@ class PlainForm(_Form):
 
 class ApproveForm(_Form):
     constraints_checked: bool = False  # the container type's constraints checked by the approver
+    # The constraints text the approver saw: the check counts only for that text (review WP7).
+    constraints_seen: Annotated[str, Field(max_length=256)] = ""
+
+    def seen(self) -> str | None:
+        return self.constraints_seen if self.constraints_checked else None
 
 
 class VariantForm(_Form):
@@ -253,7 +259,8 @@ def order_page(
         else None,
         deviations=drafts.deviations(db, order),
         origins=order_origin.origins(db, order),
-        history=orders.history(db, order_id),
+        history=(history := orders.history(db, order_id)),
+        box_etas=orders.container_etas(db, [v.id for v in history]),
         candidates=candidates,
         financials=financials,
         can_edit=auth.has(SUPPLY_PLANNER_EDIT),
@@ -366,14 +373,8 @@ def _act(
 
 
 def _with_lines(order: orders.Order, lines: tuple[domain.Line, ...]) -> domain.State:
-    return domain.State(
-        order.state.status,
-        order.state.container_type,
-        order.state.route,
-        order.state.eta,
-        lines,
-        order.state.containers,
-    )
+    """The current state with other lines; everything else — frozen containers too — kept."""
+    return replace(order.state, lines=lines)
 
 
 @router.post("/{order_id}/lines")
@@ -488,18 +489,8 @@ def change_container(
     """Another container type: the lines are laid again into as many as they need."""
 
     def change(order: orders.Order) -> str:
-        state = domain.State(
-            order.state.status,
-            data.container_type_id,
-            order.state.route,
-            order.state.eta,
-            order.state.lines,
-            order.state.containers,
-        )
-        count = composition.needed(db, order.factory_id, state)
-        state = domain.State(
-            state.status, state.container_type, state.route, state.eta, state.lines, count
-        )
+        state = replace(order.state, container_type=data.container_type_id)
+        state = replace(state, containers=composition.needed(db, order.factory_id, state))
         return orders.save(
             db, auth.actor(request), order_id, state, "edit", data.reason, data.version
         )
@@ -627,7 +618,7 @@ def approve(
             data.reason,
             business_today(),
             data.version,
-            data.constraints_checked,
+            data.seen(),
         ),
         recalculate=True,
     )
@@ -656,7 +647,7 @@ def approve_ready(
             data.reason,
             business_today(),
             data.version,
-            data.constraints_checked,
+            data.seen(),
         )[0],
         recalculate=True,
     )
@@ -674,13 +665,11 @@ def move_status(
     """Reopen, ordered, shipped, received, cancelled (ORD-06); approving has its own form."""
 
     def change(order: orders.Order) -> str:
-        state = domain.State(
-            data.status,
-            order.state.container_type,
-            order.state.route,
-            order.state.eta,
-            order.state.lines,
-            order.state.containers,
+        # Reopening lets the frozen layout go (a draft is laid live); any other move keeps it.
+        state = replace(
+            order.state,
+            status=data.status,
+            boxes=() if data.status == domain.DRAFT else order.state.boxes,
         )
         return orders.save(
             db,
@@ -707,14 +696,7 @@ def move_eta(
     """A new ETA, kept in the history, recalculating the projection (ORD-06, O06, T19, T20)."""
 
     def change(order: orders.Order) -> str:
-        state = domain.State(
-            order.state.status,
-            order.state.container_type,
-            order.state.route,
-            date.fromisoformat(data.eta),
-            order.state.lines,
-            order.state.containers,
-        )
+        state = replace(order.state, eta=date.fromisoformat(data.eta))
         return orders.save(
             db, auth.actor(request), order_id, state, "eta", data.reason, data.version
         )

@@ -385,6 +385,17 @@ def test_o04_add_a_line_by_its_code(
             "planner",
             "Review fix check",
         )
+        entry = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.action == "supply_planner.order_saved")
+            .order_by(AuditLog.id.desc())
+        ).first()
+        assert entry is not None and entry.actor_login == "planner"
+        assert (entry.details["action"], entry.details["lines"], entry.details["reason"]) == (
+            "edit",
+            2,
+            "Review fix check",
+        )
 
 
 def test_the_list_comes_a_page_at_a_time(
