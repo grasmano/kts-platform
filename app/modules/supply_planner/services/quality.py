@@ -14,7 +14,7 @@ the first run on the owner's base came out empty with no word why).
 import argparse
 from collections.abc import Callable, Sequence
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
 from sqlalchemy.orm import Session
@@ -104,6 +104,11 @@ def _pct(value: Decimal | None) -> str:
     return "—" if value is None else f"{(value * 100).quantize(Decimal('0.1'))} %"
 
 
+def _units(value: Decimal) -> Decimal:
+    """Whole pieces: the sum of differences of mean-based forecasts has endless decimals (FQ01)."""
+    return value.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+
+
 def report(found: Sequence[domain.Case], today: date, n: int, gaps: Sequence[str] = ()) -> str:
     def t(key: str, **params: object) -> str:
         return i18n.translate(f"supply_planner.report.{key}", LANGUAGE, **params)
@@ -133,7 +138,7 @@ def report(found: Sequence[domain.Case], today: date, n: int, gaps: Sequence[str
         "",
         t("under"),
         "",
-        t("under_text", share=_pct(u.share), units=u.units, percent=_pct(u.percent)),
+        t("under_text", share=_pct(u.share), units=_units(u.units), percent=_pct(u.percent)),
         "",
         t("groups"),
         "",

@@ -2,6 +2,7 @@
 "Limitations", marked cases apart, and the command on the database."""
 
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,12 @@ def test_the_report_has_its_limitations_and_marks() -> None:
     assert "## Ограничения" in text and "не восстановлены" in text
     assert "SKU-2 / Main ⚠" in text and "SKU-1 / Main |" in text
     assert "| 4 нед. | все | 2 |" in text
+
+
+def test_the_under_forecast_is_in_whole_pieces() -> None:
+    """FQ01: Σ (A - F) of mean-based forecasts printed with 25 decimals; pieces are whole."""
+    assert quality._units(Decimal("600.9865698997410712570225820")) == Decimal(601)
+    assert quality._units(Decimal("2.5")) == Decimal(3)
 
 
 def test_the_command_writes_its_report(
