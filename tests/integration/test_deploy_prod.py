@@ -91,6 +91,8 @@ def test_only_caddy_is_published_and_on_unprivileged_ports(config: dict[str, Any
     assert set(published) == {"caddy"}
     targets = sorted(port["target"] for port in published["caddy"])
     assert targets == [8080, 8443]
+    # IPv4 only: an IPv6 port goes through Docker's proxy, which hides the client address.
+    assert {port.get("host_ip") for port in published["caddy"]} == {"0.0.0.0"}  # noqa: S104
 
 
 def test_database_is_on_the_internal_network_only(config: dict[str, Any]) -> None:

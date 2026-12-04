@@ -48,6 +48,11 @@ class Reply:
     status: int
     headers: Mapping[str, str]
     tls_version: str | None = None
+    # The exception type when there was no answer (status 0).
+    error: str | None = None
+
+    def describe(self) -> str:
+        return f"status {self.status}" if self.status else f"no answer ({self.error})"
 
 
 def header_problems(headers: Mapping[str, str]) -> list[str]:
@@ -68,7 +73,7 @@ def redirect_problems(reply: Reply, domain: str) -> list[str]:
     location = reply.headers.get("location")
     problems = []
     if reply.status not in (301, 308):
-        problems.append(f"status {reply.status}, expected 308")
+        problems.append(f"{reply.describe()}, expected 308")
     if location != f"https://{domain}/healthz":
         problems.append("location is not the HTTPS address of the same path")
     return problems
@@ -109,10 +114,19 @@ class Target:
         else:
             connection = http.client.HTTPConnection(self.address, self.http_port, timeout=10)
         try:
-            headers = {"Host": self.domain}
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", self.domain)
             if body is not None:
-                headers["Content-Type"] = "application/x-www-form-urlencoded"
-            connection.request(method, path, body=body, headers=headers)
+                connection.putheader("Content-Type", "application/x-www-form-urlencoded")
+                connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders()
+            if body is not None:
+                try:
+                    connection.send(body)
+                except OSError:
+                    # A server refusing a large body answers and closes before reading it all;
+                    # its answer is still there to read.
+                    pass
             response = connection.getresponse()
             response.read()
             version = None
@@ -123,6 +137,8 @@ class Target:
                 {name.lower(): value for name, value in response.getheaders()},
                 version,
             )
+        except (OSError, http.client.HTTPException) as exc:
+            return Reply(0, {}, None, type(exc).__name__)
         finally:
             connection.close()
 
@@ -150,21 +166,23 @@ def run(target: Target, closed_ports: Iterable[int], rate_limit: bool) -> list[t
     health = target.request("GET", "/healthz")
     tls_problems = [] if health.tls_version in ("TLSv1.2", "TLSv1.3") else ["old TLS"]
     record("tls 1.2 or newer", tls_problems)
-    record("healthz answers", [] if health.status == 200 else [f"status {health.status}"])
+    record("healthz answers", [] if health.status == 200 else [health.describe()])
     record("security headers", header_problems(health.headers))
 
     ready = target.request("GET", "/readyz")
-    record("readyz answers", [] if ready.status == 200 else [f"status {ready.status}"])
+    record("readyz answers", [] if ready.status == 200 else [ready.describe()])
 
     for path in CLOSED_PATHS:
-        status = target.request("GET", path).status
-        record(f"{path} closed", [] if status == 404 else [f"status {status}"])
+        reply = target.request("GET", path)
+        record(f"{path} closed", [] if reply.status == 404 else [reply.describe()])
 
     big = b"x" * (2 * 1024 * 1024)
-    status = target.request("POST", SIGN_IN_PATH, big).status
-    record("1 MB body limit", [] if status == 413 else [f"status {status}, expected 413"])
-    status = target.request("POST", UPLOAD_PATH, big).status
-    record("upload route takes 2 MB", [] if status != 413 else ["refused as too large"])
+    # Not a sign-in path: the edge quota must not answer first.
+    reply = target.request("POST", "/healthz", big)
+    record("1 MB body limit", [] if reply.status == 413 else [f"{reply.describe()}, expected 413"])
+    reply = target.request("POST", UPLOAD_PATH, big)
+    upload_ok = reply.status not in (0, 413)
+    record("upload route takes 2 MB", [] if upload_ok else [reply.describe()])
 
     for port in closed_ports:
         closed = port_is_closed(target.address, port)
