@@ -199,6 +199,8 @@ services:
       PGPASSWORD: ${KTS_BACKUP_DB_PASSWORD:?set KTS_BACKUP_DB_PASSWORD}
       KTS_BACKUP_AGE_RECIPIENT: ${KTS_BACKUP_AGE_RECIPIENT:?set KTS_BACKUP_AGE_RECIPIENT}
       KTS_BACKUP_REMOTE: ${KTS_BACKUP_REMOTE:-}
+      # "1" only on CI and the local staging: without it a copy with no external storage fails.
+      KTS_BACKUP_LOCAL_ONLY: ${KTS_BACKUP_LOCAL_ONLY:-}
       # The external storage (Q-30), write-only credentials: rclone reads its remote "offsite"
       # from these variables, no configuration file.
       RCLONE_CONFIG_OFFSITE_TYPE: ${KTS_OFFSITE_TYPE:-}

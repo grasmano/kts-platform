@@ -13,9 +13,13 @@ them. The images kts-platform, kts-postgres and kts-backup of <release> must exi
 127.0.0.1:PORT until Enter is pressed, for the administrator's own sign-in with TOTP (step 5 of
 §14).
 
-Steps (§14): checksums; the key versions of the manifest present in the restored keys; restore;
-migrations; /readyz; rows per table against the manifest; verify-mfa-secrets and verify-secrets;
-the uploads archive readable. The report (no secrets, no data) goes next to the copy.
+Steps (§14): the copy complete, its checksums against SHA256SUMS and the manifest (any problem
+stops the drill before anything is decrypted); the key versions of the manifest present in the
+restored keys; restore; rows per table exactly as in the copy (before migrations); the stored files
+of the restored database present in the uploads archive with their hashes; migrations;
+verify-mfa-secrets and verify-secrets; /readyz. The report (no secrets, no data, no database error
+text) goes next to the copy. ``--check-only`` runs the first checks alone, as the emergency
+restore needs (RUNBOOK, section 7); ``--verbose`` shows the error text of a failed step on screen.
 """
 
 from __future__ import annotations
@@ -49,6 +53,41 @@ SELECT coalesce(json_object_agg(name, rows ORDER BY name), '{}'::json) FROM (
   WHERE table_type = 'BASE TABLE'
     AND table_schema IN ('core', 'catalog', 'erply', 'supply_planner', 'logistics_audit')
 ) AS counted
+"""
+# Imports of Logistics Audit that keep their file (services/imports.py FILE_KEEPING_STATUSES),
+# as backup.sh lists them.
+STORED_FILES_SQL = (
+    "SELECT sha256 FROM logistics_audit.import_file "
+    "WHERE status IN ('imported', 'pending_review') ORDER BY 1"
+)
+# Inside a throwaway container with no network: unpack the archive from stdin, hash the stored
+# files of Logistics Audit. Only "<sha256>  <path>" lines come back, never content.
+HASH_STORED_FILES = (
+    "set -e; mkdir -p /tmp/u; tar -x -C /tmp/u; cd /tmp/u; "
+    "if [ -d logistics_audit/files ]; then "
+    "find logistics_audit/files -type f -name '*.xlsx' -exec sha256sum {} +; fi"
+)
+# A TCP forwarder for --serve: listens on 8080, passes each connection to the application.
+FORWARDER = """
+import asyncio
+
+async def pipe(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+
+async def handle(reader, writer):
+    upstream_reader, upstream_writer = await asyncio.open_connection("@WEB@", 8000)
+    await asyncio.gather(pipe(reader, upstream_writer), pipe(upstream_reader, writer))
+
+async def main():
+    server = await asyncio.start_server(handle, "0.0.0.0", 8080)
+    await server.serve_forever()
+
+asyncio.run(main())
 """
 READYZ = (
     "import urllib.request; "
@@ -91,18 +130,40 @@ def missing_key_ids(manifest: Mapping[str, object], env: Mapping[str, str]) -> d
     return missing
 
 
-def checksum_problems(folder: Path) -> list[str]:
+ENCRYPTED = ("db.dump.age", "uploads.tar.age")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def checksum_problems(folder: Path, manifest: Mapping[str, object]) -> list[str]:
+    """Both encrypted files listed in SHA256SUMS, nothing else, each matching its file and the
+    manifest. An empty or partial list is a problem, not a pass (review of Gate 5)."""
+    listed: dict[str, str] = {}
     problems = []
     for line in (folder / "SHA256SUMS").read_text("utf-8").splitlines():
         if not line.strip():
             continue
-        expected, name = line.split(maxsplit=1)
-        name = name.lstrip("*")
-        digest = hashlib.sha256()
-        with (folder / name).open("rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(block)
-        if digest.hexdigest() != expected:
+        parts = line.split(maxsplit=1)
+        if len(parts) != 2 or not SHA256.match(parts[0]):
+            problems.append("SHA256SUMS: a line is not '<sha256>  <file>'")
+            continue
+        listed[parts[1].lstrip("*")] = parts[0]
+    if sorted(listed) != sorted(ENCRYPTED):
+        problems.append(f"SHA256SUMS lists {sorted(listed)}, expected {list(ENCRYPTED)}")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or {name: files.get(name) for name in ENCRYPTED} != {
+        name: listed.get(name) for name in ENCRYPTED
+    }:
+        problems.append("the manifest's checksums differ from SHA256SUMS")
+    for name in ENCRYPTED:
+        if name in listed and (folder / name).is_file() and _digest(folder / name) != listed[name]:
             problems.append(f"{name}: checksum differs")
     return problems
 
@@ -118,17 +179,37 @@ class CountRow:
         if self.restored is None:
             return "missing after restore"
         if self.manifest is None:
-            return ""
-        if self.manifest > 0 and self.restored == 0:
-            return "empty after restore"
+            return "not in the manifest"
+        if self.restored != self.manifest:
+            return "rows differ"
         return ""
 
 
 def compare_counts(manifest: Mapping[str, int], restored: Mapping[str, int]) -> list[CountRow]:
-    """Rows per table. The manifest counts come just after the dump, not from its snapshot, so a
-    busy table may differ a little; a table missing or emptied by the restore is a failure."""
+    """Rows per table, before migrations. The backup counts them in the snapshot of the dump
+    itself, so every table must match exactly: losing rows is a failure, however few remain
+    (review of Gate 5)."""
     tables = sorted(set(manifest) | set(restored))
     return [CountRow(name, manifest.get(name), restored.get(name)) for name in tables]
+
+
+def stored_file_problems(expected: Sequence[str], listing: str) -> list[str]:
+    """Each stored file the restored database refers to (sha256 of a Logistics Audit import that
+    keeps its file) is in the uploads archive, with content of that very hash. ``listing`` is
+    ``sha256sum`` output over the extracted files. Names only, never content."""
+    present: dict[str, str] = {}
+    for line in listing.splitlines():
+        parts = line.split(maxsplit=1)
+        if len(parts) == 2:
+            present[Path(parts[1].strip()).name] = parts[0]
+    problems = []
+    for sha in expected:
+        actual = present.get(f"{sha}.xlsx")
+        if actual is None:
+            problems.append(f"{sha[:12]}… missing")
+        elif actual != sha:
+            problems.append(f"{sha[:12]}… content differs")
+    return problems
 
 
 def parse_verify(output: str) -> tuple[int, int] | None:
@@ -199,45 +280,85 @@ def docker_cli() -> str:
     return found
 
 
+# --verbose: the error text of a failed step goes to the terminal, never into the report.
+VERBOSE = False
+
+
+def _failed(what: str, codes: str, stderr: bytes) -> RuntimeError:
+    """The error of a step names the step and its exit codes only: PostgreSQL may quote a value of
+    a row in its message (DETAIL of a constraint, COPY context), and the report goes to the journal
+    (review of Gate 5). The text itself only with --verbose, on the screen."""
+    if VERBOSE and stderr:
+        print(
+            f"--- {what}: error text (may hold customer data: never attach it) ---\n"
+            f"{stderr.decode(errors='replace')[-2000:]}\n--- end ---",
+            file=sys.stderr,
+            flush=True,
+        )
+    return RuntimeError(f"{what} failed ({codes}); details: run again with --verbose")
+
+
 def docker(*args: str, check: bool = True, stdin: bytes | None = None) -> str:
     result = subprocess.run(  # noqa: S603 - the docker CLI with arguments built here
         [docker_cli(), *args], input=stdin, capture_output=True, check=False
     )
     if check and result.returncode != 0:
-        # The command line may carry a database password of this drill: show only its verb.
-        raise RuntimeError(
-            f"docker {args[0]} failed: {result.stderr.decode(errors='replace')[-400:]}"
-        )
+        # The command line may carry a database password of this drill: name only its verb.
+        raise _failed(f"docker {args[0]}", f"exit {result.returncode}", result.stderr)
     return result.stdout.decode(errors="replace")
 
 
-def stream(source: Sequence[str], sink: Sequence[str]) -> None:
-    """``docker <source> | docker <sink>``: the decrypted bytes stay in the pipe."""
+def stream(source: Sequence[str], sink: Sequence[str], what: str) -> str:
+    """``docker <source> | docker <sink>``: the decrypted bytes stay in the pipe. Returns what
+    the sink printed."""
     producer = subprocess.Popen([docker_cli(), *source], stdout=subprocess.PIPE)  # noqa: S603
     consumer = subprocess.run(  # noqa: S603
         [docker_cli(), *sink], stdin=producer.stdout, capture_output=True, check=False
     )
     assert producer.stdout is not None
     producer.stdout.close()
-    if producer.wait() != 0 or consumer.returncode != 0:
-        raise RuntimeError(f"stream failed: {consumer.stderr.decode(errors='replace')[-400:]}")
+    produced = producer.wait()
+    if produced != 0 or consumer.returncode != 0:
+        raise _failed(what, f"exit {produced} and {consumer.returncode}", consumer.stderr)
+    return consumer.stdout.decode(errors="replace")
 
 
 def mount(path: Path, target: str) -> str:
     return f"--mount=type=bind,source={path.resolve()},target={target},readonly"
 
 
-def run_drill(args: argparse.Namespace) -> Report:
-    folder = Path(args.copy)
-    report = Report(folder.name, dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC"))
+def check_copy(folder: Path, report: Report) -> dict[str, object] | None:
+    """The copy is complete and intact. None: stop before anything is decrypted or restored."""
     absent = [name for name in COPY_FILES if not (folder / name).is_file()]
     if absent:
         report.record("copy complete", "missing " + ", ".join(absent))
-        return report
+        return None
     report.record("copy complete")
-    report.record("checksums", "; ".join(checksum_problems(folder)))
+    try:
+        manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
+    except ValueError:
+        report.record("manifest readable", "not JSON")
+        return None
+    if not isinstance(manifest, dict):
+        report.record("manifest readable", "not an object")
+        return None
+    problems = checksum_problems(folder, manifest)
+    report.record("checksums", "; ".join(problems))
+    if problems:
+        return None  # a damaged or partial copy is never restored (review of Gate 5)
+    if not isinstance(manifest.get("row_counts"), dict):
+        report.record("row counts in the manifest", "missing: nothing to compare the restore with")
+        return None
+    return manifest
 
-    manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
+
+def run_drill(args: argparse.Namespace) -> Report:
+    folder = Path(args.copy)
+    report = Report(folder.name, dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC"))
+    manifest = check_copy(folder, report)
+    if manifest is None or args.check_only:
+        return report
+
     env = parse_env_file(Path(args.env_file).read_text("utf-8"))
     missing = missing_key_ids(manifest, env)
     report.record(
@@ -247,6 +368,7 @@ def run_drill(args: argparse.Namespace) -> Report:
 
     tag = secrets.token_hex(4)
     net, pg, web = f"kts-drill-{tag}", f"kts-drill-pg-{tag}", f"kts-drill-web-{tag}"
+    serve_net, forward = f"{net}-serve", f"kts-drill-fwd-{tag}"
     passwords = {name: secrets.token_hex(32) for name in ("SUPER", "OWNER", "WEB", "BACKUP")}
     app_image, backup_image = f"kts-platform:{args.release}", f"kts-backup:{args.release}"
     postgres_image = f"kts-postgres:{args.release}"
@@ -263,6 +385,7 @@ def run_drill(args: argparse.Namespace) -> Report:
     )
     app_env.chmod(0o600)
     try:
+        # The restored data never gets a route out: an internal network (SECURITY_BASELINE §14).
         docker("network", "create", "--internal", net)
         docker(
             "run", "-d", "--rm", "--name", pg, "--network", net, "--user", "999:999",
@@ -288,28 +411,41 @@ def run_drill(args: argparse.Namespace) -> Report:
             stream(
                 [*decrypt, "/copy/db.dump.age"],
                 ["exec", "-i", pg, "pg_restore", "-U", "postgres", "-d", "kts", "--exit-on-error"],
+                "database restore",
             )
             report.record("database restored")
         except RuntimeError as error:
             report.record("database restored", str(error))
             return report
 
+        # Rows before the migrations: a migration of a newer release may add rows of its own.
+        restored = json.loads(
+            docker("exec", pg, "psql", "-U", "postgres", "-d", "kts", "-Atc", ROW_COUNTS_SQL)
+        )
+        row_counts = manifest["row_counts"]
+        assert isinstance(row_counts, dict)
+        report.counts = compare_counts(row_counts, restored)
+        bad = [f"{row.table} {row.problem}" for row in report.counts if row.problem]
+        report.record("rows per table, exactly as in the copy", "; ".join(bad))
+
+        # The stored files: extracted in a throwaway container, hashed, compared with the
+        # imports of the restored database that keep their file (review of Gate 5).
+        expected = docker(
+            "exec", pg, "psql", "-U", "postgres", "-d", "kts", "-Atc", STORED_FILES_SQL,
+        ).split()  # fmt: skip
         try:
-            stream(
+            listing = stream(
                 [*decrypt, "/copy/uploads.tar.age"],
                 [
-                    "run",
-                    "--rm",
-                    "-i",
-                    "--network",
-                    "none",
-                    "--entrypoint",
-                    "tar",
-                    backup_image,
-                    "-t",
+                    "run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", backup_image,
+                    "-c", HASH_STORED_FILES,
                 ],
+                "uploads archive",
+            )  # fmt: skip
+            report.record(
+                f"stored files present and intact ({len(expected)})",
+                "; ".join(stored_file_problems(expected, listing)),
             )
-            report.record("uploads archive readable")
         except RuntimeError as error:
             report.record("uploads archive readable", str(error))
 
@@ -322,13 +458,6 @@ def run_drill(args: argparse.Namespace) -> Report:
             report.record("migrations")
         except RuntimeError as error:
             report.record("migrations", str(error))
-
-        restored = json.loads(
-            docker("exec", pg, "psql", "-U", "postgres", "-d", "kts", "-Atc", ROW_COUNTS_SQL)
-        )
-        report.counts = compare_counts(manifest.get("row_counts") or {}, restored)
-        bad = [f"{row.table} {row.problem}" for row in report.counts if row.problem]
-        report.record("rows per table", "; ".join(bad))
 
         for command, label in (
             ("verify-mfa-secrets", "TOTP secrets decrypt"),
@@ -345,34 +474,29 @@ def run_drill(args: argparse.Namespace) -> Report:
                 ok, failed = parsed
                 report.record(f"{label} ({ok} ok)", f"{failed} failed" if failed else "")
 
-        publish = ["-p", f"127.0.0.1:{args.serve}:8000"] if args.serve else []
-        network = ["--network", f"{net}-serve"] if args.serve else ["--network", net]
-        if args.serve:
-            docker("network", "create", f"{net}-serve")
-        docker(
-            "run",
-            "-d",
-            "--rm",
-            "--name",
-            web,
-            *network,
-            *publish,
-            "--env-file",
-            str(app_env),
-            app_image,
-        )
-        if args.serve:
-            docker("network", "connect", net, web)
+        # The application stays on the internal network. For the sign-in (--serve) only a
+        # forwarder joins both networks: it holds no data, and 127.0.0.1:PORT reaches the
+        # application through it, while the application itself has no route out (review of
+        # Gate 5).
+        docker("run", "-d", "--rm", "--name", web, "--network", net, "--env-file", str(app_env),
+               app_image)  # fmt: skip
         status = wait_for_ready(web)
         report.record("/readyz", "" if status == "200" else f"answer {status or 'none'}")
         if args.serve:
+            docker("network", "create", serve_net)
+            docker(
+                "run", "-d", "--rm", "--name", forward, "--network", serve_net,
+                "-p", f"127.0.0.1:{args.serve}:8080", "--entrypoint", "python", app_image,
+                "-c", FORWARDER.replace("@WEB@", web),
+            )  # fmt: skip
+            docker("network", "connect", net, forward)
             print(f"Restored instance: http://127.0.0.1:{args.serve}/ - sign in, then press Enter.")
             input()
         return report
     finally:
-        for container in (web, pg):
+        for container in (forward, web, pg):
             docker("rm", "-f", container, check=False)
-        for network_name in (f"{net}-serve", net):
+        for network_name in (serve_net, net):
             docker("network", "rm", network_name, check=False)
         shutil.rmtree(work, ignore_errors=True)
 
@@ -398,13 +522,27 @@ def wait_for_ready(container: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--copy", required=True, help="folder of one backup copy")
-    parser.add_argument("--identity", required=True, help="age private key file (offline copy)")
-    parser.add_argument("--env-file", required=True, help="platform.env from the offline copy")
-    parser.add_argument("--release", required=True, help="image tag: kts-platform:<release>")
+    parser.add_argument("--identity", help="age private key file (offline copy)")
+    parser.add_argument("--env-file", help="platform.env from the offline copy")
+    parser.add_argument("--release", help="image tag: kts-platform:<release>")
     parser.add_argument("--serve", type=int, help="keep the instance on 127.0.0.1:PORT")
+    parser.add_argument(
+        "--check-only",
+        action="store_true",
+        help="only check that the copy is complete and intact (before an emergency restore)",
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", help="show the error text of a failed step on screen"
+    )
     args = parser.parse_args(argv)
+    if not args.check_only and not (args.identity and args.env_file and args.release):
+        parser.error("--identity, --env-file and --release are needed unless --check-only")
+    global VERBOSE
+    VERBOSE = args.verbose
 
     report = run_drill(args)
+    if args.check_only:
+        return 0 if report.passed else 1
     target = Path(args.copy) / f"restore-report-{dt.date.today():%Y-%m-%d}.md"
     target.write_text(report.markdown(), "utf-8")
     print(f"Report: {target}")

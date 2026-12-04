@@ -2,7 +2,10 @@
 # First setup of the production server (SECURITY_BASELINE §12; ARCHITECTURE §11). Ubuntu 24.04
 # LTS on Zone VPS III. The owner runs it as root, once, by the runbook (D-72):
 #
-#   sudo sh setup.sh <deploy user> <file with its SSH public key> [admin address for SSH]
+#   sh /opt/kts/platform/deploy/prod/server/setup.sh <deploy user> <SSH public key file> [admin address]
+#
+# From the release unpacked by root (runbook, section 2): /opt/kts/releases/<tag>, with the link
+# /opt/kts/platform to it. The files it checks first, before any change.
 #
 # KEEP THE CURRENT SSH SESSION OPEN until a new login as the deploy user (key, sudo) works:
 # the script turns off root and password logins. It is idempotent: a second run changes nothing.
@@ -45,6 +48,37 @@ if ! printf '%s' "$user" | grep -Eq '^[a-z][a-z0-9_-]{1,30}$'; then
   echo "setup: unusual user name: $user" >&2
   exit 1
 fi
+# Everything this script and the timers need is checked before anything changes, above all before
+# SSH is closed to root (review of Gate 5): the release folder as the runbook unpacks it.
+for needed in deploy/prod/platform.env.example deploy/prod/kts-compose.sh \
+  deploy/prod/server/monitor.env.example deploy/prod/server/report.sh \
+  deploy/prod/server/disk-check.sh deploy/prod/server/systemd/kts-backup.service \
+  deploy/prod/server/systemd/kts-backup.timer deploy/prod/server/systemd/kts-disk.service \
+  deploy/prod/server/systemd/kts-disk.timer deploy/prod/server/systemd/kts-backup-failed.service; do
+  if [ ! -f "$repo/$needed" ]; then
+    echo "setup: $repo/$needed is missing: unpack the whole release (runbook, section 2)" >&2
+    exit 1
+  fi
+done
+# Root runs these files from its timers: they and every folder above them belong to root and
+# nobody else may write there (review of Gate 5).
+real=$(cd "$repo" && pwd -P)
+writable=$(find "$real" \( ! -user root -o \( ! -type l -perm /022 \) \) -print | head -5)
+if [ -n "$writable" ]; then
+  echo "setup: $real must belong to root and be writable by root only; first offenders:" >&2
+  echo "$writable" >&2
+  exit 1
+fi
+for start in "$repo" "$real"; do
+  dir=$start
+  while [ "$dir" != / ]; do
+    if [ "$(stat -c %U "$dir")" != root ] || [ -n "$(find "$dir" -maxdepth 0 ! -type l -perm /022)" ]; then
+      echo "setup: $dir must belong to root and be writable by root only" >&2
+      exit 1
+    fi
+    dir=$(dirname "$dir")
+  done
+done
 
 export DEBIAN_FRONTEND=noninteractive
 echo "== packages"
@@ -85,6 +119,9 @@ ufw default deny incoming
 ufw default allow outgoing
 if [ -n "$admin_address" ]; then
   ufw allow from "$admin_address" to any port 22 proto tcp
+  # A first run without the address allowed 22 to everyone: that rule goes (IPv4 and IPv6),
+  # otherwise it would keep SSH open next to the narrow one (review of Gate 5).
+  ufw delete allow 22/tcp > /dev/null 2>&1 || true
 else
   ufw allow 22/tcp
 fi
@@ -142,6 +179,8 @@ done
 systemctl daemon-reload
 systemctl enable kts-backup.timer kts-disk.timer
 systemctl start kts-disk.timer
-# The backup timer starts once platform.env is filled and the stack runs (runbook).
+# The backup timer is started by the runbook right after the first backup by hand succeeded
+# (section 2, step 8): before that platform.env is empty and every night would report a failure.
+# verify.sh checks that it is active and has its next run.
 
 echo "== done. Next: a new SSH login as $user (key, sudo), then the runbook, section Install."

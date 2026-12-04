@@ -3,8 +3,8 @@
 Основание: `SECURITY_BASELINE.md` §6, §6.1, §12, §14, §16, §18; `ARCHITECTURE.md` §11; D-72, D-73.
 
 Кто выполняет: на сервере — только владелец или назначенный KTS администратор (D-72). Агенты
-доступа к серверу не имеют. Команды выполняются из каталога репозитория на сервере
-(`/opt/kts/platform`), если не сказано иное.
+доступа к серверу не имеют. Команды выполняются из каталога текущего выпуска на сервере
+(`/opt/kts/platform`, ссылка на `/opt/kts/releases/<тег>`), если не сказано иное.
 
 Обозначения:
 - `<домен>` — production-домен (Q-28);
@@ -27,24 +27,33 @@
 
 ## 2. Установка
 
-1. Первичная настройка. На сервере под root скопировать каталог `deploy/prod/server` и файл
-   публичного SSH-ключа, затем выполнить:
-   ```sh
-   sh setup.sh <пользователь> <файл-ключа.pub> [<адрес администратора для SSH>]
-   ```
-   **Текущую сессию не закрывать.** Во втором терминале проверить: `ssh <пользователь>@<сервер>`,
-   затем `sudo -v`. Только после этого закрыть root-сессию.
+Код на сервере принадлежит root: выпуск распаковывается в `/opt/kts/releases/<тег>`, а
+`/opt/kts/platform` — ссылка на текущий выпуск. Таймеры root исполняют только файлы root
+(ревью Gate 5). Учётных данных GitHub на сервере нет: архив выпуска готовится на машине
+администратора.
 
-2. Репозиторий. Под пользователем развёртывания:
+1. **Архив выпуска** — на машине администратора, из репозитория:
    ```sh
-   sudo mkdir -p /opt/kts && sudo chown "$USER" /opt/kts
-   git clone <репозиторий> /opt/kts/platform
-   cd /opt/kts/platform
-   git checkout <тег>
+   git archive --format=tar.gz -o kts-<тег>.tar.gz <тег>
+   scp kts-<тег>.tar.gz <файл-ключа.pub> root@<сервер>:
    ```
-   Если `setup.sh` запускался из другой копии, повторить
-   `sudo sh deploy/prod/server/setup.sh …`: юниты systemd должны указывать на
-   `/opt/kts/platform`.
+
+2. **Распаковка и первичная настройка** — на сервере под root:
+   ```sh
+   mkdir -p /opt/kts/releases/<тег>
+   tar -xzf kts-<тег>.tar.gz -C /opt/kts/releases/<тег> --no-same-owner
+   chown -R root:root /opt/kts && chmod -R go-w /opt/kts
+   ln -sfn releases/<тег> /opt/kts/platform
+   sh /opt/kts/platform/deploy/prod/server/setup.sh <пользователь> <файл-ключа.pub> [<адрес администратора>]
+   passwd <пользователь>
+   ```
+   `setup.sh` сначала проверяет, что выпуск распакован целиком и принадлежит root, и только потом
+   меняет SSH. Пароль пользователя развёртывания нужен для `sudo`: SSH-ключа без него мало, чтобы
+   получить root. Пароль хранится в менеджере паролей, не на сервере.
+
+   **Текущую сессию не закрывать.** Во втором терминале проверить: `ssh <пользователь>@<сервер>`,
+   затем `sudo -v` (спросит пароль). Только после этого закрыть root-сессию: вход root по SSH
+   выключен.
 
 3. Секреты: `sudo nano /etc/kts/platform.env` (шаблон уже там). Что вписать:
    - `KTS_RELEASE=<тег>`, `KTS_DOMAIN=<домен>`, `KTS_CADDY_TLS=<e-mail для Let's Encrypt>`;
@@ -54,6 +63,8 @@
      Нужны до сборки: Compose проверяет все обязательные значения;
    - `KTS_BACKUP_AGE_RECIPIENT` — **публичный** ключ `age` (раздел 3);
    - `KTS_BACKUP_REMOTE` и `KTS_OFFSITE_*` — хранилище с учётными данными «только запись».
+     Без хранилища копия завершается ошибкой: копия, которая не покидает сервер, — не копия.
+     `KTS_BACKUP_LOCAL_ONLY` на сервере не задавать (только CI и локальный staging).
      Для Storage Box (SFTP) ещё `KTS_OFFSITE_KNOWN_HOSTS` — ключ хоста хранилища одной строкой
      `known_hosts`. Без него копия не отправляется: rclone принял бы любой сервер, и посредник в
      сети получил бы пароль хранилища. Как получить: `ssh-keyscan -p 23 -t ed25519
@@ -70,12 +81,16 @@
    - ожидание отметки копии раз в сутки;
    - ожидание отметки диска раз в час.
 
-5. Сборка и запуск:
+5. Сборка, проверка образов и запуск (из `/opt/kts/platform`):
    ```sh
    kc build
+   sudo sh deploy/prod/server/scan.sh
    kc up -d --wait
    ```
-   Миграции выполняет сервис `migrate` под `kts_owner`. Web поднимается только после них.
+   `scan.sh` проверяет Trivy **именно собранные здесь** образы и пишет их ID и итог в
+   `/var/log/kts/trivy-<тег>.txt`. Итог `FAIL` — исправляемая уязвимость High или Critical: такую
+   сборку не запускать (§10, §15 п. 5). Миграции выполняет сервис `migrate` под `kts_owner`. Web
+   поднимается только после них.
 
 6. Первый администратор:
    ```sh
@@ -83,9 +98,20 @@
    ```
    Команда печатает одноразовую ссылку. Открыть её, задать пароль, подключить TOTP.
 
-7. Проверки:
-   - на сервере: `sudo sh deploy/prod/server/verify.sh`. Строка «last backup succeeded» станет OK
-     после шага 8;
+7. Первая копия вручную, проверка, что она появилась в хранилище, и **только затем** — таймер
+   ночных копий:
+   ```sh
+   sudo systemctl start kts-backup.service
+   journalctl -u kts-backup.service -n 20
+   sudo systemctl start kts-backup.timer
+   systemctl list-timers kts-backup.timer
+   ```
+   В журнале — строки `backup: … bytes` и `backup: sent …`. У таймера — время следующего запуска
+   в 02:00.
+
+8. Проверки:
+   - на сервере: `sudo sh deploy/prod/server/verify.sh [<адрес администратора>]`. С адресом скрипт
+     проверяет и то, что SSH открыт только для него;
    - с машины администратора:
      - `python deploy/prod/smoke_check.py --domain <домен>`;
      - `nmap -Pn -p- <адрес сервера>`.
@@ -93,13 +119,7 @@
      Ожидается: все `OK`; открыты только 22, 80, 443.
    - пройти `docs/SERVER_CHECKLIST.md` и отметить пункты.
 
-8. Первая копия вручную, затем проверка, что копия появилась в хранилище:
-   ```sh
-   sudo systemctl start kts-backup.service
-   journalctl -u kts-backup.service -n 20
-   ```
-
-9. Пробное восстановление этой копии (раздел 6) — **до доступа пользователей** (§15 п. 8).
+9. Пробное восстановление первой копии (раздел 6) — **до доступа пользователей** (§15 п. 8).
 
 ## 3. Ключи, офлайн-копии и реестр версий (§6.1)
 
@@ -138,32 +158,50 @@ age-keygen -o kts-backup-<гггг-мм>.key
    sudo systemctl start kts-backup.service
    journalctl -u kts-backup.service -n 5
    ```
-   Должна появиться строка `backup: … bytes` без ошибок.
-3. Код:
+   Должны появиться строки `backup: … bytes` и `backup: sent …` без ошибок.
+3. Код. На машине администратора — архив выпуска, как в разделе 2, шаг 1, и `scp` его
+   пользователю развёртывания. На сервере:
    ```sh
-   git fetch --tags
-   git checkout <новый тег>
+   sudo sh /opt/kts/platform/deploy/prod/server/release.sh unpack ~/kts-<новый тег>.tar.gz <новый тег>
+   sudo sh /opt/kts/platform/deploy/prod/server/release.sh switch <новый тег>
    ```
-   В `/etc/kts/platform.env` — `KTS_RELEASE=<новый тег>`.
-4. Сборка и перезапуск:
+   В `/etc/kts/platform.env` — `KTS_RELEASE=<новый тег>`. Прежний выпуск остаётся в
+   `/opt/kts/releases/<прежний тег>` без изменений: он нужен для отката.
+4. Сборка, проверка образов и перезапуск (из `/opt/kts/platform`):
    ```sh
    kc build
+   sudo sh deploy/prod/server/scan.sh
    kc up -d --wait
    ```
-   `migrate` применит миграции.
+   `scan.sh` с итогом `FAIL` — сборку не запускать (раздел 2, шаг 5). `migrate` применит
+   миграции.
 5. Smoke-проверка: `python deploy/prod/smoke_check.py --domain <домен>` с машины администратора и
-   вход в интерфейс.
+   вход в интерфейс. `sudo sh deploy/prod/server/verify.sh` — все `OK`.
 6. Запись в журнал выпусков (раздел 10).
 
-**Откат.** Вернуть `KTS_RELEASE=<прежний тег>` и `git checkout <прежний тег>`, затем
-`kc up -d --wait`: образы прежнего тега остались на сервере. Миграции пишутся по правилу
-«расширить, затем сузить» (`ARCHITECTURE.md` §11), поэтому прежний код работает с новой схемой.
-Если выпуск сузил схему — восстановление копии из шага 2 (раздел 7).
+**Откат.** Миграции пишутся по правилу «расширить, затем сузить» (`ARCHITECTURE.md` §11), поэтому
+прежний код работает с новой схемой. Но мигратор прежнего выпуска не знает новой ревизии и
+остановится на ней: откат запускает приложение **без мигратора**.
+```sh
+sudo sh /opt/kts/platform/deploy/prod/server/release.sh switch <прежний тег>
+```
+В `platform.env` — `KTS_RELEASE=<прежний тег>`. Затем из `/opt/kts/platform`:
+```sh
+kc up -d --no-deps --wait web worker
+```
+Образы прежнего тега остались на сервере, и они уже проверены `scan.sh` (их запись —
+`/var/log/kts/trivy-<прежний тег>.txt`). Если выпуск сузил схему — восстановление копии из шага 2
+(раздел 7).
 
 **Плановые обновления** — раз в месяц, при Critical или High с эксплуатацией — в течение 7 дней
-(§10). Пересборка того же тега подтягивает обновления безопасности ОС в образах:
-`kc build --pull --no-cache`, затем `kc up -d --wait`. Сам сервер обновляет
-`unattended-upgrades`.
+(§10). Пересборка того же тега подтягивает обновления безопасности ОС в образах, поэтому после неё
+— снова `scan.sh`:
+```sh
+kc build --pull --no-cache
+sudo sh deploy/prod/server/scan.sh
+kc up -d --wait
+```
+Сам сервер обновляет `unattended-upgrades`.
 
 ## 5. Ротация ключей
 
@@ -225,28 +263,53 @@ kc exec postgres psql -U postgres -d kts
 
 ## 7. Аварийное восстановление (RPO ≤ 24 ч, RTO ≤ 4 ч)
 
-1. Новый сервер: раздел 2, шаги 1–4. `platform.env` берётся из офлайн-копии; версии ключей — по
+1. На машине администратора — проверить копию **до** восстановления. Скачанная копия не должна
+   быть повреждённой или неполной:
+   ```sh
+   python deploy/prod/restore_drill.py --copy <папка копии> --check-only
+   ```
+   Ожидается: все `OK`. Иначе взять предыдущую копию.
+2. Новый сервер: раздел 2, шаги 1–4. `platform.env` берётся из офлайн-копии; версии ключей — по
    манифесту восстанавливаемой копии.
-2. Поднять только БД: `kc up -d --wait postgres`. Роли создаст `01-roles.sh`.
-3. На машине администратора расшифровать и передать копию в БД потоком. Расшифрованный файл не
-   сохранять:
+3. Собрать образы и проверить их — **без запуска приложения**:
    ```sh
-   age -d -i <ключ age> db.dump.age | ssh <пользователь>@<сервер> \
-     "sudo /opt/kts/platform/deploy/prod/kts-compose.sh exec -T postgres pg_restore -U postgres -d kts --exit-on-error"
+   kc build
+   sudo sh deploy/prod/server/scan.sh
    ```
-4. Загрузки:
+4. Поднять только БД: `kc up -d --wait postgres`. Роли создаст `01-roles.sh`.
+5. Передать копию в БД потоком; расшифрованный файл нигде не сохраняется. `sudo` спрашивает пароль
+   в терминале, а данные идут по отдельному каналу — поэтому два терминала.
+   - Терминал A (сервер, `ssh -t <пользователь>@<сервер>`): канал и приём.
+     ```sh
+     mkfifo ~/restore.pipe && chmod 600 ~/restore.pipe
+     sudo /opt/kts/platform/deploy/prod/kts-compose.sh exec -T postgres \
+       pg_restore -U postgres -d kts --exit-on-error < ~/restore.pipe
+     ```
+   - Терминал B (машина администратора): расшифровка и передача.
+     ```sh
+     age -d -i <ключ age> db.dump.age | ssh <пользователь>@<сервер> 'cat > ~/restore.pipe'
+     ```
+   Когда команда в терминале A закончится без ошибок — `rm ~/restore.pipe`.
+6. Загрузки — так же, через канал. Терминал A:
    ```sh
-   age -d -i <ключ age> uploads.tar.age | ssh <пользователь>@<сервер> \
-     "sudo docker run --rm -i --user 0:0 --entrypoint tar -v kts_uploads:/data kts-platform:<тег> -C /data -x"
+   mkfifo ~/restore.pipe && chmod 600 ~/restore.pipe
+   sudo docker run --rm -i --user 0:0 --network none --entrypoint tar \
+     -v kts_uploads:/data kts-platform:<тег> -C /data -x < ~/restore.pipe
    ```
-5. Запуск и проверки:
+   Терминал B:
+   ```sh
+   age -d -i <ключ age> uploads.tar.age | ssh <пользователь>@<сервер> 'cat > ~/restore.pipe'
+   ```
+   Затем `rm ~/restore.pipe`.
+7. Запуск и проверки:
    ```sh
    kc up -d --wait
    kc exec web python -m app.cli verify-mfa-secrets
    kc exec web python -m app.cli verify-secrets
    ```
    Затем smoke-проверка и вход.
-6. DNS (A-запись) — на новый адрес. Первая копия, проверочный лист, запись в журнал инцидентов.
+8. DNS (A-запись) — на новый адрес. Первая копия и таймер (раздел 2, шаг 7), проверочный лист,
+   запись в журнал инцидентов.
 
 ## 8. Мониторинг и реакция
 

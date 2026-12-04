@@ -61,3 +61,11 @@ def test_an_sftp_storage_without_a_pinned_host_key_is_refused(known_hosts: str) 
 def test_a_pinned_key_or_another_storage_passes_the_check(env: dict[str, str]) -> None:
     """The script goes on past the check (and stops later: there is no /backups here)."""
     assert REFUSED not in run(**env).stderr
+
+
+def test_a_copy_that_never_leaves_the_server_fails() -> None:
+    """Review of Gate 5: an empty KTS_BACKUP_REMOTE used to end in success and a "BACKUP ok"."""
+    refused = run(KTS_BACKUP_REMOTE="")
+    assert refused.returncode == 1 and "a copy that never leaves the server" in refused.stderr
+    local = run(KTS_BACKUP_REMOTE="", KTS_BACKUP_LOCAL_ONLY="1")
+    assert "a copy that never leaves the server" not in local.stderr  # stops later: no /backups

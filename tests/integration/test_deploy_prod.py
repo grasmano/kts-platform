@@ -260,3 +260,50 @@ def test_database_image_is_patched_and_has_no_gosu(config: dict[str, Any]) -> No
     dockerfile = (ROOT / "deploy" / "prod" / "postgres" / "Dockerfile").read_text("utf-8")
     assert "apt-get upgrade" in dockerfile
     assert "rm -f /usr/local/bin/gosu" in dockerfile
+
+
+# --- review of Gate 5 ---------------------------------------------------------------------------
+
+BACKSLASH = chr(92)  # psql meta-commands start with it
+
+
+def test_role_passwords_never_reach_a_command_line() -> None:
+    """psql reads them from its environment (getenv): the process list shows no password."""
+    script = (ROOT / "deploy" / "prod" / "initdb" / "01-roles.sh").read_text("utf-8")
+    assert "--set=" not in script and "-v owner_password" not in script
+    for name in ("owner_password", "web_password", "backup_password"):
+        assert f"{BACKSLASH}getenv {name} KTS_" in script
+
+
+def test_the_monitoring_url_goes_to_curl_on_stdin() -> None:
+    report = (SERVER / "report.sh").read_text("utf-8")
+    assert "--config -" in report
+    assert not re.search(r'curl[^\n]*"\$url"', report)
+
+
+def test_the_server_scans_with_the_same_trivy_as_ci() -> None:
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
+    scan = (SERVER / "scan.sh").read_text("utf-8")
+    pinned = re.search(r"aquasec/trivy:[0-9.]+@sha256:[0-9a-f]{64}", scan)
+    assert pinned and pinned.group(0) in ci
+
+
+def test_setup_checks_the_release_before_it_closes_ssh() -> None:
+    """The whole release and root ownership are checked before root loses its SSH login."""
+    setup = (SERVER / "setup.sh").read_text("utf-8")
+    sshd = setup.index('echo "== sshd"')
+    assert setup.index("deploy/prod/platform.env.example") < sshd
+    assert setup.index("must belong to root") < sshd
+    # A narrow SSH rule replaces the broad one of an earlier run.
+    assert "ufw delete allow 22/tcp" in setup
+    # The backup timer is started by the runbook after the first backup, and verify.sh checks it.
+    verify = (SERVER / "verify.sh").read_text("utf-8")
+    assert "NextElapseUSecRealtime" in verify and "code_owned_by_root" in verify
+
+
+def test_the_backup_needs_the_external_storage_unless_told_local(config: dict[str, Any]) -> None:
+    backup = services(config)["backup"]
+    assert "KTS_BACKUP_LOCAL_ONLY" in backup["environment"]
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
+    assert 'echo "KTS_BACKUP_LOCAL_ONLY=1"' in ci
+    assert "sh tools/ci/backup_drill.sh" in ci

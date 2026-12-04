@@ -10,8 +10,10 @@
 # postgres is rejected by pg_hba.conf.
 #
 # Passwords are hex strings (the runbook generates them with openssl rand -hex 32): they go into
-# connection URLs unescaped. They never enter the SQL text through the shell: psql variables,
-# quoted as literals (:'name' and format(%L)); the heredoc is quoted, the shell expands nothing.
+# connection URLs unescaped. They never enter the SQL text through the shell, and never a command
+# line (the process list would show them; review of Gate 5): psql reads them from its own
+# environment with \getenv and quotes them as literals (:'name' and format(%L)); the heredoc is
+# quoted, the shell expands nothing.
 set -eu
 
 value=""
@@ -23,10 +25,10 @@ for name in KTS_OWNER_DB_PASSWORD KTS_WEB_DB_PASSWORD KTS_BACKUP_DB_PASSWORD; do
   fi
 done
 
-psql -v ON_ERROR_STOP=1 -v VERBOSITY=terse --username "$POSTGRES_USER" --dbname postgres \
-  --set=owner_password="$KTS_OWNER_DB_PASSWORD" \
-  --set=web_password="$KTS_WEB_DB_PASSWORD" \
-  --set=backup_password="$KTS_BACKUP_DB_PASSWORD" <<'SQL'
+psql -v ON_ERROR_STOP=1 -v VERBOSITY=terse --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+\getenv owner_password KTS_OWNER_DB_PASSWORD
+\getenv web_password KTS_WEB_DB_PASSWORD
+\getenv backup_password KTS_BACKUP_DB_PASSWORD
 SELECT format(
   'CREATE ROLE kts_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',
   :'owner_password'

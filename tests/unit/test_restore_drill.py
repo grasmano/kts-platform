@@ -5,6 +5,7 @@ copy made before the rotation of both keys is restored with the key versions of 
 """
 
 import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -40,33 +41,115 @@ def test_a_copy_before_rotation_needs_the_old_versions() -> None:
     assert restore_drill.missing_key_ids({"totp_key_ids": [], "secret_key_ids": []}, {}) == {}
 
 
-def test_checksums_find_a_changed_file(tmp_path: Path) -> None:
-    (tmp_path / "db.dump.age").write_bytes(b"one")
-    (tmp_path / "uploads.tar.age").write_bytes(b"two")
-    sums = "".join(
-        f"{hashlib.sha256(data).hexdigest()}  {name}\n"
-        for name, data in (("db.dump.age", b"one"), ("uploads.tar.age", b"two"))
+def _copy(folder: Path, data: dict[str, bytes] | None = None) -> dict[str, object]:
+    """A synthetic copy: the two encrypted files, SHA256SUMS and the manifest that matches."""
+    data = data or {"db.dump.age": b"one", "uploads.tar.age": b"two"}
+    for name, content in data.items():
+        (folder / name).write_bytes(content)
+    digests = {name: hashlib.sha256(content).hexdigest() for name, content in data.items()}
+    (folder / "SHA256SUMS").write_text(
+        "".join(f"{digest}  {name}\n" for name, digest in digests.items()), "utf-8"
     )
-    (tmp_path / "SHA256SUMS").write_text(sums, "utf-8")
-    assert restore_drill.checksum_problems(tmp_path) == []
+    manifest: dict[str, object] = {"files": digests, "row_counts": {"core.app_user": 1}}
+    (folder / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+    return manifest
+
+
+def test_checksums_find_a_changed_file(tmp_path: Path) -> None:
+    manifest = _copy(tmp_path)
+    assert restore_drill.checksum_problems(tmp_path, manifest) == []
     (tmp_path / "uploads.tar.age").write_bytes(b"changed")
-    assert restore_drill.checksum_problems(tmp_path) == ["uploads.tar.age: checksum differs"]
+    assert restore_drill.checksum_problems(tmp_path, manifest) == [
+        "uploads.tar.age: checksum differs"
+    ]
 
 
-def test_row_counts_fail_only_on_a_missing_or_emptied_table() -> None:
+def test_an_empty_or_partial_checksum_list_is_a_problem(tmp_path: Path) -> None:
+    """Review of Gate 5: an empty SHA256SUMS used to pass."""
+    manifest = _copy(tmp_path)
+    (tmp_path / "SHA256SUMS").write_text("", "utf-8")
+    problems = restore_drill.checksum_problems(tmp_path, manifest)
+    assert problems and "SHA256SUMS lists []" in problems[0]
+    _copy(tmp_path)
+    lines = (tmp_path / "SHA256SUMS").read_text("utf-8").splitlines()
+    (tmp_path / "SHA256SUMS").write_text(lines[0] + "\n", "utf-8")
+    assert restore_drill.checksum_problems(tmp_path, manifest)
+
+
+def test_the_manifest_and_the_checksum_list_must_agree(tmp_path: Path) -> None:
+    manifest = _copy(tmp_path)
+    other = {**manifest, "files": {"db.dump.age": "0" * 64, "uploads.tar.age": "1" * 64}}
+    assert restore_drill.checksum_problems(tmp_path, other) == [
+        "the manifest's checksums differ from SHA256SUMS"
+    ]
+
+
+def test_a_damaged_copy_is_never_restored(tmp_path: Path) -> None:
+    """The drill stops before decrypting: no Docker is needed to see it (--check-only too)."""
+    _copy(tmp_path)
+    (tmp_path / "db.dump.age").write_bytes(b"changed")
+    report = restore_drill.Report(tmp_path.name, "now")
+    assert restore_drill.check_copy(tmp_path, report) is None
+    assert not report.passed
+    assert restore_drill.main(["--copy", str(tmp_path), "--check-only"]) == 1
+    _copy(tmp_path)
+    assert restore_drill.main(["--copy", str(tmp_path), "--check-only"]) == 0
+
+
+def test_a_copy_without_row_counts_is_refused(tmp_path: Path) -> None:
+    manifest = _copy(tmp_path)
+    del manifest["row_counts"]
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+    report = restore_drill.Report(tmp_path.name, "now")
+    assert restore_drill.check_copy(tmp_path, report) is None
+    assert report.checks[-1] == (
+        "row counts in the manifest",
+        "missing: nothing to compare the restore with",
+    )
+
+
+def test_row_counts_must_match_exactly() -> None:
+    """The backup counts rows in the snapshot of its dump: any loss is a failure, also 10 000 rows
+    down to one (review of Gate 5)."""
     rows = restore_drill.compare_counts(
-        {"core.app_user": 3, "core.audit_log": 40, "erply.sync_run": 5, "core.role": 4},
-        {"core.app_user": 3, "core.audit_log": 42, "erply.sync_run": 0, "core.new": 1},
+        {"core.app_user": 3, "core.audit_log": 10000, "erply.sync_run": 5, "core.role": 4},
+        {"core.app_user": 3, "core.audit_log": 1, "erply.sync_run": 0, "core.new": 1},
     )
     problems = {row.table: row.problem for row in rows}
     assert problems == {
         "core.app_user": "",
-        # Counted just after the dump: a busy table may differ a little.
-        "core.audit_log": "",
-        "core.new": "",
+        "core.audit_log": "rows differ",
+        "core.new": "not in the manifest",
         "core.role": "missing after restore",
-        "erply.sync_run": "empty after restore",
+        "erply.sync_run": "rows differ",
     }
+
+
+def test_stored_files_are_checked_by_name_and_content() -> None:
+    good, lost, changed = "a" * 64, "b" * 64, "c" * 64
+    listing = (
+        f"{good}  logistics_audit/files/{good}.xlsx\n"
+        f"{'d' * 64}  logistics_audit/files/{changed}.xlsx\n"
+    )
+    assert restore_drill.stored_file_problems([good, lost, changed], listing) == [
+        f"{lost[:12]}… missing",
+        f"{changed[:12]}… content differs",
+    ]
+    assert restore_drill.stored_file_problems([good], listing) == []
+
+
+def test_a_failed_step_never_carries_the_database_text(capsys: pytest.CaptureFixture[str]) -> None:
+    """PostgreSQL may quote a row's value in its message; the report goes to the journal."""
+    leak = b"ERROR: duplicate key\nDETAIL: Key (login)=(anna.k) already exists."
+    error = restore_drill._failed("database restore", "exit 0 and 1", leak)
+    assert "anna.k" not in str(error) and "database restore failed" in str(error)
+    assert capsys.readouterr().err == ""  # not even on screen without --verbose
+    restore_drill.VERBOSE = True
+    try:
+        restore_drill._failed("database restore", "exit 0 and 1", leak)
+    finally:
+        restore_drill.VERBOSE = False
+    assert "anna.k" in capsys.readouterr().err  # on screen only, with a warning
 
 
 @pytest.mark.parametrize(
