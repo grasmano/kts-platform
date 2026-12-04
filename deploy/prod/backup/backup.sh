@@ -9,6 +9,7 @@
 #   KTS_BACKUP_AGE_RECIPIENT - the age public key; the private key is never on the server;
 #   KTS_BACKUP_REMOTE        - rclone destination ("remote:bucket/path"); empty: local only;
 #   RCLONE_CONFIG_*          - the remote, with write-only credentials (Q-30);
+#   KTS_OFFSITE_KNOWN_HOSTS  - for an SFTP remote (Storage Box): its host key, known_hosts lines;
 #   KTS_BACKUP_KEEP_LOCAL    - copies kept on the server (default 2: the disk is 50 GB).
 #
 # Plain text exists only in the work folder of this run, which is removed on every exit. The
@@ -23,6 +24,18 @@ if ! printf '%s' "$recipient" | grep -Eq '^age1[0-9a-z]{58}$'; then
 fi
 keep=${KTS_BACKUP_KEEP_LOCAL:-2}
 case $keep in ''|*[!0-9]*|0) echo "backup: KTS_BACKUP_KEEP_LOCAL must be 1 or more" >&2; exit 1;; esac
+# An SFTP storage (Storage Box) is reached only with its host key pinned: rclone without a
+# known_hosts file accepts any server, and a man in the middle would get the storage password
+# (security review of Gate 5, owner 04.12.2026). Checked before anything is dumped.
+known_hosts=${KTS_OFFSITE_KNOWN_HOSTS:-}
+host_key='^[^ ]+ (ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|rsa-sha2-(256|512)|ssh-rsa) [A-Za-z0-9+/]+=*$'
+if [ -n "${KTS_BACKUP_REMOTE:-}" ] && [ "${RCLONE_CONFIG_OFFSITE_TYPE:-}" = sftp ]; then
+  if [ -z "$known_hosts" ] || printf '%s
+' "$known_hosts" | grep -Evq "$host_key"; then
+    echo "backup: KTS_OFFSITE_KNOWN_HOSTS must hold the storage's host key (known_hosts lines)" >&2
+    exit 1
+  fi
+fi
 
 root=/backups
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -100,6 +113,13 @@ done
 # 6. External storage. Write-only credentials: rclone neither lists nor deletes there; retention
 #    is the storage's own lifecycle rule (runbook, Q-30).
 if [ -n "${KTS_BACKUP_REMOTE:-}" ]; then
+  if [ "${RCLONE_CONFIG_OFFSITE_TYPE:-}" = sftp ]; then
+    hosts=$(mktemp)
+    trap 'rm -f "$hosts"' EXIT INT TERM
+    printf '%s
+' "$known_hosts" > "$hosts"
+    export RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE="$hosts"
+  fi
   rclone copy --immutable --no-traverse --s3-no-check-bucket "$final" "$KTS_BACKUP_REMOTE/$stamp"
   echo "backup: sent $stamp"
 else

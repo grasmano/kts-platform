@@ -227,6 +227,8 @@ def test_backup_runs_only_on_demand_with_the_read_only_login(config: dict[str, A
     assert mounts["/srv/kts/data"]["read_only"] is True
     assert mounts["/backups"]["source"] == "backups"
     assert set(backup["networks"]) == {"backend", "egress"}
+    # An SFTP storage (Storage Box) gets its host key pinned (security review of Gate 5).
+    assert "KTS_OFFSITE_KNOWN_HOSTS" in backup["environment"]
     # Never an encryption key of the application, never the private age key.
     for key in backup["environment"]:
         assert key not in {"KTS_TOTP_KEYS", "KTS_SECRET_KEYS", "KTS_DATABASE_URL"}

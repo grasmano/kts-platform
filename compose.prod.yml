@@ -211,6 +211,9 @@ services:
       RCLONE_CONFIG_OFFSITE_USER: ${KTS_OFFSITE_USER:-}
       RCLONE_CONFIG_OFFSITE_PASS: ${KTS_OFFSITE_PASS:-}
       RCLONE_CONFIG_OFFSITE_PORT: ${KTS_OFFSITE_PORT:-}
+      # SFTP only: the storage's host key (known_hosts lines, public); backup.sh refuses an SFTP
+      # remote without it.
+      KTS_OFFSITE_KNOWN_HOSTS: ${KTS_OFFSITE_KNOWN_HOSTS:-}
     volumes:
       - backups:/backups
       - uploads:/srv/kts/data:ro

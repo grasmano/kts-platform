@@ -68,6 +68,10 @@
     `docs/reviews/2026-12-04-gate5-portion-{1,2}-request.md`, метки `gate5-production` и
     `gate5-app`); параллельно `/security-review` силами Claude. Затем исправление Critical и High,
     проверочное ревью по D-67.
+    `/security-review` (04.12.2026): уязвимостей HIGH или MEDIUM нет. Ниже порога — rclone по SFTP
+    не проверял ключ хоста; по решению владельца закреплён (`KTS_OFFSITE_KNOWN_HOSTS`, D-73,
+    RUNBOOK §2, тесты `tests/unit/test_backup_script.py`). Это изменение — после снимка порции 1,
+    в проверочное ревью.
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`
