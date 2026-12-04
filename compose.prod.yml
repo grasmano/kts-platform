@@ -182,6 +182,46 @@ services:
     mem_limit: 768m
     cpus: 1.0
 
+  # Not started by `up`: the server's timer runs `kts-compose.sh run --rm backup` at 02:00
+  # Europe/Tallinn, the runbook before a release (SECURITY_BASELINE §12, §14).
+  backup:
+    <<: *hardened
+    profiles: [backup]
+    restart: "no"
+    image: kts-backup:${KTS_RELEASE:?set KTS_RELEASE}
+    build: deploy/prod/backup
+    environment:
+      PGHOST: postgres
+      PGDATABASE: kts
+      PGUSER: kts_backup
+      PGPASSWORD: ${KTS_BACKUP_DB_PASSWORD:?set KTS_BACKUP_DB_PASSWORD}
+      KTS_BACKUP_AGE_RECIPIENT: ${KTS_BACKUP_AGE_RECIPIENT:?set KTS_BACKUP_AGE_RECIPIENT}
+      KTS_BACKUP_REMOTE: ${KTS_BACKUP_REMOTE:-}
+      # The external storage (Q-30), write-only credentials: rclone reads its remote "offsite"
+      # from these variables, no configuration file.
+      RCLONE_CONFIG_OFFSITE_TYPE: ${KTS_OFFSITE_TYPE:-}
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${KTS_OFFSITE_PROVIDER:-}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${KTS_OFFSITE_ENDPOINT:-}
+      RCLONE_CONFIG_OFFSITE_REGION: ${KTS_OFFSITE_REGION:-}
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${KTS_OFFSITE_ACCESS_KEY_ID:-}
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${KTS_OFFSITE_SECRET_ACCESS_KEY:-}
+      RCLONE_CONFIG_OFFSITE_HOST: ${KTS_OFFSITE_HOST:-}
+      RCLONE_CONFIG_OFFSITE_USER: ${KTS_OFFSITE_USER:-}
+      RCLONE_CONFIG_OFFSITE_PASS: ${KTS_OFFSITE_PASS:-}
+      RCLONE_CONFIG_OFFSITE_PORT: ${KTS_OFFSITE_PORT:-}
+    volumes:
+      - backups:/backups
+      - uploads:/srv/kts/data:ro
+    tmpfs:
+      - /tmp:uid=999,gid=999,size=16m
+    # backend: the database; egress: the external storage.
+    networks: [backend, egress]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+
 networks:
   # Caddy and web. A fixed subnet, so that web can trust forwarded headers from one address.
   edge:
@@ -198,3 +238,5 @@ volumes:
   uploads:
   caddy-data:
   caddy-config:
+  # The last copies on the server (ARCHITECTURE §11: backups-staging).
+  backups:

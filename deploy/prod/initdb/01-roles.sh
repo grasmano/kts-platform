@@ -14,6 +14,7 @@
 # quoted as literals (:'name' and format(%L)); the heredoc is quoted, the shell expands nothing.
 set -eu
 
+value=""
 for name in KTS_OWNER_DB_PASSWORD KTS_WEB_DB_PASSWORD KTS_BACKUP_DB_PASSWORD; do
   eval "value=\${$name:-}"
   if ! printf '%s' "$value" | grep -Eq '^[0-9a-f]{32,128}$'; then

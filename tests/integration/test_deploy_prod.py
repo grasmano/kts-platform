@@ -40,6 +40,8 @@ THROWAWAY_ENV = {
     "KTS_BACKUP_DB_PASSWORD": "d" * 64,
     "KTS_TOTP_KEYS": "t1:totp",
     "KTS_SECRET_KEYS": "s1:secret",
+    "KTS_BACKUP_AGE_RECIPIENT": "age1" + "q" * 58,
+    "KTS_OFFSITE_SECRET_ACCESS_KEY": "e" * 40,
 }
 # Memory left to the operating system and the page cache on the 4 GB server (ARCHITECTURE §11).
 MAX_CONTAINER_MEMORY = int(3.25 * 1024**3)
@@ -51,7 +53,8 @@ def config(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     assert docker, "docker is needed to resolve compose.prod.yml"
     env_file = tmp_path_factory.mktemp("prod") / "platform.env"
     env_file.write_text("".join(f"{k}={v}\n" for k, v in THROWAWAY_ENV.items()), "utf-8")
-    command = [docker, "compose", "-f", str(COMPOSE), "--env-file", str(env_file), "config"]
+    command = [docker, "compose", "-f", str(COMPOSE), "--env-file", str(env_file)]
+    command += ["--profile", "backup", "config"]
     result = subprocess.run(  # noqa: S603 - fixed arguments, no user input
         [*command, "--format", "json"],
         capture_output=True,
@@ -131,11 +134,14 @@ def test_secrets_reach_only_the_services_that_need_them(config: dict[str, Any]) 
     for name, service in services(config).items():
         for key, value in (service.get("environment") or {}).items():
             for secret, secret_value in THROWAWAY_ENV.items():
-                if secret.endswith(("PASSWORD", "KEYS")) and secret_value in str(value):
+                if secret.endswith(("PASSWORD", "KEYS", "ACCESS_KEY")) and secret_value in str(
+                    value
+                ):
                     holders.setdefault(secret, set()).add(f"{name}:{key}")
     assert {s.split(":")[0] for s in holders["KTS_TOTP_KEYS"]} == {"web", "worker"}
     assert {s.split(":")[0] for s in holders["KTS_SECRET_KEYS"]} == {"web", "worker"}
-    assert {s.split(":")[0] for s in holders["KTS_BACKUP_DB_PASSWORD"]} == {"postgres"}
+    assert {s.split(":")[0] for s in holders["KTS_BACKUP_DB_PASSWORD"]} == {"postgres", "backup"}
+    assert {s.split(":")[0] for s in holders["KTS_OFFSITE_SECRET_ACCESS_KEY"]} == {"backup"}
     assert {s.split(":")[0] for s in holders["KTS_PG_SUPERUSER_PASSWORD"]} == {"postgres"}
     assert {s.split(":")[0] for s in holders["KTS_OWNER_DB_PASSWORD"]} == {"postgres", "migrate"}
     assert "caddy" not in {s.split(":")[0] for names in holders.values() for s in names}
@@ -209,3 +215,19 @@ def test_smoke_check_redirect_and_edge_refusal() -> None:
     assert smoke_check.refused_by_edge(smoke_check.Reply(429, {}))
     app_refusal = smoke_check.Reply(429, dict(smoke_check.EXPECTED_HEADERS))
     assert not smoke_check.refused_by_edge(app_refusal)
+
+
+def test_backup_runs_only_on_demand_with_the_read_only_login(config: dict[str, Any]) -> None:
+    backup = services(config)["backup"]
+    assert backup["profiles"] == ["backup"]
+    assert backup["restart"] == "no"
+    assert backup["environment"]["PGUSER"] == "kts_backup"
+    # The uploads are read, never written; the copies have their own volume.
+    mounts = {volume["target"]: volume for volume in backup["volumes"]}
+    assert mounts["/srv/kts/data"]["read_only"] is True
+    assert mounts["/backups"]["source"] == "backups"
+    assert set(backup["networks"]) == {"backend", "egress"}
+    # Never an encryption key of the application, never the private age key.
+    for key in backup["environment"]:
+        assert key not in {"KTS_TOTP_KEYS", "KTS_SECRET_KEYS", "KTS_DATABASE_URL"}
+        assert "IDENTITY" not in key

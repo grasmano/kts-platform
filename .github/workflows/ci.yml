@@ -86,6 +86,8 @@ jobs:
             done
             echo "KTS_TOTP_KEYS=ci1:$(key)"
             echo "KTS_SECRET_KEYS=ci1:$(key)"
+            # Replaced by a real public key before the backup step.
+            echo "KTS_BACKUP_AGE_RECIPIENT=age1$(printf 'q%.0s' $(seq 58))"
           } > "$RUNNER_TEMP/platform.env"
           chmod 600 "$RUNNER_TEMP/platform.env"
       - name: Start the stack
@@ -96,6 +98,39 @@ jobs:
         run: |
           python deploy/prod/smoke_check.py --domain kts.localhost --address 127.0.0.1 \
             --insecure --rate-limit
+      # A copy encrypted with a throwaway age key, then restored by the drill in throwaway
+      # containers (SECURITY_BASELINE §14, S14 mechanics).
+      - name: Backup and restore drill
+        env:
+          KTS_ENV_FILE: ${{ runner.temp }}/platform.env
+        run: |
+          sh deploy/prod/kts-compose.sh --profile backup build backup
+          docker run --rm --entrypoint age-keygen kts-backup:ci > "$RUNNER_TEMP/age-identity.txt" 2>/dev/null
+          recipient=$(grep -o 'age1[0-9a-z]*' "$RUNNER_TEMP/age-identity.txt" | head -1)
+          sed -i "s|^KTS_BACKUP_AGE_RECIPIENT=.*|KTS_BACKUP_AGE_RECIPIENT=$recipient|" "$KTS_ENV_FILE"
+          sh deploy/prod/kts-compose.sh --profile backup run --rm backup
+          mkdir "$RUNNER_TEMP/copies"
+          docker run --rm -v kts_backups:/b:ro -v "$RUNNER_TEMP/copies:/out" --entrypoint sh \
+            kts-backup:ci -c 'cp -r /b/2* /out/'
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/copies"
+          python deploy/prod/restore_drill.py --copy "$(ls -d "$RUNNER_TEMP"/copies/2*)" \
+            --identity "$RUNNER_TEMP/age-identity.txt" --env-file "$KTS_ENV_FILE" --release ci
+      # SECURITY_BASELINE §10, §15 item 5: High and Critical with a fix available block the
+      # release; those without a fix are listed by the second pass and reviewed at the launch
+      # gate. Also runs weekly (schedule above), so a new vulnerability shows without a change.
+      - name: Image scan (Trivy)
+        run: |
+          trivy() {
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              image --scanners vuln --severity HIGH,CRITICAL --no-progress "$@"
+          }
+          for image in kts-platform:ci kts-caddy:ci kts-backup:ci; do
+            trivy --ignore-unfixed --exit-code 1 "$image"
+          done
+          for image in kts-platform:ci kts-caddy:ci kts-backup:ci; do
+            trivy --exit-code 0 "$image"
+          done
       - name: Logs on failure
         if: failure()
         env:
