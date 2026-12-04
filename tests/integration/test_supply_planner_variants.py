@@ -433,3 +433,25 @@ def test_a_next_draft_that_appears_while_waiting_makes_top_up_stale(
         ):
             variants.apply(db, ACTOR, draft, "top_up", None, "fill")
         assert orders.get(db, following).state.lines[0].quantity == D(96)  # type: ignore[union-attr]
+
+
+def test_a_next_draft_appearing_after_the_check_under_the_lock_is_not_used(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """No next draft before the lock, none under the lock; one appears afterwards: "top up" has
+    nothing to take ("no next draft"), nothing is saved — the unlocked draft is never used (the
+    base saved both, review WP7 verify 3)."""
+    from unittest import mock
+
+    with Session(engine) as db:
+        draft, following, _ids = setup(db, world)
+        order = orders.get(db, draft)
+        assert order is not None
+        appeared = variants._next_draft(db, order)
+        versions = len(orders.history(db, draft)), len(orders.history(db, following))
+        with (
+            mock.patch.object(variants, "_next_draft", side_effect=[None, None, appeared]),
+            pytest.raises(orders.InvalidValue, match="no_next_draft"),
+        ):
+            variants.apply(db, ACTOR, draft, "top_up", None, "fill")
+        assert (len(orders.history(db, draft)), len(orders.history(db, following))) == versions

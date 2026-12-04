@@ -1,6 +1,7 @@
 """Basic composition of containers (WP7 slice 3; ORD-03, D-36; O03, T21, T22). Container of the
 examples: 60 m³ and 20 000 kg. Every expected layout is worked out by hand in the docstring."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -204,3 +205,74 @@ def test_topping_up_makes_a_line_of_odd_quantity_whole() -> None:
     ]
     extras = [Item(1, D(5), D(1), D(1), D(2), date(2027, 3, 8))]
     assert top_up(items, extras, spec, 2) == {1: D(3)}
+
+
+def test_topping_up_cases_of_the_narrow_verify_3() -> None:
+    """A full container of 10 m³ — product 1 (1 m³, multiple 2, one unit) and 9 m³: product 1
+    cannot become whole (one more unit makes 11 m³) and product 2 has no room — nothing taken
+    (the rest -1 % 2 = -1 kept a trial -1 and took a unit of product 2). A unit of 11 m³ never
+    fits — not taken (only overflow was checked). No number of containers — nothing (the layout
+    opened containers by itself)."""
+    from app.modules.supply_planner.domain.composition import top_up
+
+    spec = Spec(D(10), D(1000))
+    full = [
+        Item(1, D(1), D(1), D(1), D(2), date(2027, 3, 8)),
+        Item(2, D(1), D(9), D(1), None, date(2027, 3, 9)),
+    ]
+    extras = [
+        Item(1, D(5), D(1), D(1), D(2), date(2027, 3, 8)),
+        Item(3, D(1), D(1), D(1), None, date(2027, 3, 20)),
+    ]
+    assert top_up(full, extras, spec, 1) == {}
+    nine = [Item(2, D(1), D(9), D(1), None, date(2027, 3, 9))]
+    assert top_up(nine, [Item(4, D(1), D(11), D(1), None, date(2027, 3, 1))], spec, 1) == {}
+    assert top_up(nine, [Item(5, D(1), D(1), D(1), None, date(2027, 3, 1))], spec, None) == {}
+
+
+def test_topping_up_keeps_its_invariants_on_random_layouts() -> None:
+    """600 random drafts and next windows (seeded): whatever is taken, the merged lines lie in the
+    same number of containers with no overflow and nothing too big; nothing more than the next
+    window holds is taken; a line grown by what is taken is a whole number of multiples, or the
+    next window's line was taken whole; nothing is taken when the draft already overflows."""
+    import random
+
+    from app.modules.supply_planner.domain.composition import top_up
+
+    generator = random.Random(20261204)  # noqa: S311 — test data, not security
+    exercised = 0
+    spec = Spec(D(10), D(100))
+    for _ in range(600):
+
+        def item(product: int) -> Item:
+            step = generator.choice([None, D(1), D(2), D(3)])
+            return Item(
+                product,
+                D(generator.randint(1, 12)),
+                D(generator.choice(["0.5", "1", "1.5", "2", "4", "11"])),
+                D(generator.choice(["1", "5", "20"])),
+                step,
+                date(2027, 3, generator.randint(1, 28)),
+            )
+
+        items = [item(p) for p in generator.sample(range(1, 7), generator.randint(1, 3))]
+        extras = [item(p) for p in generator.sample(range(1, 9), generator.randint(1, 3))]
+        count = generator.randint(1, 4)
+        taken = top_up(items, extras, spec, count)
+        before = compose(items, spec, count)
+        if before.overflow or before.too_big:
+            assert taken == {}
+            continue
+        whole = {x.product: x for x in extras}
+        own = {x.product: x for x in items}
+        merged = [replace(x, quantity=x.quantity + taken.get(x.product, D(0))) for x in items]
+        merged += [replace(whole[p], quantity=q) for p, q in taken.items() if p not in own]
+        after = compose(merged, spec, count)
+        assert not after.overflow and not after.too_big
+        exercised += bool(taken)
+        for product, quantity in taken.items():
+            assert D(0) < quantity <= whole[product].quantity
+            step = whole[product].multiple or D(1)
+            line = (own[product].quantity if product in own else D(0)) + quantity
+            assert line % step == 0 or quantity == whole[product].quantity
+    assert exercised > 50  # the cases do take something, not only refuse

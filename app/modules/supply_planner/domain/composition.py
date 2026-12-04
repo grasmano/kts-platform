@@ -231,18 +231,25 @@ def top_up(
         return found
 
     def fits() -> bool:
-        return not compose(merged(), spec, count).overflow
+        laid = compose(merged(), spec, count)
+        return not laid.overflow and not laid.too_big
 
     by_product = {item.product: item for item in extras}
-    if not fits():
-        return {}  # the draft overflows already: nothing more goes in
+    if count is None or not fits():
+        # No number of containers (a line of the draft cannot be laid) — nothing to fill; or
+        # the draft overflows already: nothing more goes in (review WP7 verify 3).
+        return {}
     for item in sorted(extras, key=urgency):
         if not (_known(item.unit_volume) and _known(item.unit_weight)) or item.quantity <= 0:
             continue
         step = item.multiple if _known(item.multiple) else ONE
         assert step is not None
         have = own[item.product].quantity if item.product in own else ZERO
-        first = (-have) % step or step  # the first amount that makes the line whole
+        # The first amount that makes the line whole: the rest of its own quantity up to the next
+        # multiple. Decimal keeps the sign of the dividend in %, so the rest is taken of the
+        # non-negative quantity (review WP7 verify 3: -1 % 2 gave -1).
+        rest = have % step
+        first = step - rest if rest > 0 else step
         whole = item.quantity
         aligned = int((whole - first) / step) + 1 if whole >= first else 0
 

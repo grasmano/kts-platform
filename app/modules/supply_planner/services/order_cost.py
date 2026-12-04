@@ -15,7 +15,7 @@ the freight of its containers, in the order's view and its export. Money — onl
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Final
+from typing import Final, cast
 
 from sqlalchemy.orm import Session
 
@@ -79,12 +79,20 @@ def shipment_day(db: Session, order: orders.Order, eta: date | None = None) -> d
     return arrival - timedelta(days=days)
 
 
+_UNSET: Final = object()
+
+
 def cost(
-    db: Session, order: orders.Order, laid: composition_domain.Layout | None = None
+    db: Session, order: orders.Order, laid: composition_domain.Layout | object | None = _UNSET
 ) -> OrderCost:
-    """``laid`` — the layout already made for the order: the freight, its units and the marks
-    of an incomplete estimate then come from that one layout (review WP7 verify 2)."""
-    found = laid if laid is not None else composition.layout(db, order)
+    """``laid`` — the layout already made for the order, None included ("no layout"): the
+    freight, its units and the marks of an incomplete estimate then come from that one reading,
+    never from a second one (review WP7 verify 2, 3)."""
+    found = (
+        composition.layout(db, order)
+        if laid is _UNSET
+        else cast("composition_domain.Layout | None", laid)
+    )
     rows = {line.product: sku.current(db, line.product) for line in order.state.lines}
     unit = {
         product: row.pack_volume_m3
