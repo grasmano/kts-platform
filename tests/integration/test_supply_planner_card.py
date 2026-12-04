@@ -3,6 +3,7 @@ calculation are those of ``test_supply_planner_run`` (168 to order). An override
 the weeks of 1 and 8 March: J = 50, 50, 30, 10, -10, -30; J'_6 = -50, the window 6-9 gives
 -50 … -110 -> Q = 110 -> 120 with the multiple of 24. The card shows it in the same response."""
 
+import re
 import secrets
 from datetime import date
 from decimal import Decimal
@@ -51,7 +52,12 @@ def test_sp01_an_override_recalculates_the_pair_in_the_same_response(
     planning_run.run_all(factory, "test", NOW)
     sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
     before = client.get(card)
-    assert before.status_code == 200 and "168" in before.text and "2027-04-12" in before.text
+    assert before.status_code == 200 and "168" in before.text and "12.04.2027" in before.text
+    # Every date of the summary is DD.MM.YYYY: earliest arrival, deadline, both ends of the
+    # unavoidable period, the calculation steps (owner, 04.12.2026; review of Gate 5).
+    summary = before.text[before.text.index('<dl class="row small">') :]
+    summary = summary[: summary.index("</section>")]
+    assert not re.search(r"\b\d{4}-\d{2}-\d{2}\b", summary)
     with mock.patch.object(planning_run, "utc_now", return_value=NOW):
         response = post_form(
             client,

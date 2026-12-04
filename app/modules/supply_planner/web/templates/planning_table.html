@@ -75,7 +75,7 @@
       <td>{{ result.risk_week | day or "—" }}{% if "risk_new" in result.changes or "risk_earlier" in result.changes %} <span class="badge text-bg-danger">{{ t("supply_planner.ui.change.risk") }}</span>{% endif %}</td>
       <td>{{ result.deadline | day or "—" }}{% if "deadline_earlier" in result.changes %} <span class="badge text-bg-danger">{{ t("supply_planner.ui.change.deadline_earlier") }}</span>{% endif %}</td>
       <td>{{ num(result.quantity) }}</td>
-      <td>{% if r.unavoidable and r.unavoidable != "0" %}{{ r.unavoidable }} <span class="small muted">({{ r.unavoidable_from | day }} — {{ r.unavoidable_to }}, {{ t("supply_planner.ui.table.not_preventable") }})</span>{% else %}—{% endif %}</td>
+      <td>{% if r.unavoidable and r.unavoidable != "0" %}{{ r.unavoidable }} <span class="small muted">({{ r.unavoidable_from | day }} — {{ r.unavoidable_to | day }}, {{ t("supply_planner.ui.table.not_preventable") }})</span>{% else %}—{% endif %}</td>
       {% if financials %}
       {% set c = r.cost %}
       <td>{% if c and c.amount %}{{ c.amount }} {{ c.currency }}{% if c.eur %}<br><span class="small">{{ c.eur }} EUR</span>{% endif %}<br><span class="small muted">{{ t("supply_planner.ui.price_source." ~ c.price_source) }}</span>{% elif c %}{{ t("supply_planner.ui.table.no_price") }}{% else %}—{% endif %}</td>

@@ -24,20 +24,20 @@
         <td>
           {% if s.id == current_session_id %}<span class="muted">{{ t("ui.account.this_session") }}</span>
           {% else %}
-          <form method="post" action="/account/sessions/end">{{ csrf() }}<input type="hidden" name="session_id" value="{{ s.id }}"><button class="btn btn-sm btn-outline-secondary" type="submit">{{ t("ui.account.end") }}</button></form>
+          <form method="post" action="/account/sessions/end" data-keep-place="off">{{ csrf() }}<input type="hidden" name="session_id" value="{{ s.id }}"><button class="btn btn-sm btn-outline-secondary" type="submit">{{ t("ui.account.end") }}</button></form>
           {% endif %}
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  <form method="post" action="/account/sessions/end">{{ csrf() }}<input type="hidden" name="session_id" value="others"><button class="btn btn-sm btn-outline-secondary" type="submit">{{ t("ui.account.end_others") }}</button></form>
+  <form method="post" action="/account/sessions/end" data-keep-place="off">{{ csrf() }}<input type="hidden" name="session_id" value="others"><button class="btn btn-sm btn-outline-secondary" type="submit">{{ t("ui.account.end_others") }}</button></form>
 </section>
 
 <section class="mb-4">
   <h2 class="h5">{{ t("ui.account.change_password") }}</h2>
   {{ messages(errors=password_errors) }}
-  <form method="post" action="/account/password" autocomplete="off">
+  <form method="post" action="/account/password" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
     <div class="mb-2"><label class="form-label" for="current">{{ t("ui.account.current_password") }}</label><input class="form-control" id="current" name="current" type="password" maxlength="128" required autocomplete="current-password"></div>
     <div class="mb-2"><label class="form-label" for="password">{{ t("ui.password.new") }}</label><input class="form-control" id="password" name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password"></div>
@@ -51,7 +51,7 @@
   <h2 class="h5">{{ t("ui.account.second_factor") }}</h2>
   {{ messages(errors=mfa_errors) }}
   <p class="muted">{{ t("ui.account.second_factor_intro") }}</p>
-  <form method="post" action="/account/mfa/reenroll" class="mb-3" autocomplete="off">
+  <form method="post" action="/account/mfa/reenroll" data-keep-place="off" class="mb-3" autocomplete="off">
     {{ csrf() }}
     <div class="row g-2">
       <div class="col-md-4"><input class="form-control" name="password" type="password" maxlength="128" required placeholder="{{ t('ui.auth.password') }}" aria-label="{{ t('ui.auth.password') }}" autocomplete="current-password"></div>
@@ -59,7 +59,7 @@
       <div class="col-md-5"><button class="btn btn-outline-secondary" type="submit">{{ t("ui.account.reenroll") }}</button></div>
     </div>
   </form>
-  <form method="post" action="/account/mfa/codes" autocomplete="off">
+  <form method="post" action="/account/mfa/codes" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
     <div class="row g-2">
       <div class="col-md-4"><input class="form-control" name="password" type="password" maxlength="128" required placeholder="{{ t('ui.auth.password') }}" aria-label="{{ t('ui.auth.password') }}" autocomplete="current-password"></div>

@@ -105,6 +105,7 @@ $denyPath = @(
     '(^|/)\.env($|\.(?!example$))',
     '(^|/)docs/source-private/',
     '(^|/)(data|uploads|exports|backups)/',
+    '(^|/)var/',
     '(^|/)tests/realdata/',
     '(^|/)\.(codex|vscode)/',
     '(^|/)\.claude/settings\.local\.json$',
@@ -116,7 +117,7 @@ $allowPath = '^tests/fixtures/synthetic/'
 $blocked = @()
 foreach ($f in ($files + $baseFiles | Sort-Object -Unique)) {
     $p = $f -replace '\\', '/'
-    if ($p -match $allowPath -and $p -notmatch '\.(pem|key|p12|pfx|kdbx|age|env)$') { continue }
+    if ($p -match $allowPath -and $p -notmatch '\.(pem|key|p12|pfx|kdbx|age|env|db|sqlite|sqlite3|dump|bak)$') { continue }
     foreach ($rx in $denyPath) { if ($p -match $rx) { $blocked += $p; break } }
 }
 if ($blocked.Count -gt 0) {

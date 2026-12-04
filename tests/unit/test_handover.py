@@ -19,6 +19,13 @@ import handover_package as package
 import schema_doc
 
 ROOT = Path(__file__).resolve().parents[2]
+# Some checks belong to the source repository: its Git history and the review script, which the
+# client's package leaves out (D-73). From an unpacked package they are skipped, and the skip is
+# visible in the pytest summary (review of Gate 5).
+IN_REPOSITORY = (ROOT / ".git").exists() and (ROOT / "tools" / "codex_review.ps1").exists()
+in_repository = pytest.mark.skipif(
+    not IN_REPOSITORY, reason="runs in the source repository, not from the handover package"
+)
 
 
 def _ps_array(script: str, name: str) -> list[str]:
@@ -34,6 +41,7 @@ def _ps_string(script: str, name: str) -> str:
     return match.group(1).replace("''", "'")
 
 
+@in_repository
 def test_rules_match_the_review_snapshot() -> None:
     script = (ROOT / "tools" / "codex_review.ps1").read_text(encoding="utf-8")
     assert list(package.DENY_PATH) == _ps_array(script, "denyPath")
@@ -63,6 +71,12 @@ def test_rules_match_the_review_snapshot() -> None:
         ("docs/invoice.xlsx", True),
         ("tests/fixtures/synthetic/invoice.xlsx", False),
         ("tests/fixtures/synthetic/leak.pem", True),
+        # The synthetic exception is for spreadsheets: a dump or a database stays refused.
+        ("tests/fixtures/synthetic/snapshot.dump", True),
+        ("tests/fixtures/synthetic/x.sqlite", True),
+        # The working reports of the owner's machine (the full FQ01 report is var/fq01.md).
+        ("var/fq01.md", True),
+        ("var/handover/x.zip", True),
         ("app/main.py", False),
     ],
 )
@@ -130,6 +144,7 @@ def _head() -> str:
     return done.stdout.strip()
 
 
+@in_repository
 def test_the_package_of_head_is_clean_and_reproducible(tmp_path: Path) -> None:
     first = package.build("HEAD", tmp_path / "one", include_internal=False)
     second = package.build("HEAD", tmp_path / "two", include_internal=False)
@@ -145,6 +160,15 @@ def test_the_package_of_head_is_clean_and_reproducible(tmp_path: Path) -> None:
     assert "docs/HANDOFF.md" in manifest.split("sha256  path")[0]  # listed as left out
     digest = (tmp_path / "one" / f"{first.name}.sha256").read_text(encoding="utf-8")
     assert digest.endswith(f"  {first.name}\n")
+    with zipfile.ZipFile(first) as archive:
+        # The same bytes on Windows and Linux: every entry is recorded as made on Unix.
+        assert {info.create_system for info in archive.infolist()} == {3}
+    # The internal build has its own name and leaves the client's package and checksum alone.
+    client = first.read_bytes()
+    inner = package.build("HEAD", tmp_path / "one", include_internal=True)
+    assert inner.name == f"kts-platform-{sha[:12]}-internal.zip"
+    assert first.read_bytes() == client
+    assert (tmp_path / "one" / f"{first.name}.sha256").read_text(encoding="utf-8") == digest
 
 
 def test_the_table_list_matches_the_models() -> None:
@@ -163,18 +187,22 @@ def test_the_overview_describes_every_table() -> None:
     assert sorted(described - tables) == [], "rows of docs/DATA_SCHEMA.md without a table"
 
 
-def test_handed_over_documents_carry_no_hour_estimate() -> None:
-    """Internal estimates stay out of the package (owner, 04.12.2026): a handed-over document
-    never names hours of the plan ("126,5 ч core", "≈108 ч всего")."""
+@in_repository
+def test_handed_over_files_carry_no_hour_estimate() -> None:
+    """Internal estimates stay out of the package (owner, 04.12.2026): no handed-over text file
+    names hours of the plan in the form "<number> ч core" or "<number> ч всего" - this test
+    included, so its own examples are not numbers (review of Gate 5)."""
     estimate = re.compile(r"\d+(?:[,.]\d+)? ч (?:core|всего)")
-    found = [
-        path
-        for path in subprocess.run(  # noqa: S603 - fixed arguments
-            ["git", "-C", str(ROOT), "ls-files", "*.md"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.split()
-        if not package.internal(path) and estimate.search((ROOT / path).read_text(encoding="utf-8"))
-    ]
+    found = []
+    for path in subprocess.run(  # noqa: S603 - fixed arguments
+        ["git", "-C", str(ROOT), "ls-files"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n"):
+        if not path or package.internal(path):
+            continue
+        data = (ROOT / path).read_bytes()
+        if b"\0" not in data and estimate.search(data.decode("utf-8", errors="replace")):
+            found.append(path)
     assert found == []

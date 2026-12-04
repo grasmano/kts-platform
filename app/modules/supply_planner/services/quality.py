@@ -120,7 +120,13 @@ def report(found: Sequence[domain.Case], today: date, n: int, gaps: Sequence[str
         "",
         t("head", today=today.isoformat(), n=n, cases=len(found), marked=len(marked)),
         "",
-        *([t("gaps", gaps="; ".join(t(g) for g in gaps)), ""] if gaps else []),
+        # With no case the missing setting is the reason; with some cases (a sales start set by
+        # hand builds one from empty weeks) it only makes them incomplete (review of Gate 5).
+        *(
+            [t("gaps" if not found else "gaps_partial", gaps="; ".join(t(g) for g in gaps)), ""]
+            if gaps
+            else []
+        ),
         t("horizons"),
         "",
         t("horizons_header"),

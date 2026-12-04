@@ -21,10 +21,10 @@
     <dt class="col-md-3">{{ t("supply_planner.ui.card.components") }}</dt>
     <dd class="col-md-9">H = {{ r.h or "—" }}; w = {{ r.w }} ({{ t("supply_planner.ui.card.w." ~ r.w_source) }}); S — {{ t("supply_planner.ui.card.s." ~ r.seasonality_source) }}; G = {{ r.growth_pct }} %</dd>
     <dt class="col-md-3">{{ t("supply_planner.ui.table.risk_week") }}</dt><dd class="col-md-9">{{ r.risk_week | day or "—" }}</dd>
-    <dt class="col-md-3">{{ t("supply_planner.ui.card.a_min") }}</dt><dd class="col-md-9">{{ r.a_min or "—" }}</dd>
+    <dt class="col-md-3">{{ t("supply_planner.ui.card.a_min") }}</dt><dd class="col-md-9">{{ r.a_min | day or "—" }}</dd>
     <dt class="col-md-3">{{ t("supply_planner.ui.table.deadline") }}</dt><dd class="col-md-9">{{ r.deadline | day or "—" }}</dd>
     <dt class="col-md-3">{{ t("supply_planner.ui.table.quantity") }}</dt><dd class="col-md-9">{{ r.quantity }} ({{ t("supply_planner.ui.card.needed", needed=r.needed) }})</dd>
-    <dt class="col-md-3">{{ t("supply_planner.ui.table.unavoidable") }}</dt><dd class="col-md-9">{% if r.unavoidable != "0" %}{{ r.unavoidable }} ({{ r.unavoidable_from | day }} — {{ r.unavoidable_to }}), {{ t("supply_planner.ui.table.not_preventable") }}{% else %}—{% endif %}</dd>
+    <dt class="col-md-3">{{ t("supply_planner.ui.table.unavoidable") }}</dt><dd class="col-md-9">{% if r.unavoidable != "0" %}{{ r.unavoidable }} ({{ r.unavoidable_from | day }} — {{ r.unavoidable_to | day }}), {{ t("supply_planner.ui.table.not_preventable") }}{% else %}—{% endif %}</dd>
     {% if r.incomplete %}<dt class="col-md-3">{{ t("supply_planner.ui.flag.incomplete") }}</dt><dd class="col-md-9">{% for x in r.incomplete %}{{ t("supply_planner.ui.missing." ~ x.split(":")[0]) }}{% if ":" in x %} ({{ t("supply_planner.ui.stage." ~ x.split(":")[1] ~ "_days") }}){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
     {% if r.assumptions %}<dt class="col-md-3">{{ t("supply_planner.ui.flag.assumption") }}</dt><dd class="col-md-9">{% for a in r.assumptions %}{{ t("supply_planner.ui.rule." ~ a) }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
     {% if r.manual_rules %}<dt class="col-md-3">{{ t("supply_planner.ui.rules.manual") }}</dt><dd class="col-md-9">{% for a in r.manual_rules %}{{ t("supply_planner.ui.rule." ~ a) }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
@@ -32,7 +32,7 @@
     {% if financials and r.cost %}<dt class="col-md-3">{{ t("supply_planner.ui.table.cost") }}</dt><dd class="col-md-9">{% if r.cost.amount %}{{ r.cost.amount }} {{ r.cost.currency }}{% if r.cost.eur %} ({{ r.cost.eur }} EUR){% endif %}, {{ t("supply_planner.ui.price_source." ~ r.cost.price_source) }}{% else %}{{ t("supply_planner.ui.table.no_price") }}{% endif %}; {{ t("supply_planner.ui.table.freight_unit") }}: {{ (r.cost.freight_per_unit ~ " " ~ r.cost.freight_currency) if r.cost.freight_per_unit else t("supply_planner.ui.table.no_rate") }}; {{ t("supply_planner.ui.table.with_freight") }}: {{ (r.cost.with_freight ~ " " ~ r.cost.currency) if r.cost.with_freight else "—" }}</dd>{% endif %}
   </dl>
   <h3 class="h6">{{ t("supply_planner.ui.card.steps") }}</h3>
-  <ol class="small">{% for step in r.steps %}<li>{{ t("supply_planner.ui.step." ~ step.code) }}{% for k, v in step.items() if k != "code" %} · {{ k }} = {{ v }}{% endfor %}</li>{% endfor %}</ol>
+  <ol class="small">{% for step in r.steps %}<li>{{ t("supply_planner.ui.step." ~ step.code) }}{% for k, v in step.items() if k != "code" %} · {{ k }} = {{ v | day }}{% endfor %}</li>{% endfor %}</ol>
 </section>
 
 <section class="mb-4" aria-labelledby="card-weeks">

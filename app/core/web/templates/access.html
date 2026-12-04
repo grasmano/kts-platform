@@ -8,7 +8,7 @@
   {% else %}
   <h1 class="content__title">{{ t("ui.access.title." ~ kind) }}</h1>
   {{ messages(errors=errors) }}
-  <form method="post" action="/access/{{ token }}" autocomplete="off">
+  <form method="post" action="/access/{{ token }}" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
     {% if kind == "mfa_enrollment" %}
     <p>{{ t("ui.access.mfa_intro") }}</p>

@@ -49,6 +49,8 @@ def test_dates_convert_both_ways() -> None:
         None,
         None,  # ISO is not what people type here
         None,
+        None,  # year 0206: would lose its zero on the way to ISO and clear the field
+        "1900-01-01",
     ]
     assert result["shown"] == ["02.12.2026", "", "", ""]
 
@@ -90,12 +92,16 @@ def test_only_a_posted_form_keeps_the_place() -> None:
     )
     assert result["get"] is None
     assert result["prevented"] is None  # a module script sent it itself
+    # A one-time token in the address never reaches the tab's storage; sign-in keeps nothing.
+    for name in ("markedOff", "accessToken", "login"):
+        assert result[name] is None, name
 
 
 def test_the_answer_opens_where_the_form_was() -> None:
     result = run("restore")
     same = result["samePage"]
-    assert same["scrolled"] == [900] and same["left"] is False
+    # At once: smooth scrolling would measure the messages before the page arrives.
+    assert same["scrolled"] == [[900, "instant"]] and same["left"] is False
     # Only the message out of sight floats, with a close button; a success one goes by itself.
     assert same["flash"] == [
         ["alert alert-success flash__item alert-dismissible", "Saved", "CLOSE"]
@@ -103,7 +109,7 @@ def test_the_answer_opens_where_the_form_was() -> None:
     assert same["timers"] == [8000]
     assert same["afterClose"] == 0
     # An error page answers at the form's address: it opens there too.
-    assert result["errorAtAction"]["scrolled"] == [900]
+    assert result["errorAtAction"]["scrolled"] == [[900, "instant"]]
     # Another page, or an old mark, opens at the top; the mark is used up either way.
     for name in ("otherPage", "stale"):
         assert result[name]["scrolled"] == [] and result[name]["flash"] is None

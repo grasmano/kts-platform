@@ -4,7 +4,7 @@
 <div class="auth-card">
   <h1 class="content__title">{{ t("ui.auth.login_title") }}</h1>
   {{ messages(error=error, notice="ui.auth.notice.password_set" if notice == "password_set" else None) }}
-  <form method="post" action="/login" autocomplete="on">
+  <form method="post" action="/login" data-keep-place="off" autocomplete="on">
     {{ csrf() }}
     <div class="mb-3">
       <label class="form-label" for="login">{{ t("ui.auth.login") }}</label>

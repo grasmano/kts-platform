@@ -7,7 +7,7 @@
   <p>{{ t("ui.enroll.intro") }}</p>
   <img class="enroll-qr" src="{{ qr }}" alt="{{ t('ui.enroll.qr_alt') }}">
   <p class="mt-3">{{ t("ui.enroll.manual") }} <code class="enroll-secret">{{ secret }}</code></p>
-  <form method="post" action="/account/mfa/enroll" autocomplete="off">
+  <form method="post" action="/account/mfa/enroll" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
     <div class="mb-3">
       <label class="form-label" for="code">{{ t("ui.enroll.code") }}</label>

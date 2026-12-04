@@ -31,6 +31,16 @@ def test_the_report_has_its_limitations_and_marks() -> None:
     assert "| 4 нед. | все | 2 |" in text
 
 
+def test_missing_setup_and_built_cases_do_not_contradict() -> None:
+    """Review of Gate 5: with cases built, the report does not say there will be none."""
+    clean = case("SKU-1 / Main", "Maker", weeks([10] * 13, [12] * 26), REF, 13, 8)
+    assert clean is not None
+    with_case = quality.report([clean], date(2027, 7, 5), 13, ["gap_demand"])
+    assert "случаи неполные" in with_case and "случаев не будет" not in with_case
+    without = quality.report([], date(2027, 7, 5), 13, ["gap_demand"])
+    assert "случаев не будет" in without
+
+
 def test_the_under_forecast_is_in_whole_pieces() -> None:
     """FQ01: Σ (A - F) of mean-based forecasts printed with 25 decimals; pieces are whole."""
     assert quality._units(Decimal("600.9865698997410712570225820")) == Decimal(601)

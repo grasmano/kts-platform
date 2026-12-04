@@ -115,7 +115,8 @@ function load({ dates = [], alerts = [], stored = {}, path = "/catalog/reference
   const window = {
     location: { pathname: path, href: "http://test" + path },
     scrollY,
-    scrollTo: (x, y) => scrolled.push(y),
+    // The script scrolls at once ({top, behavior: "instant"}); a bare (x, y) is recorded too.
+    scrollTo: (a, b) => scrolled.push(typeof a === "object" ? [a.top, a.behavior] : [b, "smooth?"]),
     setTimeout: (handler, delay) => {
       timers.push({ handler, delay });
       return timers.length;
@@ -152,7 +153,7 @@ const scenarios = {
     const { window } = load({});
     const d = window.KtsDates;
     return {
-      iso: ["02.12.2026", "2.12.2026", "2/12/2026", "29.02.2024", "29.02.2026", "31.04.2026", "12.2026", "2026-12-02", ""].map(
+      iso: ["02.12.2026", "2.12.2026", "2/12/2026", "29.02.2024", "29.02.2026", "31.04.2026", "12.2026", "2026-12-02", "", "02.12.0206", "01.01.1900"].map(
         (v) => d.toIso(v)
       ),
       shown: ["2026-12-02", "", null, "02.12.2026"].map((v) => d.toShown(v)),
@@ -204,6 +205,9 @@ const scenarios = {
       post: [new Element("form", { method: "post", action: "/catalog/warehouses/role" }), false],
       get: [new Element("form", { method: "get", action: "/admin/audit" }), false],
       prevented: [new Element("form", { method: "post", action: "/x" }), true],
+      markedOff: [new Element("form", { method: "post", action: "/x", "data-keep-place": "off" }), false],
+      accessToken: [new Element("form", { method: "post", action: "/access/secret-token" }), false],
+      login: [new Element("form", { method: "post", action: "/login/mfa" }), false],
     };
     for (const [name, [form, prevented]] of Object.entries(cases)) {
       const { listeners, stored } = load({ scrollY: 1234 });

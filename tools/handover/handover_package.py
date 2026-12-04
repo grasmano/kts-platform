@@ -47,6 +47,7 @@ DENY_PATH = (
     r"(^|/)\.env($|\.(?!example$))",
     r"(^|/)docs/source-private/",
     r"(^|/)(data|uploads|exports|backups)/",
+    r"(^|/)var/",
     r"(^|/)tests/realdata/",
     r"(^|/)\.(codex|vscode)/",
     r"(^|/)\.claude/settings\.local\.json$",
@@ -55,7 +56,9 @@ DENY_PATH = (
     r"\.(pdf|xlsx|xlsm|xls|csv)$",
 )
 ALLOW_PATH = r"^tests/fixtures/synthetic/"
-ALWAYS_DENY = r"\.(pem|key|p12|pfx|kdbx|age|env)$"
+# The synthetic exception is for spreadsheets and documents only: keys, databases and dumps stay
+# refused there too (review of Gate 5).
+ALWAYS_DENY = r"\.(pem|key|p12|pfx|kdbx|age|env|db|sqlite|sqlite3|dump|bak)$"
 SECRET = (
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     r"AKIA[0-9A-Z]{16}",
@@ -223,18 +226,25 @@ def build(ref: str, out_dir: Path, include_internal: bool) -> Path:
     files = [(e.path, contents[e.path]) for e in keep]
     executable = {e.path for e in keep if e.mode == "100755"}
     prefix = f"{NAME}-{sha[:12]}"
+    # The internal build has its own name: it never replaces the client's package or its checksum.
+    archive_name = f"{prefix}-internal" if include_internal else prefix
     stamp = at.astimezone(UTC).timetuple()[:6]
     out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / f"{prefix}.zip"
+    target = out_dir / f"{archive_name}.zip"
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         text = manifest(sha, at, files, left_out, include_internal)
         for path, data in [("HANDOVER_MANIFEST.txt", text.encode("utf-8")), *files]:
             info = zipfile.ZipInfo(f"{prefix}/{path}", date_time=stamp)
             info.external_attr = (0o755 if path in executable else 0o644) << 16
+            # Unix on every machine: Python records the building system here, and a Windows build
+            # would differ from a Linux one byte for byte (review of Gate 5).
+            info.create_system = 3
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    (out_dir / f"{prefix}.zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
+    (out_dir / f"{archive_name}.zip.sha256").write_text(
+        f"{digest}  {target.name}\n", encoding="utf-8"
+    )
     return target
 
 

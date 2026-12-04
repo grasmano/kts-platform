@@ -22,13 +22,21 @@
     // the event, and its page does not reload.
     if (event.defaultPrevented || !form || form.tagName !== "FORM") return;
     if ((form.getAttribute("method") || "").toLowerCase() !== "post") return;
+    // Sign-in, first access and second-factor forms keep nothing: their address may carry a
+    // one-time token (/access/<token>), which must not be copied into the tab's storage (review
+    // of Gate 5). The template marks them; the paths are a second guard.
+    if (form.getAttribute("data-keep-place") === "off") return;
+    var action = new URL(form.getAttribute("action") || "", window.location.href).pathname;
+    if (/^\/(access|login|account)(\/|$)/.test(action) || /^\/access\//.test(window.location.pathname)) {
+      return;
+    }
     try {
       window.sessionStorage.setItem(
         SCROLL_KEY,
         JSON.stringify({
           page: window.location.pathname,
           // The attribute, not form.action: a field named "action" would shadow the property.
-          action: new URL(form.getAttribute("action") || "", window.location.href).pathname,
+          action: action,
           y: window.scrollY,
           at: Date.now(),
         })
@@ -87,7 +95,9 @@
 
   var keptY = takeScroll();
   if (keptY !== null) {
-    window.scrollTo(0, keptY);
+    // At once, not smoothly (Bootstrap sets scroll-behavior: smooth): the messages are measured
+    // where the page ends up.
+    window.scrollTo({ top: keptY, left: 0, behavior: "instant" });
     floatMessages();
   }
 
@@ -113,6 +123,9 @@
     var day = Number(parts[1]);
     var month = Number(parts[2]);
     var year = Number(parts[3]);
+    // Four digits from 1900: "02.12.0206" would lose its leading zero on the way to ISO and the
+    // browser's field would come out empty, silently clearing an optional date (review of Gate 5).
+    if (year < 1900) return null;
     var check = new Date(Date.UTC(year, month - 1, day));
     if (
       check.getUTCFullYear() !== year ||
@@ -121,7 +134,7 @@
     ) {
       return null; // 31.02 and the like
     }
-    return year + "-" + pad(month) + "-" + pad(day);
+    return parts[3] + "-" + pad(month) + "-" + pad(day);
   }
 
   var CALENDAR_SVG =

@@ -4,7 +4,7 @@
 <div class="auth-card">
   <h1 class="content__title">{{ t("ui.mfa.title") }}</h1>
   {{ messages(error=error) }}
-  <form method="post" action="/login/mfa" autocomplete="off">
+  <form method="post" action="/login/mfa" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
     <div class="mb-3">
       <label class="form-label" for="code">{{ t("ui.mfa.code") }}</label>
