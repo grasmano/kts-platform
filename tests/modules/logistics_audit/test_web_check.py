@@ -204,15 +204,15 @@ def test_r115_an_invoice_shows_the_carrier_the_program_recognised() -> None:
 def test_r019_the_order_days_and_their_gaps_are_shown_beside_the_files() -> None:
     """Order files for 7 and 19 August: the days between have none; the invoice runs to 21."""
     days = view(run("add_and_check"), "files #file-input")["days"]
-    assert "Order files cover the days from 2026-08-07 to 2026-08-19." in days
-    assert "2026-08-08" in days and "2026-08-18" in days
-    assert "2026-08-07, " not in days
-    assert "last order file is of 2026-08-19" in days
+    assert "Order files cover the days from 07.08.2026 to 19.08.2026." in days
+    assert "08.08.2026" in days and "18.08.2026" in days
+    assert "07.08.2026, " not in days
+    assert "last order file is of 19.08.2026" in days
 
 
 def test_r019_order_files_starting_after_the_invoice_are_warned_of() -> None:
     days = view(run("late_orders"), "end")["days"]
-    assert "the order files only from 2026-08-21" in days
+    assert "the order files only from 21.08.2026" in days
 
 
 def test_r019_no_order_files_no_day_notes() -> None:
@@ -232,7 +232,7 @@ def test_r116_many_order_files_fold_into_one_line_and_open_on_request() -> None:
     assert "orders-03.xlsx" in opened[0]["orders"]
     assert "orders-03.xlsx" not in opened[1]["orders"]
     # The days stay in view whether the list is open or not.
-    assert "from 2026-08-01 to 2026-08-05" in added["days"]
+    assert "from 01.08.2026 to 05.08.2026" in added["days"]
 
 
 def test_r116_a_few_order_files_are_listed_as_they_are() -> None:

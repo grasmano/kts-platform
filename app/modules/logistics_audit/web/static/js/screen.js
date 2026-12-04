@@ -90,13 +90,14 @@
   function day(iso) {
     if (!iso) return EMPTY;
     var parts = iso.split("-");
-    return language === "ru" && parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : iso;
+    // DD.MM.YYYY in every language, as on the platform's screens (owner, 04.12.2026).
+    return parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : iso;
   }
 
   function moment(iso) {
     var value = new Date(iso);
     if (isNaN(value.getTime())) return iso;
-    return value.toLocaleString(language === "ru" ? "ru-RU" : "en-GB", {
+    return value.toLocaleString("ru-RU" /* DD.MM.YYYY, HH:MM in every language */, {
       dateStyle: "short",
       timeStyle: "short",
     });

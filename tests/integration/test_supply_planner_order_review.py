@@ -327,7 +327,7 @@ def test_the_card_shows_each_container_freight_and_eta_history(
     # Each version shows the container's ETA it had: 3 June in the first move, 10 June in the
     # second — never today's ETA in all of them (review WP7 verify 3).
     history = page[page.index('id="order-history"') :]
-    assert history.index("2 — 2027-06-10") < history.index("2 — 2027-06-03")
+    assert history.index("2 — 10.06.2027") < history.index("2 — 03.06.2027")
 
 
 def test_the_package_is_judged_on_the_layout_that_is_frozen(

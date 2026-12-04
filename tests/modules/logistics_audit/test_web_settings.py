@@ -176,7 +176,7 @@ def test_r097_each_loaded_file_shows_what_it_holds_and_the_older_one_is_marked()
     start = view(run("show"), "start")
     assert start["rtDays"] == "30"
     assert "BC00000001.xlsx" in start["files"] and "BC00000001: 2 shipments" in start["files"]
-    assert "day 2026-08-19: 3 orders" in start["files"]
+    assert "day 19.08.2026: 3 orders" in start["files"]
     assert MARKUP + ".xlsx" in start["files"]
     assert start["expired"] == ["4"]
     assert "older than the period" in start["files"]

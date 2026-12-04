@@ -345,7 +345,7 @@ def test_closures_are_added_and_removed_on_the_screen(
         == 200
     )
     added = post_form(admin, PAGE, "/supply-planner/admin/factories/calendar/closures", closure)
-    assert added.status_code == 200 and "2027-02-04" in added.text
+    assert added.status_code == 200 and "04.02.2027" in added.text
     removed = post_form(
         admin,
         PAGE,
