@@ -6,6 +6,9 @@ is cut by business date (``domain.quality``). The report has the mandatory secti
 (D-50): for every input, whether it is restored on a past date exactly, approximately or not.
 Metrics leaning on approximate inputs are marked. The report holds product codes and quantities —
 the owner's data: it stays on the server or goes to the owner, never to an outside service.
+
+A module not set up yields no case at all; the report then says which setting is missing (FQ01:
+the first run on the owner's base came out empty with no word why).
 """
 
 import argparse
@@ -16,6 +19,7 @@ from typing import Final
 
 from sqlalchemy.orm import Session
 
+from app.catalog import read as catalog_read
 from app.core import i18n, settings_store
 from app.modules.supply_planner.domain import quality as domain
 from app.modules.supply_planner.domain.cost import arrival_week
@@ -25,6 +29,20 @@ from app.modules.supply_planner.services import demand, needs, reference, sku, s
 HISTORY_YEARS: Final = 3
 DEFAULT_LEAD_WEEKS: Final = 13
 LANGUAGE: Final = "ru"  # the report is for the owner (AGENTS.md)
+
+
+def setup_gaps(db: Session) -> list[str]:
+    """The settings without which no case can be built, as report keys (admin guide, §5.1)."""
+    gaps: list[str] = []
+    if not any(m.in_module for m in reference.current_manufacturers(db)):
+        gaps.append("gap_manufacturer")
+    elif not sku.module_products(db):
+        gaps.append("gap_products")
+    if not sku.planning_warehouses(db):
+        gaps.append("gap_warehouses")
+    if "demand" not in catalog_read.document_classes(db).values():
+        gaps.append("gap_demand")
+    return gaps
 
 
 def cases(db: Session, today: date, dates: int, step: int) -> list[domain.Case]:
@@ -86,7 +104,7 @@ def _pct(value: Decimal | None) -> str:
     return "—" if value is None else f"{(value * 100).quantize(Decimal('0.1'))} %"
 
 
-def report(found: Sequence[domain.Case], today: date, n: int) -> str:
+def report(found: Sequence[domain.Case], today: date, n: int, gaps: Sequence[str] = ()) -> str:
     def t(key: str, **params: object) -> str:
         return i18n.translate(f"supply_planner.report.{key}", LANGUAGE, **params)
 
@@ -97,6 +115,7 @@ def report(found: Sequence[domain.Case], today: date, n: int) -> str:
         "",
         t("head", today=today.isoformat(), n=n, cases=len(found), marked=len(marked)),
         "",
+        *([t("gaps", gaps="; ".join(t(g) for g in gaps)), ""] if gaps else []),
         t("horizons"),
         "",
         t("horizons_header"),
@@ -156,7 +175,7 @@ def main(
     args = parser.parse_args(rest)
     with session() as db:
         n = int(settings_store.current(db, "supply_planner.history_weeks"))
-        text = report(cases(db, today, args.dates, args.step), today, n)
+        text = report(cases(db, today, args.dates, args.step), today, n, setup_gaps(db))
     if args.out:
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)

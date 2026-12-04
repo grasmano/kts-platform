@@ -5,12 +5,14 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.catalog import service as catalog_service
+from app.catalog.models import Warehouse
 from app.modules.supply_planner.domain.quality import case
-from app.modules.supply_planner.services import quality
-from tests.integration.test_supply_planner_run import NOW, factory, world
+from app.modules.supply_planner.services import quality, reference
+from tests.integration.test_supply_planner_run import ACTOR, MANUAL, NOW, factory, world
 from tests.unit.test_sp_quality import REF, UNKNOWN, weeks
 
 pytestmark = pytest.mark.db
@@ -38,3 +40,36 @@ def test_the_command_writes_its_report(
     text = out.read_text(encoding="utf-8")
     # The product first sold in January 2027, after every reference date: no case, still a report.
     assert "Случаев: 0" in text and "## Ограничения" in text
+    assert "Настройка модуля не завершена" not in text  # the world is set up
+
+
+def test_an_empty_report_names_the_missing_setup(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """FQ01: on a base without the module's setup the report says why it has no case."""
+    out = tmp_path / "quality.md"
+    assert quality.main(["--out", str(out)], factory, NOW.date(), lambda _: None) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "Случаев: 0" in text
+    assert (
+        "**Настройка модуля не завершена, случаев не будет:** нет производителя с отметкой "
+        "«в модуле»; нет склада с ролью «Склад планирования»; нет типа документа с классом "
+        "«спрос»." in text
+    )
+
+
+def test_a_manufacturer_without_products_is_named(
+    engine: Engine, factory: sessionmaker[Session]
+) -> None:
+    with Session(engine) as db:
+        db.add(Warehouse(source_system="erply", external_id=1, name="Main"))
+        db.flush()
+        main = db.scalars(select(Warehouse.id)).one()
+        catalog_service.set_warehouse_role(db, ACTOR, main, "planning", MANUAL, "plan")
+        catalog_service.set_document_class(db, ACTOR, "INVWAYBILL", "demand", MANUAL, "x")
+        reference.save_manufacturer(
+            db, ACTOR, None, reference.ManufacturerValues("Maker", True, (99,), ()), MANUAL, "x"
+        )
+        db.commit()
+    with factory() as db:
+        assert quality.setup_gaps(db) == ["gap_products"]
