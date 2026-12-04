@@ -12,10 +12,10 @@ the files of the commit pass the same checks as the review snapshot (``tools/cod
   reported, never content;
 - files larger than 2 MB are refused.
 
-Internal working material (reviews of the AI reviewer, the session handover note, the internal
-list of questions to KTS, agent settings) is left out unless ``--include-internal`` is given; the
-manifest names what was left out. Which further documents go to the recipient is the owner's
-decision (D-73).
+Internal working material is left out unless ``--include-internal`` is given (owner's decision,
+D-73): the AI development process and its reviews, internal estimates and hours, the decision
+log, the internal list of questions to KTS, internal analyses. The manifest names what was left
+out.
 
 The archive is reproducible: sorted entries, the time of the commit, fixed permissions. Next to it
 a ``.sha256`` file; inside it ``HANDOVER_MANIFEST.txt`` with the commit, the checks and the SHA-256
@@ -70,13 +70,24 @@ ASSIGN = (
 )
 CODE_EXT = r"\.(py|ps1|psm1|js|mjs|ts|css|html|jinja|j2|md)$"
 
-# Internal working material: not for the recipient unless --include-internal (assumption, D-73).
+# Internal working material: not for the recipient unless --include-internal (owner, 04.12.2026,
+# D-73): the AI development process and its reviews, internal estimates and hours, the decision
+# log, the internal questions to KTS and internal analyses.
 INTERNAL = (
     r"^\.claude/",
     r"^CLAUDE\.md$",
+    r"^AGENTS\.md$",
     r"^docs/reviews/",
     r"^docs/HANDOFF\.md$",
     r"^docs/QUESTIONS_FOR_KTS\.md$",
+    r"^docs/AI_DEVELOPMENT_WORKFLOW\.md$",
+    r"^docs/AI_PROJECT_BRIEF\.md$",
+    r"^docs/OPEN_QUESTIONS_TRIAGE\.md$",
+    r"^docs/WORK_PLAN\.md$",
+    r"^docs/DECISIONS\.md$",
+    r"^docs/PROJECT_CONTEXT\.md$",
+    r"^docs/analysis/",
+    r"^docs/audit/",
     r"^tools/codex_review\.ps1$",
 )
 

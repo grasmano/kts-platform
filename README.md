@@ -18,7 +18,7 @@ server listens on 127.0.0.1 only.
 | `docs/RUNBOOK.md`, `docs/SERVER_CHECKLIST.md` | Server: install, release, backups, keys, restore, incidents |
 | `docs/DATA_SCHEMA.md`, `docs/DATA_SCHEMA_TABLES.md` | The data: schemas, tables, roles, secrets, personal data, retention |
 | `docs/ARCHITECTURE.md`, `docs/SECURITY_BASELINE.md` | Design and security requirements |
-| `docs/SCOPE_V1.md`, `docs/ACCEPTANCE_V1.md`, `docs/DECISIONS.md` | Requirements, acceptance scenarios, decisions |
+| `docs/SCOPE_V1.md`, `docs/ACCEPTANCE_V1.md`, `docs/OUT_OF_SCOPE.md` | Requirements, acceptance scenarios, what is outside V1 |
 
 `docs/DATA_SCHEMA_TABLES.md` is generated: after a change of the models run
 `python tools/handover/schema_doc.py` (a test fails while the file is out of date).
@@ -26,8 +26,9 @@ server listens on 127.0.0.1 only.
 **Handover package:** `python tools/handover/handover_package.py [--ref <tag>]` builds
 `var/handover/kts-platform-<commit>.zip` from a commit of Git only, with the forbidden path and
 secret checks of the review snapshot, and a manifest with the SHA-256 of every file. Internal
-working material (reviews, the session handover note, agent settings) is left out unless
-`--include-internal` is given.
+working material is left out unless `--include-internal` is given: the AI development process
+and its reviews (`AGENTS.md`, `docs/HANDOFF.md`, `docs/reviews/` …), internal estimates and hours
+(`docs/WORK_PLAN.md` …), the decision log `docs/DECISIONS.md` and internal analyses.
 
 ## Development
 

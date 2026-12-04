@@ -73,7 +73,7 @@ def test_forbidden_paths(path: str, refused: bool) -> None:
 @pytest.mark.parametrize(
     ("path", "content", "suspicious"),
     [
-        ("a.md", "-----BEGIN OPENSSH PRIVATE KEY-----", True),
+        ("a.md", "-----BEGIN OPENSSH " + "PRIVATE KEY-----", True),  # split: no key in Git
         ("a.py", "key = 'AKIA" + "A" * 16 + "'", True),
         ("a.txt", "AGE-SECRET-KEY-1" + "Q" * 30, True),
         ("deploy/x.env.example", "KTS_DB_PASSWORD=" + "realvalue", True),
@@ -92,7 +92,18 @@ def test_internal_material_is_named() -> None:
     assert package.internal("docs/reviews/2026-11-24-gate0-main.md")
     assert package.internal("docs/HANDOFF.md")
     assert package.internal(".claude/review-prompts/codex-gate-review.md")
+    # Internal estimates and hours, the decision log (owner, 04.12.2026).
+    for path in (
+        "docs/WORK_PLAN.md",
+        "docs/DECISIONS.md",
+        "docs/PROJECT_CONTEXT.md",
+        "docs/AI_PROJECT_BRIEF.md",
+        "AGENTS.md",
+        "docs/analysis/x.md",
+    ):
+        assert package.internal(path), path
     assert not package.internal("docs/RUNBOOK.md")
+    assert not package.internal("docs/SCOPE_V1.md")
     assert not package.internal("docs/guides/supply-planner-user.md")
 
 
@@ -150,3 +161,20 @@ def test_the_overview_describes_every_table() -> None:
     tables = {t.fullname for t in schema_doc.all_tables()}
     assert sorted(tables - described) == [], "tables without a row in docs/DATA_SCHEMA.md"
     assert sorted(described - tables) == [], "rows of docs/DATA_SCHEMA.md without a table"
+
+
+def test_handed_over_documents_carry_no_hour_estimate() -> None:
+    """Internal estimates stay out of the package (owner, 04.12.2026): a handed-over document
+    never names hours of the plan ("126,5 ч core", "≈108 ч всего")."""
+    estimate = re.compile(r"\d+(?:[,.]\d+)? ч (?:core|всего)")
+    found = [
+        path
+        for path in subprocess.run(  # noqa: S603 - fixed arguments
+            ["git", "-C", str(ROOT), "ls-files", "*.md"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        if not package.internal(path) and estimate.search((ROOT / path).read_text(encoding="utf-8"))
+    ]
+    assert found == []
