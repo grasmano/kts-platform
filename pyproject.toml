@@ -103,8 +103,9 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 packages = ["app", "migrations", "tests"]
-# The parity tool (D-57): its tests import it from this folder; the old side runs elsewhere.
-mypy_path = "tools/la_parity"
+# The parity tool (D-57) and the production smoke check: their tests import them from these
+# folders; the old side of the parity tool runs elsewhere.
+mypy_path = "tools/la_parity,deploy/prod"
 
 [[tool.mypy.overrides]]
 module = ["segno", "segno.*"]

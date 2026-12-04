@@ -7,7 +7,14 @@
 - **СЕЙЧАС (04.12.2026) — Gate 5 начат (команда владельца). План срезов — раздел «План срезов
   Gate 5».** На сервере команды выполняет только владелец по runbook (D-72). Агент готовит всё в
   репозитории и проверяет на локальном staging.
-  - Срезы: пока ни один не готов.
+  - Срез 1 (production Compose и Caddy) — **файлы и статические тесты готовы, на staging ещё не
+    поднимался**: на машине было меньше 2 ГБ свободной памяти (1,9 ГБ), ждём ответа владельца.
+    Сделано: `compose.prod.yml`, `deploy/prod/` (Caddy, роли БД, `kts-compose.sh`, шаблон
+    `platform.env.example`, `smoke_check.py`), задание CI `prod-stack`, тест
+    `tests/integration/test_deploy_prod.py`; устройство — D-73. Осталось: подъём на локальном
+    staging (`KTS_ENV_FILE=<временный файл> sh deploy/prod/kts-compose.sh up -d --build --wait`
+    на портах `KTS_HTTP_PORT`/`KTS_HTTPS_PORT`, затем `smoke_check.py --insecure --rate-limit`),
+    исправления по итогам, полный прогон тестов.
 - **Было: Gate 4 закрыт 04.12.2026 (тег `gate-4-orders`).**
   Ход WP7 (план — раздел «План срезов WP7», устройство — D-71, карта приёмки —
   `docs/analysis/2026-12-03-wp7-acceptance.md`):

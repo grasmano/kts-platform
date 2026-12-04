@@ -63,3 +63,41 @@ jobs:
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --redact --no-banner
       - name: Image build
         run: docker build -t kts-platform:ci .
+
+  # The production stack as the server runs it (compose.prod.yml, Caddy), with throwaway values
+  # and Caddy's internal CA: TLS, redirect, headers, body limits, the sign-in quota at the edge
+  # and closed database and application ports (SECURITY_BASELINE §13, §15 items 2, 4, 7).
+  prod-stack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Throwaway environment file
+        run: |
+          key() { python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"; }
+          {
+            echo "KTS_RELEASE=ci"
+            echo "KTS_DOMAIN=kts.localhost"
+            echo "KTS_CADDY_TLS=internal"
+            for name in KTS_PG_SUPERUSER_PASSWORD KTS_OWNER_DB_PASSWORD KTS_WEB_DB_PASSWORD KTS_BACKUP_DB_PASSWORD; do
+              echo "$name=$(openssl rand -hex 32)"
+            done
+            echo "KTS_TOTP_KEYS=ci1:$(key)"
+            echo "KTS_SECRET_KEYS=ci1:$(key)"
+          } > "$RUNNER_TEMP/platform.env"
+          chmod 600 "$RUNNER_TEMP/platform.env"
+      - name: Start the stack
+        env:
+          KTS_ENV_FILE: ${{ runner.temp }}/platform.env
+        run: sh deploy/prod/kts-compose.sh up -d --build --wait --wait-timeout 300
+      - name: Smoke check
+        run: |
+          python deploy/prod/smoke_check.py --domain kts.localhost --address 127.0.0.1 \
+            --insecure --rate-limit
+      - name: Logs on failure
+        if: failure()
+        env:
+          KTS_ENV_FILE: ${{ runner.temp }}/platform.env
+        run: sh deploy/prod/kts-compose.sh logs --no-color --tail 100

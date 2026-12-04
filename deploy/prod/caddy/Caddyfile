@@ -1,0 +1,59 @@
+# Production edge (ARCHITECTURE §11, SECURITY_BASELINE §3, §13). The application sets the security
+# headers itself (app/core/middleware.py), so they hold behind any proxy; Caddy adds TLS, the
+# redirect from HTTP, the sign-in quota per address and the body limits.
+#
+# KTS_DOMAIN: the production host name (Q-28). KTS_CADDY_TLS: the ACME e-mail address in
+# production (Let's Encrypt), "internal" on the local staging and in CI.
+{
+	admin off
+	# Unprivileged ports inside the container; Compose publishes them as 80 and 443.
+	http_port 8080
+	https_port 8443
+	# The automatic redirect would carry :8443; the explicit one below does not.
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+http:// {
+	redir https://{$KTS_DOMAIN}{uri} 308
+}
+
+{$KTS_DOMAIN} {
+	tls {$KTS_CADDY_TLS}
+
+	# route keeps the order written here.
+	route {
+		header -Server
+
+		# Sign-in attempts per client address: 20 a minute (SECURITY_BASELINE §3). The application
+		# keeps its own quota (IP_ATTEMPTS_PER_MINUTE) and the per-account lock.
+		@signin {
+			method POST
+			path /login /login/mfa /access/*
+		}
+		rate_limit @signin {
+			zone signin {
+				key {remote_host}
+				events 20
+				window 1m
+			}
+		}
+
+		# Body limits (SECURITY_BASELINE §13), the same as the application's: 25 MB on the upload
+		# route (logistics_audit.web.api.UPLOAD_PATH), 1 MB elsewhere.
+		@upload path /api/logistics-audit/imports
+		@other not path /api/logistics-audit/imports
+		request_body @upload {
+			max_size 25MB
+		}
+		request_body @other {
+			max_size 1MB
+		}
+
+		# Caddy is the edge: it trusts no forwarded header from the client and sets the client
+		# address itself; web trusts forwarded headers only from Caddy's address.
+		reverse_proxy web:8000
+	}
+}

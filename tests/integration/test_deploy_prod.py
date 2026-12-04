@@ -1,0 +1,209 @@
+"""The production stack as written (compose.prod.yml, Caddyfile): hardening, networks, limits.
+
+SECURITY_BASELINE §9 (database not published, roles), §12 (containers), §13 (headers, body
+limits), §3 (sign-in quota per address), ARCHITECTURE §11 (memory under 4 GB). The resolved
+configuration comes from ``docker compose config`` itself, with throwaway values: what Compose
+would run, not a reading of the YAML text. The running stack is checked in CI (job prod-stack,
+deploy/prod/smoke_check.py).
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.routing import APIRoute
+
+from app.core.auth.service import IP_ATTEMPTS_PER_MINUTE
+from app.core.middleware import SECURITY_HEADERS
+from app.core.web.auth_routes import router as auth_router
+from app.modules.logistics_audit.web.api import UPLOAD_PATH
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE = ROOT / "compose.prod.yml"
+CADDYFILE = ROOT / "deploy" / "prod" / "caddy" / "Caddyfile"
+sys.path.insert(0, str(ROOT / "deploy" / "prod"))
+import smoke_check  # noqa: E402 - deploy/prod
+
+THROWAWAY_ENV = {
+    "KTS_RELEASE": "test",
+    "KTS_DOMAIN": "kts.localhost",
+    "KTS_CADDY_TLS": "internal",
+    "KTS_PG_SUPERUSER_PASSWORD": "a" * 64,
+    "KTS_OWNER_DB_PASSWORD": "b" * 64,
+    "KTS_WEB_DB_PASSWORD": "c" * 64,
+    "KTS_BACKUP_DB_PASSWORD": "d" * 64,
+    "KTS_TOTP_KEYS": "t1:totp",
+    "KTS_SECRET_KEYS": "s1:secret",
+}
+# Memory left to the operating system and the page cache on the 4 GB server (ARCHITECTURE §11).
+MAX_CONTAINER_MEMORY = int(3.25 * 1024**3)
+
+
+@pytest.fixture(scope="module")
+def config(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    docker = shutil.which("docker")
+    assert docker, "docker is needed to resolve compose.prod.yml"
+    env_file = tmp_path_factory.mktemp("prod") / "platform.env"
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in THROWAWAY_ENV.items()), "utf-8")
+    command = [docker, "compose", "-f", str(COMPOSE), "--env-file", str(env_file), "config"]
+    result = subprocess.run(  # noqa: S603 - fixed arguments, no user input
+        [*command, "--format", "json"],
+        capture_output=True,
+        check=True,
+        cwd=ROOT,
+    )
+    resolved: dict[str, Any] = json.loads(result.stdout)
+    return resolved
+
+
+def services(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = config["services"]
+    return found
+
+
+def test_every_service_is_hardened(config: dict[str, Any]) -> None:
+    for name, service in services(config).items():
+        assert service.get("read_only") is True, name
+        assert service.get("cap_drop") == ["ALL"], name
+        assert "no-new-privileges:true" in service.get("security_opt", []), name
+        assert not service.get("privileged"), name
+        assert "cap_add" not in service, name
+        for volume in service.get("volumes", []):
+            assert "docker.sock" not in str(volume.get("source", "")), name
+        assert int(service["mem_limit"]) > 0, name
+        assert float(service["cpus"]) > 0, name
+        assert service["logging"]["options"] == {"max-size": "5m", "max-file": "5"}, name
+
+
+def test_memory_limits_fit_the_server(config: dict[str, Any]) -> None:
+    total = sum(int(service["mem_limit"]) for service in services(config).values())
+    assert total <= MAX_CONTAINER_MEMORY
+
+
+def test_only_caddy_is_published_and_on_unprivileged_ports(config: dict[str, Any]) -> None:
+    published = {name: s["ports"] for name, s in services(config).items() if s.get("ports")}
+    assert set(published) == {"caddy"}
+    targets = sorted(port["target"] for port in published["caddy"])
+    assert targets == [8080, 8443]
+
+
+def test_database_is_on_the_internal_network_only(config: dict[str, Any]) -> None:
+    assert config["networks"]["backend"]["internal"] is True
+    assert set(services(config)["postgres"]["networks"]) == {"backend"}
+    assert set(services(config)["migrate"]["networks"]) == {"backend"}
+    assert services(config)["postgres"]["user"] == "999:999"
+
+
+def test_web_trusts_forwarded_headers_only_from_caddy(config: dict[str, Any]) -> None:
+    caddy_address = services(config)["caddy"]["networks"]["edge"]["ipv4_address"]
+    web = services(config)["web"]
+    assert web["environment"]["FORWARDED_ALLOW_IPS"] == caddy_address
+    assert "--proxy-headers" in web["command"]
+    workers = web["command"][web["command"].index("--workers") + 1]
+    assert workers == "2"
+
+
+def database_login(url: str) -> str:
+    match = re.fullmatch(r"postgresql\+psycopg://([a-z_]+):[0-9a-f]{64}@postgres:5432/kts", url)
+    assert match, "connection URL of an unexpected form"
+    return match.group(1)
+
+
+def test_each_service_uses_its_own_database_login(config: dict[str, Any]) -> None:
+    svc = services(config)
+    assert database_login(svc["migrate"]["environment"]["KTS_DATABASE_URL"]) == "kts_owner"
+    assert database_login(svc["web"]["environment"]["KTS_DATABASE_URL"]) == "kts_web"
+    assert database_login(svc["worker"]["environment"]["KTS_DATABASE_URL"]) == "kts_web"
+    for name in ("web", "worker", "migrate"):
+        assert svc[name]["environment"]["KTS_ENVIRONMENT"] == "prod"
+
+
+def test_secrets_reach_only_the_services_that_need_them(config: dict[str, Any]) -> None:
+    holders: dict[str, set[str]] = {}
+    for name, service in services(config).items():
+        for key, value in (service.get("environment") or {}).items():
+            for secret, secret_value in THROWAWAY_ENV.items():
+                if secret.endswith(("PASSWORD", "KEYS")) and secret_value in str(value):
+                    holders.setdefault(secret, set()).add(f"{name}:{key}")
+    assert {s.split(":")[0] for s in holders["KTS_TOTP_KEYS"]} == {"web", "worker"}
+    assert {s.split(":")[0] for s in holders["KTS_SECRET_KEYS"]} == {"web", "worker"}
+    assert {s.split(":")[0] for s in holders["KTS_BACKUP_DB_PASSWORD"]} == {"postgres"}
+    assert {s.split(":")[0] for s in holders["KTS_PG_SUPERUSER_PASSWORD"]} == {"postgres"}
+    assert {s.split(":")[0] for s in holders["KTS_OWNER_DB_PASSWORD"]} == {"postgres", "migrate"}
+    assert "caddy" not in {s.split(":")[0] for names in holders.values() for s in names}
+
+
+def caddyfile() -> str:
+    return CADDYFILE.read_text("utf-8")
+
+
+def test_caddy_body_limits_match_the_application() -> None:
+    text = caddyfile()
+    assert f"@upload path {UPLOAD_PATH}\n" in text
+    assert f"@other not path {UPLOAD_PATH}\n" in text
+    assert re.search(r"request_body @upload \{\s*max_size 25MB\s*\}", text)
+    assert re.search(r"request_body @other \{\s*max_size 1MB\s*\}", text)
+
+
+def test_caddy_sign_in_quota_covers_every_sign_in_form() -> None:
+    text = caddyfile()
+    assert re.search(rf"key \{{remote_host\}}\s*events {IP_ATTEMPTS_PER_MINUTE}\s*window 1m", text)
+    matched = re.search(r"@signin \{\s*method POST\s*path ([^\n]+)\n", text)
+    assert matched
+    caddy_paths = set(matched.group(1).split())
+    posted = {
+        route.path
+        for route in auth_router.routes
+        if isinstance(route, APIRoute) and "POST" in (route.methods or set())
+    }
+    # Every unauthenticated form that checks a password, a code or a token.
+    for path in ("/login", "/login/mfa", "/access/{token}"):
+        assert path in posted
+    assert caddy_paths == {"/login", "/login/mfa", "/access/*"}
+
+
+def test_caddy_has_no_admin_endpoint_and_redirects_to_the_domain() -> None:
+    text = caddyfile()
+    assert "\tadmin off\n" in text
+    assert "redir https://{$KTS_DOMAIN}{uri} 308" in text
+
+
+def test_smoke_check_expects_the_application_headers() -> None:
+    app_headers = {name.decode(): value.decode() for name, value in SECURITY_HEADERS}
+    for name, expected in smoke_check.EXPECTED_HEADERS.items():
+        assert app_headers[name] == expected
+    assert smoke_check.UPLOAD_PATH == UPLOAD_PATH
+
+
+def test_smoke_check_header_problems() -> None:
+    good = dict(smoke_check.EXPECTED_HEADERS)
+    assert smoke_check.header_problems(good) == []
+    missing = {k: v for k, v in good.items() if k != "referrer-policy"}
+    assert smoke_check.header_problems(missing) == ["referrer-policy missing"]
+    changed = good | {"content-security-policy": "default-src *", "server": "Caddy"}
+    assert smoke_check.header_problems(changed) == [
+        "content-security-policy differs",
+        "server header present",
+    ]
+
+
+def test_smoke_check_redirect_and_edge_refusal() -> None:
+    redirect = smoke_check.Reply(308, {"location": "https://kts.localhost/healthz"})
+    assert smoke_check.redirect_problems(redirect, "kts.localhost") == []
+    elsewhere = smoke_check.Reply(308, {"location": "https://evil.example/healthz"})
+    assert smoke_check.redirect_problems(elsewhere, "kts.localhost") == [
+        "location is not the HTTPS address of the same path"
+    ]
+    assert smoke_check.redirect_problems(smoke_check.Reply(200, {}), "kts.localhost") == [
+        "status 200, expected 308",
+        "location is not the HTTPS address of the same path",
+    ]
+    assert smoke_check.refused_by_edge(smoke_check.Reply(429, {}))
+    app_refusal = smoke_check.Reply(429, dict(smoke_check.EXPECTED_HEADERS))
+    assert not smoke_check.refused_by_edge(app_refusal)

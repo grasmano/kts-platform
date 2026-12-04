@@ -1,0 +1,191 @@
+# Production stack (ARCHITECTURE §11, SECURITY_BASELINE §9, §12, §13). The same services as the
+# development compose.yml, plus Caddy; the backup service arrives in Gate 5, slice 2.
+#
+# Run only through deploy/prod/kts-compose.sh: it passes the environment file (on the server
+# /etc/kts/platform.env, root, 0600; template deploy/prod/platform.env.example). Values reach a
+# service only where this file names them, so each service sees just its own secrets.
+#
+# The owner runs it on the server by the runbook (D-72); the local staging and CI run the same
+# file with their own environment file.
+name: kts
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "5"
+
+x-app-image: &app-image
+  image: kts-platform:${KTS_RELEASE:?set KTS_RELEASE}
+  build: .
+
+services:
+  caddy:
+    <<: *hardened
+    image: kts-caddy:${KTS_RELEASE:?set KTS_RELEASE}
+    build: deploy/prod/caddy
+    environment:
+      KTS_DOMAIN: ${KTS_DOMAIN:?set KTS_DOMAIN}
+      KTS_CADDY_TLS: ${KTS_CADDY_TLS:?set KTS_CADDY_TLS}
+    ports:
+      - "${KTS_HTTP_PORT:-80}:8080"
+      - "${KTS_HTTPS_PORT:-443}:8443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    tmpfs:
+      - /tmp:size=16m
+    networks:
+      edge:
+        ipv4_address: 172.30.57.2
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.5
+
+  postgres:
+    <<: *hardened
+    image: postgres:16.16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+    # The image's own unprivileged user from the start: no root step, no capability needed.
+    user: "999:999"
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - max_connections=60
+      - -c
+      - password_encryption=scram-sha-256
+    environment:
+      POSTGRES_PASSWORD: ${KTS_PG_SUPERUSER_PASSWORD:?set KTS_PG_SUPERUSER_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=peer
+      # Read once, by deploy/prod/initdb/01-roles.sh, when the volume is created.
+      KTS_OWNER_DB_PASSWORD: ${KTS_OWNER_DB_PASSWORD:?set KTS_OWNER_DB_PASSWORD}
+      KTS_WEB_DB_PASSWORD: ${KTS_WEB_DB_PASSWORD:?set KTS_WEB_DB_PASSWORD}
+      KTS_BACKUP_DB_PASSWORD: ${KTS_BACKUP_DB_PASSWORD:?set KTS_BACKUP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/prod/initdb:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/run/postgresql:uid=999,gid=999,mode=0775,size=1m
+      - /tmp:uid=999,gid=999,size=64m
+    # No ports: the database is reachable only on the internal network (SECURITY_BASELINE §9).
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -d kts"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    shm_size: 128m
+    mem_limit: 1g
+    cpus: 1.5
+
+  migrate:
+    <<: [*hardened, *app-image]
+    restart: "no"
+    command: ["python", "-m", "app.cli", "migrate"]
+    environment:
+      KTS_ENVIRONMENT: prod
+      # The schema owner: migrations only (SECURITY_BASELINE §9, §12).
+      KTS_DATABASE_URL: postgresql+psycopg://kts_owner:${KTS_OWNER_DB_PASSWORD:?set KTS_OWNER_DB_PASSWORD}@postgres:5432/kts
+    tmpfs:
+      - /tmp:size=16m
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 1.0
+
+  web:
+    <<: [*hardened, *app-image]
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "2"
+      - --proxy-headers
+    environment:
+      KTS_ENVIRONMENT: prod
+      KTS_DATABASE_URL: postgresql+psycopg://kts_web:${KTS_WEB_DB_PASSWORD:?set KTS_WEB_DB_PASSWORD}@postgres:5432/kts
+      KTS_TOTP_KEYS: ${KTS_TOTP_KEYS:?set KTS_TOTP_KEYS}
+      KTS_SECRET_KEYS: ${KTS_SECRET_KEYS:?set KTS_SECRET_KEYS}
+      KTS_PUBLIC_ORIGIN: https://${KTS_DOMAIN:?set KTS_DOMAIN}
+      # Forwarded headers only from Caddy: the client address keys the sign-in quota and the
+      # journal (SECURITY_BASELINE §3). The same address as caddy's ipv4_address.
+      FORWARDED_ALLOW_IPS: 172.30.57.2
+    volumes:
+      - uploads:/srv/kts/data
+    tmpfs:
+      - /tmp:size=128m
+    # No ports: only Caddy reaches web. edge also gives web its way out (the Erply check when an
+    # administrator saves credentials, D-64).
+    networks:
+      edge:
+        ipv4_address: 172.30.57.3
+      backend: {}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 512m
+    cpus: 1.0
+
+  worker:
+    <<: [*hardened, *app-image]
+    command: ["python", "-m", "app.worker"]
+    environment:
+      KTS_ENVIRONMENT: prod
+      KTS_DATABASE_URL: postgresql+psycopg://kts_web:${KTS_WEB_DB_PASSWORD:?set KTS_WEB_DB_PASSWORD}@postgres:5432/kts
+      KTS_TOTP_KEYS: ${KTS_TOTP_KEYS:?set KTS_TOTP_KEYS}
+      KTS_SECRET_KEYS: ${KTS_SECRET_KEYS:?set KTS_SECRET_KEYS}
+    volumes:
+      - uploads:/srv/kts/data
+    tmpfs:
+      - /tmp:size=128m
+    # egress: Erply and the exchange rate source; backend: the database.
+    networks: [backend, egress]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 768m
+    cpus: 1.0
+
+networks:
+  # Caddy and web. A fixed subnet, so that web can trust forwarded headers from one address.
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.57.0/29
+  # The database network has no way out and no published port.
+  backend:
+    internal: true
+  egress: {}
+
+volumes:
+  pgdata:
+  uploads:
+  caddy-data:
+  caddy-config:
