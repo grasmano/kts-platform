@@ -2,12 +2,17 @@
 between them and what each version may change. Expected outcomes are the rules of the
 architecture, read case by case."""
 
+import json
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from app.core.config import Language
+from app.core.i18n import LANGUAGES
+from app.modules import supply_planner
 from app.modules.supply_planner.domain.orders import (
     APPROVED,
     CANCELLED,
@@ -20,6 +25,7 @@ from app.modules.supply_planner.domain.orders import (
     State,
     check_change,
 )
+from app.modules.supply_planner.domain.receipts import SOURCES
 
 D = Decimal
 DRAFT_STATE = State(DRAFT, 1, 1, date(2027, 5, 3), (Line(7, D(120), D(100), D(120)),))
@@ -145,3 +151,12 @@ def test_removing_a_line_of_a_draft_is_no_change_of_po_links() -> None:
     refused as "po_link")."""
     two = replace(DRAFT_STATE, lines=(*DRAFT_STATE.lines, Line(8, D(24))))
     assert check_change(two, DRAFT_STATE)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_receipt_source_has_a_name_on_the_card(language: Language) -> None:
+    """An approved order without a PO is a receipt too (D-17): the card once showed its raw text
+    key (Gate 5 slice 6)."""
+    path = Path(supply_planner.__file__).parent / "i18n" / f"{language}.json"
+    catalog = json.loads(path.read_text(encoding="utf-8"))
+    assert [s for s in SOURCES if f"ui.card.source.{s}" not in catalog] == []

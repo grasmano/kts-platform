@@ -4,8 +4,30 @@ Internal web platform of KTS: shared sign-in, permissions, settings and security
 modules Supply Planner (Thermex, with Orders and Containers) and Logistics Invoice Audit.
 Project documents are in Russian; start with `AGENTS.md` and `docs/HANDOFF.md`.
 
-Status: **Gate 1 in progress: WP1 (skeleton) done, WP2 (security) under review.** The development
-server listens on 127.0.0.1 only; nothing is deployed.
+Status: **Gate 5 (production and handover).** Gates 0–4 are closed; the production stack, backups
+and the runbook are ready, the server is set up by the owner (`docs/RUNBOOK.md`). The development
+server listens on 127.0.0.1 only.
+
+## Documents
+
+| Document | For |
+|---|---|
+| `docs/guides/supply-planner-user.md` | Users of Supply Planner and orders |
+| `docs/guides/logistics-audit-operator.md` | Users of the logistics invoice audit |
+| `docs/guides/platform-admin.md` | Platform and module administrators (in the browser) |
+| `docs/RUNBOOK.md`, `docs/SERVER_CHECKLIST.md` | Server: install, release, backups, keys, restore, incidents |
+| `docs/DATA_SCHEMA.md`, `docs/DATA_SCHEMA_TABLES.md` | The data: schemas, tables, roles, secrets, personal data, retention |
+| `docs/ARCHITECTURE.md`, `docs/SECURITY_BASELINE.md` | Design and security requirements |
+| `docs/SCOPE_V1.md`, `docs/ACCEPTANCE_V1.md`, `docs/DECISIONS.md` | Requirements, acceptance scenarios, decisions |
+
+`docs/DATA_SCHEMA_TABLES.md` is generated: after a change of the models run
+`python tools/handover/schema_doc.py` (a test fails while the file is out of date).
+
+**Handover package:** `python tools/handover/handover_package.py [--ref <tag>]` builds
+`var/handover/kts-platform-<commit>.zip` from a commit of Git only, with the forbidden path and
+secret checks of the review snapshot, and a manifest with the SHA-256 of every file. Internal
+working material (reviews, the session handover note, agent settings) is left out unless
+`--include-internal` is given.
 
 ## Development
 

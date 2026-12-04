@@ -421,6 +421,7 @@
   "ui.card.incoming": "Поступления",
   "ui.card.source.po": "заказ Erply",
   "ui.card.source.manual": "ручная поставка",
+  "ui.card.source.order": "заказ модуля, ещё без PO",
   "ui.card.history": "История спроса (последние 26 недель; в скобках — разовые)",
   "ui.card.without": "без товара",
   "ui.card.no_result": "Расчёта для этой пары ещё нет.",

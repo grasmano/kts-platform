@@ -40,6 +40,12 @@ class ReceivingLine:
     base_documents: tuple[int, ...]
 
 
+# Where a receipt comes from: a PO line of Erply, a manual inbound of a warehouse without Erply,
+# an approved order of the module not yet linked to a PO. The SKU card names each (text keys
+# ``supply_planner.ui.card.source.<source>``).
+SOURCES: Final = ("po", "manual", "order")
+
+
 @dataclass(frozen=True)
 class Incoming:
     ref: LineRef | None  # None — a manual inbound

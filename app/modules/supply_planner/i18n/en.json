@@ -421,6 +421,7 @@
   "ui.card.incoming": "Receipts",
   "ui.card.source.po": "Erply order",
   "ui.card.source.manual": "manual inbound",
+  "ui.card.source.order": "module order, no PO yet",
   "ui.card.history": "Demand history (last 26 weeks; one-off in brackets)",
   "ui.card.without": "without the product",
   "ui.card.no_result": "No calculation for this pair yet.",
