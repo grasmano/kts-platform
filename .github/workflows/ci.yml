@@ -125,10 +125,10 @@ jobs:
               aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
               image --scanners vuln --severity HIGH,CRITICAL --no-progress "$@"
           }
-          for image in kts-platform:ci kts-caddy:ci kts-backup:ci; do
+          for image in kts-platform:ci kts-caddy:ci kts-postgres:ci kts-backup:ci; do
             trivy --ignore-unfixed --exit-code 1 "$image"
           done
-          for image in kts-platform:ci kts-caddy:ci kts-backup:ci; do
+          for image in kts-platform:ci kts-caddy:ci kts-postgres:ci kts-backup:ci; do
             trivy --exit-code 0 "$image"
           done
       - name: Logs on failure

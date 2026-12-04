@@ -1,0 +1,10 @@
+[Unit]
+Description=KTS backup at 02:00 Europe/Tallinn
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 Europe/Tallinn
+Persistent=true
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

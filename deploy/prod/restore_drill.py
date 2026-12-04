@@ -8,9 +8,10 @@ decrypted dump never touches the disk (age streams it into pg_restore).
         --env-file <platform.env restored from the offline copy> --release <image tag>
 
 The folder holds db.dump.age, uploads.tar.age, SHA256SUMS and manifest.json, as the backup wrote
-them. The images kts-platform:<release> and kts-backup:<release> must exist locally (built from
-the release's Git tag). ``--serve PORT`` keeps the restored application on 127.0.0.1:PORT until
-Enter is pressed, for the administrator's own sign-in with TOTP (step 5 of §14).
+them. The images kts-platform, kts-postgres and kts-backup of <release> must exist locally
+(built from the release's Git tag). ``--serve PORT`` keeps the restored application on
+127.0.0.1:PORT until Enter is pressed, for the administrator's own sign-in with TOTP (step 5 of
+§14).
 
 Steps (§14): checksums; the key versions of the manifest present in the restored keys; restore;
 migrations; /readyz; rows per table against the manifest; verify-mfa-secrets and verify-secrets;
@@ -36,9 +37,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 COPY_FILES = ("db.dump.age", "uploads.tar.age", "SHA256SUMS", "manifest.json")
-POSTGRES_IMAGE = (
-    "postgres:16.16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8"
-)
 VERIFY_LINE = re.compile(r"^(?P<what>.+) decrypted: (?P<ok>\d+); failed: (?P<failed>\d+)$")
 # The same schemas as the backup's manifest (deploy/prod/backup/backup.sh).
 ROW_COUNTS_SQL = """
@@ -251,6 +249,7 @@ def run_drill(args: argparse.Namespace) -> Report:
     net, pg, web = f"kts-drill-{tag}", f"kts-drill-pg-{tag}", f"kts-drill-web-{tag}"
     passwords = {name: secrets.token_hex(32) for name in ("SUPER", "OWNER", "WEB", "BACKUP")}
     app_image, backup_image = f"kts-platform:{args.release}", f"kts-backup:{args.release}"
+    postgres_image = f"kts-postgres:{args.release}"
     initdb = Path(__file__).resolve().parent / "initdb"
     work = Path(tempfile.mkdtemp(prefix="kts-drill-"))
     app_env = work / "app.env"
@@ -272,7 +271,7 @@ def run_drill(args: argparse.Namespace) -> Report:
             "-e", f"KTS_OWNER_DB_PASSWORD={passwords['OWNER']}",
             "-e", f"KTS_WEB_DB_PASSWORD={passwords['WEB']}",
             "-e", f"KTS_BACKUP_DB_PASSWORD={passwords['BACKUP']}",
-            mount(initdb, "/docker-entrypoint-initdb.d"), POSTGRES_IMAGE,
+            mount(initdb, "/docker-entrypoint-initdb.d"), postgres_image,
         )  # fmt: skip
         wait_for_database(pg)
 

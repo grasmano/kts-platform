@@ -60,7 +60,9 @@ services:
 
   postgres:
     <<: *hardened
-    image: postgres:16.16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+    # The pinned upstream image with the day's security updates and without gosu.
+    image: kts-postgres:${KTS_RELEASE:?set KTS_RELEASE}
+    build: deploy/prod/postgres
     # The image's own unprivileged user from the start: no root step, no capability needed.
     user: "999:999"
     command:

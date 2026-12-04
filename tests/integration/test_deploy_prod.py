@@ -231,3 +231,30 @@ def test_backup_runs_only_on_demand_with_the_read_only_login(config: dict[str, A
     for key in backup["environment"]:
         assert key not in {"KTS_TOTP_KEYS", "KTS_SECRET_KEYS", "KTS_DATABASE_URL"}
         assert "IDENTITY" not in key
+
+
+SERVER = ROOT / "deploy" / "prod" / "server"
+
+
+def test_backup_timer_runs_nightly_at_two_in_tallinn() -> None:
+    timer = (SERVER / "systemd" / "kts-backup.timer").read_text("utf-8")
+    assert "OnCalendar=*-*-* 02:00:00 Europe/Tallinn\n" in timer
+    assert "Persistent=true\n" in timer
+    service = (SERVER / "systemd" / "kts-backup.service").read_text("utf-8")
+    assert "OnFailure=kts-backup-failed.service\n" in service
+    assert "kts-compose.sh --profile backup run --rm backup\n" in service
+
+
+def test_systemd_units_point_to_files_of_the_repository() -> None:
+    for unit in (SERVER / "systemd").iterdir():
+        for target in re.findall(r"@REPO@/(\S+)", unit.read_text("utf-8")):
+            assert (ROOT / target).is_file(), f"{unit.name}: {target}"
+
+
+def test_database_image_is_patched_and_has_no_gosu(config: dict[str, Any]) -> None:
+    postgres = services(config)["postgres"]
+    assert postgres["image"] == "kts-postgres:test"
+    assert postgres["build"]["context"].replace("\\", "/").endswith("deploy/prod/postgres")
+    dockerfile = (ROOT / "deploy" / "prod" / "postgres" / "Dockerfile").read_text("utf-8")
+    assert "apt-get upgrade" in dockerfile
+    assert "rm -f /usr/local/bin/gosu" in dockerfile

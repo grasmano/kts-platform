@@ -1,0 +1,10 @@
+[Unit]
+Description=KTS nightly backup (SECURITY_BASELINE §14)
+Requires=docker.service
+After=docker.service
+OnFailure=kts-backup-failed.service
+
+[Service]
+Type=oneshot
+ExecStart=@REPO@/deploy/prod/kts-compose.sh --profile backup run --rm backup
+ExecStartPost=@REPO@/deploy/prod/server/report.sh BACKUP ok
