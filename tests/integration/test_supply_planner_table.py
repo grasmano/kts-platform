@@ -33,7 +33,7 @@ def test_viewers_see_the_table_without_money_and_reach_data_quality(
     assert empty.status_code == 200 and "Расчёта ещё не было" in empty.text
     planning_run.run_all(factory, "test", NOW)
     page = client.get(TABLE).text
-    assert "SKU-1" in page and ">168<" in page and "2027-03-01" in page
+    assert "SKU-1" in page and ">168<" in page and "01.03.2027" in page
     assert "срок пропущен" in page and "допущение" in page
     assert "70" in page and "не предотвратить заказом" in page
     assert "Ориентировочно" not in page  # money only with financials

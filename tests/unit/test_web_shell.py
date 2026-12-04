@@ -68,7 +68,7 @@ def test_page_has_no_inline_script_or_handlers(client: TestClient) -> None:
     # data for scripts goes through data-* attributes.
     html = client.get("/login").text
     scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, flags=re.S)
-    assert len(scripts) == 2
+    assert len(scripts) == 3  # theme-init.js, app.js, forms.js
     for attrs, body in scripts:
         assert "src=" in attrs and not body.strip()
     assert not re.search(r"\son[a-z]+=", html)
@@ -120,6 +120,7 @@ def test_scripts_avoid_dangerous_dom_apis() -> None:
 def test_static_assets_are_served(client: TestClient) -> None:
     for path in (
         "/static/js/app.js",
+        "/static/js/forms.js",
         "/static/js/theme-init.js",
         "/static/css/tokens.css",
         "/static/vendor/bootstrap/css/bootstrap.min.css",

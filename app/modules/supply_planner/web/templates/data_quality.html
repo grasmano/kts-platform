@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set active = "/admin/settings" %}
+{% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.dq.title"), none)] %}
 {% macro badge(issue) %}<span class="badge {{ 'text-bg-danger' if issue in critical else ('text-bg-warning' if issue in assumption else 'text-bg-secondary') }} me-1" title="{{ t('supply_planner.ui.dq.critical') if issue in critical else (t('supply_planner.ui.dq.assumption') if issue in assumption else t('supply_planner.ui.dq.info')) }}">{{ t("supply_planner.ui.dq.issue." ~ issue) }}</span>{% endmacro %}
 {% macro pager(state, param, total) %}
 {% set current, pages, first, last = state %}

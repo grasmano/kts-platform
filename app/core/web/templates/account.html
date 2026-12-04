@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set crumbs = [(t("ui.account.title"), none)] %}
 {% from "_forms.html" import csrf, messages with context %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.account.title") }}</h1>

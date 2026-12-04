@@ -73,6 +73,9 @@ body {
   justify-content: space-between;
   padding: var(--space-3) var(--space-4);
   border-bottom: var(--border-width) solid var(--color-border-subtle);
+  /* The header sticks to the top: without its own background the page scrolled under it showed
+     through the menu (owner, 04.12.2026). */
+  background: var(--color-bg);
 }
 
 .header__title {
@@ -82,7 +85,7 @@ body {
 
 .content {
   padding: var(--space-5) var(--space-4);
-  max-width: 960px;
+  /* The whole width of the window: settings rows hold up to six fields (owner, 04.12.2026). */
 }
 
 .content__title {

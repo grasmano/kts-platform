@@ -2,6 +2,7 @@
 {% from "_forms.html" import csrf, messages with context %}
 {% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
 {% set active = "/supply-planner/" %}
+{% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.rules.title"), none)] %}
 {% block content %}
 <p><a href="/supply-planner/">← {{ t("supply_planner.ui.table.title") }}</a></p>
 <h1 class="content__title">{{ t("supply_planner.ui.rules.title") }}</h1>

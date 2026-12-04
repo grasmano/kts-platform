@@ -2,6 +2,7 @@
 {% from "_forms.html" import csrf, messages with context %}
 {% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
 {% set active = "/admin/settings" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings#section-supply_planner"), (t("supply_planner.ui.rates.title"), none)] %}
 {% macro rate_form(r=None) %}
 {% set key = r.freight_rate_id if r else 'new' %}
 <form method="post" action="/supply-planner/admin/rates/freight" class="row g-2 mb-2">
@@ -42,7 +43,7 @@
   {% for r in rates %}
   <div class="border rounded p-2 mb-2">
     <p class="mb-1"><strong>{{ route_names.get(r.route_id, "#" ~ r.route_id) }} · {{ container_names.get(r.container_type_id, "#" ~ r.container_type_id) }}</strong>:
-      {{ r.amount | plain }} {{ r.currency }}, {{ r.period_start }} — {{ r.period_end or t("supply_planner.ui.open_end") }}
+      {{ r.amount | plain }} {{ r.currency }}, {{ r.period_start | day }} — {{ r.period_end | day or t("supply_planner.ui.open_end") }}
       {% if not r.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
       {{ stamp(r) }}</p>
     {{ rate_form(r) }}

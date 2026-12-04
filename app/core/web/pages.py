@@ -4,7 +4,7 @@ Every page gets: the language and ``t``, the module navigation filtered by permi
 signed-in user (or none), the CSRF token for its forms, and the texts its script needs.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Final
 from zoneinfo import ZoneInfo
@@ -35,7 +35,26 @@ def format_datetime(value: datetime | None) -> str:
     return value.astimezone(BUSINESS_TZ).strftime("%d.%m.%Y %H:%M")
 
 
+def format_day(value: object) -> str:
+    """A date as DD.MM.YYYY on every screen and in every language (owner, 04.12.2026). Takes a
+    ``date`` or an ISO date string; a date and time goes to ``format_datetime``; nothing gives an
+    empty string, so ``x | day or "—"`` keeps its dash; any other value passes as text."""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, datetime):
+        return format_datetime(value)
+    if isinstance(value, date):
+        return value.strftime("%d.%m.%Y")
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value).strftime("%d.%m.%Y")
+        except ValueError:
+            return value
+    return str(value)
+
+
 TEMPLATES.env.filters["dt"] = format_datetime
+TEMPLATES.env.filters["day"] = format_day
 
 SCRIPT_TEXT_KEYS: Final = (
     "ui.backend.checking",
@@ -44,6 +63,11 @@ SCRIPT_TEXT_KEYS: Final = (
     "ui.backend.unreachable",
     "ui.theme.dark",
     "ui.theme.light",
+    "ui.date.placeholder",
+    "ui.date.pick",
+    "ui.date.invalid",
+    "ui.date.range",
+    "ui.flash.close",
 )
 
 # None: the settings screen, open with the permission of any registered section (D-63).

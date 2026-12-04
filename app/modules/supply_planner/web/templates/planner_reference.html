@@ -2,6 +2,7 @@
 {% from "_sp_macros.html" import data_state with context %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings#section-supply_planner"), (t("supply_planner.ui.reference.title"), none)] %}
 {% macro origin_fields() %}
 <div class="col-md-2">
   <select class="form-select form-select-sm" name="origin" aria-label="{{ t('supply_planner.ui.origin') }}">
@@ -63,7 +64,7 @@
   <div class="border rounded p-2 mb-3">
     <p class="mb-1"><strong>{{ m.name }}</strong>
       {% if m.in_module %}<span class="badge text-bg-success">{{ t("supply_planner.ui.in_module") }}</span>{% endif %}
-      <span class="muted">— {{ t("supply_planner.ui.origin." ~ m.origin) }}{% if m.confirmed_by %} ({{ m.confirmed_by }}, {{ m.confirmed_on }}){% endif %}, {{ m.valid_from | dt }}, {{ m.created_by_login }}</span></p>
+      <span class="muted">— {{ t("supply_planner.ui.origin." ~ m.origin) }}{% if m.confirmed_by %} ({{ m.confirmed_by }}, {{ m.confirmed_on | day }}){% endif %}, {{ m.valid_from | dt }}, {{ m.created_by_login }}</span></p>
     <p class="mb-1 small">{{ t("supply_planner.ui.brands") }}: {% for b in m.brand_external_ids %}{{ brand_names.get(b, "#" ~ b) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %};
       {{ t("supply_planner.ui.suppliers") }}: {% for s in m.supplier_external_ids %}{{ supplier_names.get(s, "#" ~ s) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</p>
     {{ manufacturer_form(m) }}
@@ -90,7 +91,7 @@
   <div class="border rounded p-2 mb-3">
     <p class="mb-1"><strong>{{ c.name }}</strong>: {{ c.volume_m3 }} {{ t("supply_planner.ui.m3") }}, {{ c.max_weight_kg }} {{ t("supply_planner.ui.kg") }}{% if c.constraints %}; {{ c.constraints }}{% endif %}
       {% if not c.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
-      <span class="muted">— {{ t("supply_planner.ui.origin." ~ c.origin) }}{% if c.confirmed_by %} ({{ c.confirmed_by }}, {{ c.confirmed_on }}){% endif %}, {{ c.valid_from | dt }}, {{ c.created_by_login }}</span></p>
+      <span class="muted">— {{ t("supply_planner.ui.origin." ~ c.origin) }}{% if c.confirmed_by %} ({{ c.confirmed_by }}, {{ c.confirmed_on | day }}){% endif %}, {{ c.valid_from | dt }}, {{ c.created_by_login }}</span></p>
     {{ container_form(c) }}
   </div>
   {% else %}

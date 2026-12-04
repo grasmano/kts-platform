@@ -2,6 +2,7 @@
     Module texts through lt() (prefix logistics_audit.), shell texts through t(). Data for the
     scripts via data-* only (SECURITY_BASELINE §7): texts on <body>, the CSRF token here. -#}
 {% extends "base.html" %}
+{% set crumbs = [(t("ui.module.logistics_audit"), none)] %}
 {% block title %}{{ t("ui.module.logistics_audit") }}{% endblock %}
 {% block head %}
   <link rel="stylesheet" href="/logistics-audit/static/css/logistics-audit.css">

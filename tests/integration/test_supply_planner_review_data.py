@@ -959,7 +959,7 @@ def test_the_card_shows_freshness_week_components_and_cost_with_freight(
     page = client.get(card)
     assert "Свежесть данных" in page.text and "Расчёт:" in page.text
     assert "<th>P</th><th>S</th><th>G</th>" in page.text
-    assert "<td>2027-03-01</td><td>0</td><td>1</td><td>1</td>" in page.text
+    assert "<td>01.03.2027</td><td>0</td><td>1</td><td>1</td>" in page.text
     assert "С перевозкой" not in page.text
     buyer = other_client(app)
     sign_in(

@@ -52,9 +52,23 @@
     </div>
   </header>
   <main class="content container-fluid">
+    {% if crumbs %}
+    {# Where the page is: home, then each level above it (owner, 04.12.2026). #}
+    <nav aria-label="{{ t('ui.crumbs.label') }}">
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="/">{{ t("ui.nav.home") }}</a></li>
+        {% for label, href in crumbs %}
+        {% if loop.last %}<li class="breadcrumb-item active" aria-current="page">{{ label }}</li>
+        {% elif href %}<li class="breadcrumb-item"><a href="{{ href }}">{{ label }}</a></li>
+        {% else %}<li class="breadcrumb-item">{{ label }}</li>{% endif %}
+        {% endfor %}
+      </ol>
+    </nav>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <script src="/static/js/app.js"></script>
+  <script src="/static/js/forms.js"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

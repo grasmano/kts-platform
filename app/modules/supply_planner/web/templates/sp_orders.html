@@ -2,6 +2,7 @@
 {% from "_forms.html" import csrf, messages with context %}
 {% from "_sp_macros.html" import data_state with context %}
 {% set active = "/supply-planner/" %}
+{% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.order.list"), none)] %}
 {% block content %}
 <nav class="mb-3">{% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}</nav>
 <h1 class="content__title">{{ t("supply_planner.ui.order.list") }}</h1>
@@ -25,7 +26,7 @@
   <tbody>{% for o, v in orders %}<tr>
     <td><a href="/supply-planner/orders/{{ o.id }}">{{ o.number }}</a></td>
     <td>{{ factories.get(o.factory_id, o.factory_id) }}</td><td>{{ warehouses.get(o.warehouse_id, o.warehouse_id) }}</td>
-    <td>{{ o.order_week }}</td><td>{{ t("supply_planner.ui.order.status." ~ v.status) }}</td><td>{{ v.eta or "—" }}</td>
+    <td>{{ o.order_week | day }}</td><td>{{ t("supply_planner.ui.order.status." ~ v.status) }}</td><td>{{ v.eta | day or "—" }}</td>
   </tr>{% else %}<tr><td colspan="6" class="muted">{{ t("supply_planner.ui.order.none") }}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% if pages > 1 %}<nav aria-label="{{ t('supply_planner.ui.table.pages') }}" class="small">{{ t("supply_planner.ui.table.page_of", page=page, pages=pages, total=total) }}

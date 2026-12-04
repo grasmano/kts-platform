@@ -200,6 +200,16 @@ def test_a_warehouse_without_erply_is_added_and_kept_apart(
     assert len(journal(engine, "catalog.warehouse_added")) == 2
 
 
+def test_the_page_shows_where_it_is(admin: TestClient) -> None:
+    """Breadcrumbs (owner, 04.12.2026): home, settings, the settings section, the page itself."""
+    page = admin.get(PAGE).text
+    nav = page[page.index('<ol class="breadcrumb">') : page.index("</ol>")]
+    assert '<a href="/">Главная</a>' in nav
+    assert '<a href="/admin/settings">Настройки</a>' in nav
+    assert '<a href="/admin/settings#section-supply_planner">Планирование закупок</a>' in nav
+    assert 'aria-current="page">' in nav and nav.count("<a ") == 3
+
+
 def test_document_types_come_from_the_data_and_get_classes(
     engine: Engine, admin: TestClient
 ) -> None:
@@ -207,7 +217,7 @@ def test_document_types_come_from_the_data_and_get_classes(
     sales_line(engine, "INVWAYBILL", 2, date(2026, 11, 5))
     sales_line(engine, "CREDITINVOICE", 3, date(2026, 10, 1))
     page = admin.get(PAGE).text
-    assert "INVWAYBILL" in page and "CREDITINVOICE" in page and "2026-11-05" in page
+    assert "INVWAYBILL" in page and "CREDITINVOICE" in page and "05.11.2026" in page
     form = {"doc_type": "INVWAYBILL", "doc_class": "demand", "origin": "manual", "reason": "Sale"}
     assert post_form(admin, PAGE, "/catalog/document-types/class", form).status_code == 200
     changed = {**form, "doc_class": "ignore", "reason": "Not a sale after all"}

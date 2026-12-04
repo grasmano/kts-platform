@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/users" %}
+{% set crumbs = [(t("ui.admin.users"), "/admin/users"), (user.display_name, none)] %}
 {% block content %}
 <h1 class="content__title">{{ user.display_name }} · {{ user.login }}</h1>
 {{ messages(error=error, notice=notice) }}

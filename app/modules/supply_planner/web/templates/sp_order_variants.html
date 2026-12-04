@@ -2,6 +2,7 @@
 {% from "_forms.html" import csrf with context %}
 {% from "_sp_macros.html" import data_state with context %}
 {% set active = "/supply-planner/" %}
+{% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.nav.orders"), "/supply-planner/orders"), (order.number, "/supply-planner/orders/" ~ order.id), (t("supply_planner.ui.variant.title", number=order.number), none)] %}
 {% set base = "/supply-planner/orders/" ~ order.id %}
 {% macro week(index) %}{% if index is not none %}{{ t("supply_planner.ui.variant.week", n=index) }}{% else %}—{% endif %}{% endmacro %}
 {% macro money(value) %}{{ value | round(2) if value is not none else t("supply_planner.ui.no_data") }}{% endmacro %}
@@ -23,7 +24,7 @@
       {% for m in v.missing %}<div class="text-warning">{{ t("supply_planner.ui.variant.missing." ~ m) }}</div>{% endfor %}
       {% for m in v.cost.incomplete %}<div class="text-warning">{{ t("supply_planner.ui.order.missing." ~ m) }}</div>{% endfor %}
       <ul class="mb-0 muted">{% for l in v.lines %}<li>{{ products[l.product].code if l.product in products else l.product }} {{ l.quantity | plain }}: {% if l.metrics %}{{ week(l.metrics.arrival_week) }}; {{ t("supply_planner.ui.variant.line_surplus", units=l.metrics.surplus | plain, weeks=l.metrics.surplus_weeks | round(1)) }}{% if l.metrics.first_shortage is not none %}; {{ t("supply_planner.ui.variant.first_shortage") }} {{ week(l.metrics.first_shortage) }}{% endif %}{% else %}<span class="text-warning">{{ t("supply_planner.ui.variant.line_missing." ~ l.missing) }}</span>{% endif %}</li>{% endfor %}</ul></td>
-    <td>{{ v.state.eta or "—" }}</td><td>{{ week(v.totals.arrival_week) }}</td>
+    <td>{{ v.state.eta | day or "—" }}</td><td>{{ week(v.totals.arrival_week) }}</td>
     <td>{% if v.layout %}{{ v.layout.containers | length }}: {% for c in v.layout.containers %}{{ c.volume_pct | round(1) }} %{% if not loop.last %}, {% endif %}{% endfor %}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}</td>
     <td>{{ week(v.totals.first_shortage) }}</td><td>{{ v.totals.shortage | plain }}</td><td>{{ v.totals.surplus | plain }}</td>
     {% if financials %}<td>{% if v.cost.freight.total is not none %}{{ v.cost.freight.total | plain }} {{ v.cost.freight.currency }}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}</td><td>{{ money(v.per_unit) }}</td><td>{{ money(v.totals.capital_weeks) }}</td><td>{{ money(v.totals.holding_cost) }}</td>{% endif %}

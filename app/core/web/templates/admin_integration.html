@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.integrations"), "/admin/settings#section-integrations"), (t(item.title_key), none)] %}
 {% macro reconfirm(prefix) %}
 <div class="row g-2 mb-2">
   <div class="col-md-4"><label class="form-label" for="{{ prefix }}-password">{{ t("ui.integrations.your_password") }}</label><input class="form-control" id="{{ prefix }}-password" name="password" type="password" maxlength="128" required autocomplete="current-password"></div>
