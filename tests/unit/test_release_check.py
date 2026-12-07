@@ -1,11 +1,15 @@
 """deploy/prod/server/release_check.sh on a whole release and on incomplete ones (review of Gate
 5): setup.sh runs it before it changes SSH, release.sh before a release is unpacked into place.
-Runs the script with sh; without sh the tests are skipped, and the skip is visible in the pytest
-summary."""
 
-import re
+The whole release is the real thing: ``git archive HEAD``, as the runbook makes it. Each incomplete
+one is that release with one required file or folder taken out. Runs the script with sh; without
+sh or outside the repository the tests are skipped, and the skip is visible in the pytest summary.
+"""
+
+import io
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -13,25 +17,31 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "deploy" / "prod" / "server" / "release_check.sh"
 SH = shutil.which("sh")
+GIT = shutil.which("git")
 
-pytestmark = pytest.mark.skipif(SH is None, reason="sh is not installed")
+pytestmark = [
+    pytest.mark.skipif(SH is None, reason="sh is not installed"),
+    pytest.mark.skipif(
+        GIT is None or not (ROOT / ".git").exists(), reason="needs the source repository"
+    ),
+]
 
 
-def listed(name: str) -> list[str]:
-    """The paths of one list of the script (a double-quoted variable)."""
-    match = re.search(rf'^{name}="([^"]*)"', SCRIPT.read_text("utf-8"), re.MULTILINE)
-    assert match, name
-    return match.group(1).split()
+@pytest.fixture(scope="module")
+def archive() -> bytes:
+    assert GIT is not None
+    return subprocess.run(  # noqa: S603 - git with fixed arguments
+        [GIT, "-C", str(ROOT), "archive", "--format=tar", "HEAD"],
+        capture_output=True,
+        check=True,
+        timeout=120,
+    ).stdout
 
 
-def release(tmp_path: Path) -> Path:
-    """A release with exactly what the script asks for, taken from this repository."""
+def release(tmp_path: Path, archive: bytes) -> Path:
     target = tmp_path / "release"
-    for path in listed("scripts") + listed("build") + listed("other"):
-        (target / path).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / path, target / path)
-    for folder in listed("folders"):
-        (target / folder).mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(target, filter="data")
     return target
 
 
@@ -47,9 +57,8 @@ def check(folder: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_the_repository_and_a_whole_release_pass(tmp_path: Path) -> None:
-    assert check(ROOT).returncode == 0
-    assert check(release(tmp_path)).returncode == 0
+def test_the_release_of_head_passes(tmp_path: Path, archive: bytes) -> None:
+    assert check(release(tmp_path, archive)).returncode == 0
 
 
 @pytest.mark.parametrize(
@@ -57,13 +66,19 @@ def test_the_repository_and_a_whole_release_pass(tmp_path: Path) -> None:
     [
         ("requirements.lock", "release: requirements.lock is missing"),
         ("compose.prod.yml", "release: compose.prod.yml is missing"),
+        # The modules compose.prod.yml starts, their folder kept (review of Gate 5).
+        ("app/cli.py", "release: app/cli.py is missing"),
+        ("app/worker.py", "release: app/worker.py is missing"),
+        ("app/main.py", "release: app/main.py is missing"),
         ("deploy/prod/caddy/Caddyfile", "release: deploy/prod/caddy/Caddyfile is missing"),
         ("deploy/prod/server/report.sh", "release: deploy/prod/server/report.sh is missing"),
         ("migrations/versions", "release: folder migrations/versions is missing"),
     ],
 )
-def test_an_incomplete_release_is_refused(tmp_path: Path, missing: str, message: str) -> None:
-    target = release(tmp_path)
+def test_an_incomplete_release_is_refused(
+    tmp_path: Path, archive: bytes, missing: str, message: str
+) -> None:
+    target = release(tmp_path, archive)
     gone = target / missing
     if gone.is_dir():
         shutil.rmtree(gone)
@@ -74,8 +89,17 @@ def test_an_incomplete_release_is_refused(tmp_path: Path, missing: str, message:
     assert "is not a whole release" in done.stderr
 
 
-def test_a_script_that_does_not_parse_is_refused(tmp_path: Path) -> None:
-    target = release(tmp_path)
+def test_a_release_without_migrations_is_refused(tmp_path: Path, archive: bytes) -> None:
+    target = release(tmp_path, archive)
+    for migration in (target / "migrations" / "versions").glob("*.py"):
+        migration.unlink()
+    done = check(target)
+    assert done.returncode == 1
+    assert "release: migrations/versions holds no migration" in done.stderr
+
+
+def test_a_script_that_does_not_parse_is_refused(tmp_path: Path, archive: bytes) -> None:
+    target = release(tmp_path, archive)
     (target / "deploy/prod/server/disk-check.sh").write_text("if then fi (\n", "utf-8")
     done = check(target)
     assert done.returncode == 1

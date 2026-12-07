@@ -72,6 +72,8 @@ def run(**env: str) -> subprocess.CompletedProcess[str]:
         # Field by field (review of Gate 5): a broken inner length with the right total, a byte
         # left over, a curve other than the type names, an RSA modulus too short for a key.
         BROKEN_LENGTH,
+        # A bad character after a whole key: the decoding fails, though its first bytes pass.
+        f"{ED25519}*",
         host_line(b"ssh-ed25519", b"\x01" * 32, tail=b"\x00"),
         host_line(b"ecdsa-sha2-nistp256", b"nistp384", b"\x04" + b"\x02" * 64),
         host_line(b"ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xc3" * 64),

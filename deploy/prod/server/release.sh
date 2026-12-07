@@ -41,15 +41,16 @@ if [ "$command" = unpack ]; then
   trap 'rm -rf "$work"' EXIT INT TERM
   # Owner and modes from root, not from the archive.
   tar -xzf "$archive" -C "$work" --no-same-owner --no-same-permissions
+  chown -R root:root "$work"
+  chmod -R go-w "$work"
+  chmod 0755 "$work"
   # The release checks itself with its own list: what it needs, it knows (review of Gate 5).
+  # Root runs that file only now, when nobody else can have written to it.
   if [ ! -f "$work/deploy/prod/server/release_check.sh" ] \
     || ! sh "$work/deploy/prod/server/release_check.sh" "$work"; then
     echo "release: $archive is not a whole release of the platform (git archive of a tag)" >&2
     exit 1
   fi
-  chown -R root:root "$work"
-  chmod -R go-w "$work"
-  chmod 0755 "$work"
   mv "$work" "$target"
   trap - EXIT INT TERM
   echo "release: unpacked $tag into $target"

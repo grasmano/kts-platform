@@ -291,9 +291,14 @@ def test_the_server_scans_with_the_same_trivy_as_ci() -> None:
 def test_setup_checks_the_release_before_it_closes_ssh() -> None:
     """The whole release and root ownership are checked before root loses its SSH login."""
     setup = (SERVER / "setup.sh").read_text("utf-8")
+    # Owner of the tree, then of every folder above it, then the release's own check: root runs a
+    # file of the release only once nobody else can have written to it (review of Gate 5); all
+    # of it before SSH changes.
+    tree = setup.index("must belong to root and be writable by root only; first offenders")
+    parents = setup.index('echo "setup: $dir must belong to root')
+    check = setup.index('sh "$here/release_check.sh" "$repo"')
     sshd = setup.index('echo "== sshd"')
-    assert setup.index('sh "$here/release_check.sh" "$repo"') < sshd
-    assert setup.index("must belong to root") < sshd
+    assert tree < parents < check < sshd
     # A narrow SSH rule replaces the broad one of an earlier run.
     assert "ufw delete allow 22/tcp" in setup
     # The backup timer is started by the runbook after the first backup, and verify.sh checks it.
@@ -342,7 +347,8 @@ def test_setup_checks_the_whole_release_before_ssh() -> None:
     preflight = setup[: setup.index('echo "== sshd"')]
     assert 'sh "$here/release_check.sh" "$repo"' in preflight
     release = (SERVER / "release.sh").read_text("utf-8")
-    assert 'sh "$work/deploy/prod/server/release_check.sh" "$work"' in release
+    owned = release.index('chmod -R go-w "$work"')
+    assert release.index('sh "$work/deploy/prod/server/release_check.sh" "$work"') > owned
 
 
 def test_the_release_check_covers_every_build_input() -> None:
@@ -368,6 +374,13 @@ def test_the_release_check_covers_every_build_input() -> None:
             for source in [p for p in parts[1:-1] if not p.startswith("--")]:
                 path = context + source.rstrip("/")
                 assert path in files or path in folders, f"{dockerfile.name}: {source}"
+    # The module each service starts (python -m app.x, uvicorn app.x:factory) is listed too.
+    compose = (ROOT / "compose.prod.yml").read_text("utf-8")
+    started = set(re.findall(r'"-m", "(app\.\w+)"', compose))
+    started |= set(re.findall(r"- (app\.\w+):\w+", compose))
+    assert started == {"app.cli", "app.worker", "app.main"}
+    for module in started:
+        assert module.replace(".", "/") + ".py" in files, module
 
 
 def test_verify_checks_the_running_containers_and_scan_never_hides_a_failure() -> None:

@@ -64,6 +64,9 @@ known_hosts=${KTS_OFFSITE_KNOWN_HOSTS:-}
 ssh_fields() {  # ssh_fields <base64 blob>: the lengths of its SSH strings, or a failure
   # A key blob is a run of strings, each a 4-byte big-endian length and that many bytes, with
   # nothing left over (RFC 4253 §6.6). A length that does not fit fails the whole blob.
+  # The decoding is checked on its own: inside a pipeline its failure would be lost (review of
+  # Gate 5), and the bytes decoded before a bad character would pass.
+  printf '%s' "$1" | base64 -d > /dev/null 2>&1 || return 1
   bytes=$(printf '%s' "$1" | base64 -d 2>/dev/null | od -An -v -tu1) || return 1
   # shellcheck disable=SC2086  # one argument per byte
   set -- $bytes
@@ -133,12 +136,30 @@ final="$root/$stamp"
 mkdir "$work"
 psql_pid=""
 toc_pid=""
+hosts=""
 cleanup() {
   [ -n "$psql_pid" ] && kill "$psql_pid" 2>/dev/null
   [ -n "$toc_pid" ] && kill "$toc_pid" 2>/dev/null
+  [ -n "$hosts" ] && rm -f "$hosts"
   rm -rf "$work"
 }
 trap cleanup EXIT INT TERM
+
+# 0. An SFTP storage is reached before anything is dumped (review of Gate 5): the SSH library of
+#    rclone parses the pinned host key in full - the format check above cannot tell a point off
+#    its curve - and the server must present that very key. The folder of this copy is made
+#    there (a write, as the credentials allow). A refused key, address or password fails the run
+#    with nothing dumped.
+if [ -n "$remote" ] && [ "$offsite_type" = sftp ]; then
+  hosts=$(mktemp)
+  printf '%s\n' "$known_hosts" > "$hosts"
+  export RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE="$hosts"
+  if ! rclone mkdir "$remote/$stamp"; then
+    echo "backup: the external storage refused the connection (host key, address or" \
+      "password); nothing was dumped" >&2
+    exit 1
+  fi
+fi
 
 # 1. The snapshot. A psql session reads its commands from a pipe; its transaction exports the
 #    snapshot and stays open until COMMIT at the end. Its answers go to session.out.
@@ -284,7 +305,7 @@ rm -f "$work/session" "$work/session.out" "$work/dump.status" "$work/tar.status"
   "$work/toc" "$work/toc.status" "$work/tee.status" "$work/files.txt" "$work/uploads.list"
 
 mv "$work" "$final"
-trap - EXIT INT TERM
+trap '[ -n "$hosts" ] && rm -f "$hosts"' EXIT INT TERM
 echo "backup: $stamp db $(wc -c < "$final/db.dump.age") bytes," \
   "uploads $(wc -c < "$final/uploads.tar.age") bytes, stored files ${stored:-0}"
 
@@ -301,12 +322,7 @@ done
 #    the folder for a file: CI 07.12.2026, tools/ci/write_only_s3.sh).
 #    Retention is the storage's own lifecycle rule (runbook, Q-30).
 if [ -n "$remote" ]; then
-  if [ "${RCLONE_CONFIG_OFFSITE_TYPE:-}" = sftp ]; then
-    hosts=$(mktemp)
-    trap 'rm -f "$hosts"' EXIT INT TERM
-    printf '%s\n' "$known_hosts" > "$hosts"
-    export RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE="$hosts"
-  fi
+  # For SFTP the pinned host key is still in RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE (step 0).
   rclone copy --no-check-dest --s3-no-check-bucket --s3-no-head --s3-no-head-object \
     "$final" "$remote/$stamp/"
   echo "backup: sent $stamp"

@@ -35,13 +35,6 @@ while IFS= read -r line; do
   esac
 done
 """,
-    "pg_dump": r"""#!/bin/sh
-case ${FAKE_DUMP:-good} in
-  good) printf 'PGDMP stand-in dump\n' ;;
-  unreadable) printf 'not a dump\n' ;;
-  failing) exit 3 ;;
-esac
-""",
     # Reads only the head of its input, as the real one reads the table of contents.
     "pg_restore": r"""#!/bin/sh
 [ "$1" = --list ] || exit 2
@@ -55,8 +48,24 @@ while [ $# -gt 0 ]; do
 done
 cat > "$out"
 """,
+    # Records its arguments and, for SFTP, the pinned host key it was given; refuses mkdir on
+    # FAKE_REFUSE, as a server with another key or a wrong password does.
     "rclone": r"""#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
+if [ -n "${RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE:-}" ]; then
+  printf 'known_hosts: %s\n' "$(cat "$RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE")" >> "$FAKE_LOG"
+fi
+[ "$1" = mkdir ] && [ -n "${FAKE_REFUSE:-}" ] && exit 1
+exit 0
+""",
+    # pg_dump leaves a mark, so a test sees whether anything was dumped.
+    "pg_dump": r"""#!/bin/sh
+echo dumped >> "$FAKE_LOG.dump"
+case ${FAKE_DUMP:-good} in
+  good) printf 'PGDMP stand-in dump\n' ;;
+  unreadable) printf 'not a dump\n' ;;
+  failing) exit 3 ;;
+esac
 """,
 }
 
@@ -160,3 +169,31 @@ def test_only_the_external_storage_counts_as_a_destination(
     done = run(tmp_path, **env)
     assert done.returncode == 1 and "KTS_BACKUP_REMOTE must be offsite:" in done.stderr
     assert copies(tmp_path) == []
+
+
+SFTP_KEY = "[u1.example.test]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
+
+
+def test_an_sftp_storage_is_reached_before_anything_is_dumped(tmp_path: Path) -> None:
+    """Review of Gate 5: rclone's SSH library checks the pinned key in full (a point off its curve
+    passes any format check), so the storage is reached first, with that key."""
+    sftp = {"RCLONE_CONFIG_OFFSITE_TYPE": "sftp", "KTS_OFFSITE_KNOWN_HOSTS": SFTP_KEY}
+    done = run(tmp_path, **sftp)
+    assert done.returncode == 0, done.stderr
+    [copy] = copies(tmp_path)
+    calls = (tmp_path / "rclone.log").read_text("utf-8").splitlines()
+    assert calls[0] == f"mkdir offsite:kts/{copy.name}"
+    assert calls[1] == f"known_hosts: {SFTP_KEY}"
+    assert calls[2].startswith("copy ") and calls[3] == f"known_hosts: {SFTP_KEY}"
+
+
+def test_a_refused_sftp_connection_dumps_nothing(tmp_path: Path) -> None:
+    sftp = {"RCLONE_CONFIG_OFFSITE_TYPE": "sftp", "KTS_OFFSITE_KNOWN_HOSTS": SFTP_KEY}
+    done = run(tmp_path, FAKE_REFUSE="1", **sftp)
+    assert done.returncode == 1
+    assert "the external storage refused the connection" in done.stderr
+    assert copies(tmp_path) == []
+    assert not (tmp_path / "rclone.log.dump").exists()  # pg_dump never ran
+    calls = (tmp_path / "rclone.log").read_text("utf-8").splitlines()
+    assert [c for c in calls if not c.startswith("known_hosts")] == [calls[0]]
+    assert calls[0].startswith("mkdir ")

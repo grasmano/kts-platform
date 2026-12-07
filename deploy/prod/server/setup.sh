@@ -48,15 +48,9 @@ if ! printf '%s' "$user" | grep -Eq '^[a-z][a-z0-9_-]{1,30}$'; then
   echo "setup: unusual user name: $user" >&2
   exit 1
 fi
-# Everything this script, the timers, the runbook's next steps and the image builds need is
-# checked before anything changes, above all before SSH is closed to root (review of Gate 5): the
-# release folder as the runbook unpacks it.
-if ! sh "$here/release_check.sh" "$repo"; then
-  echo "setup: unpack the whole release again (runbook, section 2); nothing was changed" >&2
-  exit 1
-fi
 # Root runs these files from its timers: they and every folder above them belong to root and
-# nobody else may write there (review of Gate 5).
+# nobody else may write there (review of Gate 5). Checked first: nothing of the release runs as
+# root before (release_check.sh below included).
 real=$(cd "$repo" && pwd -P)
 writable=$(find "$real" \( ! -user root -o \( ! -type l -perm /022 \) \) -print | head -5)
 if [ -n "$writable" ]; then
@@ -74,6 +68,13 @@ for start in "$repo" "$real"; do
     dir=$(dirname "$dir")
   done
 done
+# Everything this script, the timers, the runbook's next steps and the image builds need is
+# checked before anything changes, above all before SSH is closed to root (review of Gate 5): the
+# release folder as the runbook unpacks it. Only now, its owner checked, does root run its file.
+if ! sh "$here/release_check.sh" "$repo"; then
+  echo "setup: unpack the whole release again (runbook, section 2); nothing was changed" >&2
+  exit 1
+fi
 
 export DEBIAN_FRONTEND=noninteractive
 echo "== packages"
