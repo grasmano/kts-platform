@@ -60,12 +60,14 @@ STORED_FILES_SQL = (
     "SELECT sha256 FROM logistics_audit.import_file "
     "WHERE status IN ('imported', 'pending_review') ORDER BY 1"
 )
+# Where the application keeps them on the uploads volume (KTS_LA_DATA_DIR/files, Dockerfile).
+STORED_FILES_DIR = "logistics_audit/files"
 # Inside a throwaway container with no network: unpack the archive from stdin, hash the stored
 # files of Logistics Audit. Only "<sha256>  <path>" lines come back, never content.
 HASH_STORED_FILES = (
     "set -e; mkdir -p /tmp/u; tar -x -C /tmp/u; cd /tmp/u; "
-    "if [ -d logistics_audit/files ]; then "
-    "find logistics_audit/files -type f -name '*.xlsx' -exec sha256sum {} +; fi"
+    f"if [ -d {STORED_FILES_DIR} ]; then "
+    f"find {STORED_FILES_DIR} -type f -name '*.xlsx' -exec sha256sum {{}} +; fi"
 )
 # A TCP forwarder for --serve: listens on 8080, passes each connection to the application.
 FORWARDER = """
@@ -143,8 +145,9 @@ def _digest(path: Path) -> str:
 
 
 def checksum_problems(folder: Path, manifest: Mapping[str, object]) -> list[str]:
-    """Both encrypted files listed in SHA256SUMS, nothing else, each matching its file and the
-    manifest. An empty or partial list is a problem, not a pass (review of Gate 5)."""
+    """Both encrypted files listed in SHA256SUMS once each, nothing else, each matching its file;
+    the manifest names exactly the same files with the same sums. An empty, partial, repeated or
+    extra entry is a problem, not a pass (review of Gate 5)."""
     listed: dict[str, str] = {}
     problems = []
     for line in (folder / "SHA256SUMS").read_text("utf-8").splitlines():
@@ -154,11 +157,16 @@ def checksum_problems(folder: Path, manifest: Mapping[str, object]) -> list[str]
         if len(parts) != 2 or not SHA256.match(parts[0]):
             problems.append("SHA256SUMS: a line is not '<sha256>  <file>'")
             continue
-        listed[parts[1].lstrip("*")] = parts[0]
+        name = parts[1].lstrip("*")
+        if name in listed:
+            problems.append(f"SHA256SUMS lists {name} more than once")
+        listed[name] = parts[0]
     if sorted(listed) != sorted(ENCRYPTED):
         problems.append(f"SHA256SUMS lists {sorted(listed)}, expected {list(ENCRYPTED)}")
     files = manifest.get("files")
-    if not isinstance(files, dict) or {name: files.get(name) for name in ENCRYPTED} != {
+    if not isinstance(files, dict) or sorted(files) != sorted(ENCRYPTED):
+        problems.append(f"the manifest's files are not exactly {list(ENCRYPTED)}")
+    elif {name: files.get(name) for name in ENCRYPTED} != {
         name: listed.get(name) for name in ENCRYPTED
     }:
         problems.append("the manifest's checksums differ from SHA256SUMS")
@@ -195,16 +203,18 @@ def compare_counts(manifest: Mapping[str, int], restored: Mapping[str, int]) -> 
 
 def stored_file_problems(expected: Sequence[str], listing: str) -> list[str]:
     """Each stored file the restored database refers to (sha256 of a Logistics Audit import that
-    keeps its file) is in the uploads archive, with content of that very hash. ``listing`` is
-    ``sha256sum`` output over the extracted files. Names only, never content."""
+    keeps its file) is in the uploads archive at the very path the application reads it from
+    (``logistics_audit/files/<sha256>.xlsx``), with content of that hash: a file of the same name
+    in another folder does not count (review of Gate 5). ``listing`` is ``sha256sum`` output over
+    the extracted files, paths relative to the volume. Names only, never content."""
     present: dict[str, str] = {}
     for line in listing.splitlines():
         parts = line.split(maxsplit=1)
         if len(parts) == 2:
-            present[Path(parts[1].strip()).name] = parts[0]
+            present[parts[1].strip().lstrip("*").removeprefix("./")] = parts[0]
     problems = []
     for sha in expected:
-        actual = present.get(f"{sha}.xlsx")
+        actual = present.get(f"{STORED_FILES_DIR}/{sha}.xlsx")
         if actual is None:
             problems.append(f"{sha[:12]}… missing")
         elif actual != sha:

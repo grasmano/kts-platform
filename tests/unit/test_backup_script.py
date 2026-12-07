@@ -36,7 +36,19 @@ def run(**env: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("known_hosts", ["", "not a key", f"{KEY}\nnot a key"])
+@pytest.mark.parametrize(
+    "known_hosts",
+    [
+        "",
+        "not a key",
+        f"{KEY}\nnot a key",
+        # Base64, but no key (review of Gate 5): three zero bytes.
+        "[storage.example]:23 ssh-ed25519 AAAA",
+        # An ed25519 key under another type's name, and one byte short of a key.
+        KEY.replace("ssh-ed25519", "ssh-rsa"),
+        KEY[:-4] + "AAA=",
+    ],
+)
 def test_an_sftp_storage_without_a_pinned_host_key_is_refused(known_hosts: str) -> None:
     done = run(
         KTS_BACKUP_REMOTE="offsite:kts",

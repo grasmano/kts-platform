@@ -110,15 +110,20 @@ $denyPath = @(
     '(^|/)\.(codex|vscode)/',
     '(^|/)\.claude/settings\.local\.json$',
     '(^|/)id_(rsa|ed25519|ecdsa)',
-    '\.(pem|key|p12|pfx|kdbx|age|db|sqlite|sqlite3|dump|bak)$',
-    '\.(pdf|xlsx|xlsm|xls|csv)$'
+    '\.(pem|key|p12|pfx|kdbx|age|env|db|sqlite|sqlite3|dump|bak)$'
 )
+# Spreadsheets and documents may hold customer data; synthetic ones under $allowPath are
+# allowed. The exception is for these formats only: every rule above holds in any folder,
+# that one included (review of Gate 5).
+$dataPath = '\.(pdf|xlsx|xlsm|xls|csv)$'
 $allowPath = '^tests/fixtures/synthetic/'
 $blocked = @()
 foreach ($f in ($files + $baseFiles | Sort-Object -Unique)) {
     $p = $f -replace '\\', '/'
-    if ($p -match $allowPath -and $p -notmatch '\.(pem|key|p12|pfx|kdbx|age|env|db|sqlite|sqlite3|dump|bak)$') { continue }
-    foreach ($rx in $denyPath) { if ($p -match $rx) { $blocked += $p; break } }
+    $refused = $false
+    foreach ($rx in $denyPath) { if ($p -match $rx) { $refused = $true; break } }
+    if ($p -match $dataPath -and $p -notmatch $allowPath) { $refused = $true }
+    if ($refused) { $blocked += $p }
 }
 if ($blocked.Count -gt 0) {
     throw "Snapshot refused: forbidden paths would be sent to Codex:`n  " + ($blocked -join "`n  ")

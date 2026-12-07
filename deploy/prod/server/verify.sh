@@ -63,6 +63,18 @@ images_scanned() {
     id=$(docker image inspect --format '{{.Id}}' "$image:$release") || return 1
     grep -qx "image $image:$release $id" "$record" || return 1
   done
+  # Every running container of the stack runs an image that some record of this server scanned
+  # with PASS (review of Gate 5): a container left on an older build of the same tag fails here.
+  # After a rollback without the migrator (runbook, section 4) caddy and postgres may keep the
+  # images of the newer release: those were scanned too, under that release's record.
+  passed=$(grep -lx 'result: PASS' /var/log/kts/trivy-*.txt) || return 1
+  containers=$(docker ps -q --filter label=com.docker.compose.project=kts)
+  [ -n "$containers" ] || return 1
+  for container in $containers; do
+    id=$(docker inspect --format '{{.Image}}' "$container") || return 1
+    # shellcheck disable=SC2086  # one argument per record file
+    grep -qE "^image [^ ]+ $id\$" $passed || return 1
+  done
 }
 backup_timer_scheduled() {
   systemctl is-active --quiet kts-backup.timer || return 1

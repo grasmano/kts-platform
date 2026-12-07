@@ -43,7 +43,12 @@ for image in kts-platform kts-caddy kts-postgres kts-backup; do
 done
 for image in kts-platform kts-caddy kts-postgres kts-backup; do
   echo "== $image:$release, all High and Critical (without a fix: for the launch gate)" >> "$work"
-  trivy --exit-code 0 "$image:$release" >> "$work" 2>&1 || true
+  # --exit-code 0: findings do not fail this pass, so any other exit is the scanner failing, and
+  # the list for the launch gate would be missing (review of Gate 5).
+  if ! trivy --exit-code 0 "$image:$release" >> "$work" 2>&1; then
+    echo "== the scanner failed on $image:$release: the list is incomplete" >> "$work"
+    result=FAIL
+  fi
 done
 echo "result: $result" >> "$work"
 install -m 0640 -o root -g root "$work" "$record"

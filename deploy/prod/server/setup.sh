@@ -48,15 +48,27 @@ if ! printf '%s' "$user" | grep -Eq '^[a-z][a-z0-9_-]{1,30}$'; then
   echo "setup: unusual user name: $user" >&2
   exit 1
 fi
-# Everything this script and the timers need is checked before anything changes, above all before
-# SSH is closed to root (review of Gate 5): the release folder as the runbook unpacks it.
-for needed in deploy/prod/platform.env.example deploy/prod/kts-compose.sh \
-  deploy/prod/server/monitor.env.example deploy/prod/server/report.sh \
-  deploy/prod/server/disk-check.sh deploy/prod/server/systemd/kts-backup.service \
-  deploy/prod/server/systemd/kts-backup.timer deploy/prod/server/systemd/kts-disk.service \
-  deploy/prod/server/systemd/kts-disk.timer deploy/prod/server/systemd/kts-backup-failed.service; do
+# Everything this script, the timers and the runbook's next steps need is checked before anything
+# changes, above all before SSH is closed to root (review of Gate 5): the release folder as the
+# runbook unpacks it. The timers run the scripts through /bin/sh, so no execute bit is needed;
+# each script must parse.
+scripts="deploy/prod/kts-compose.sh deploy/prod/server/report.sh deploy/prod/server/disk-check.sh
+deploy/prod/server/verify.sh deploy/prod/server/scan.sh deploy/prod/server/release.sh
+deploy/prod/backup/backup.sh deploy/prod/initdb/01-roles.sh"
+for needed in $scripts compose.prod.yml Dockerfile deploy/prod/platform.env.example \
+  deploy/prod/backup/Dockerfile deploy/prod/caddy/Dockerfile deploy/prod/caddy/Caddyfile \
+  deploy/prod/postgres/Dockerfile deploy/prod/server/monitor.env.example \
+  deploy/prod/server/systemd/kts-backup.service deploy/prod/server/systemd/kts-backup.timer \
+  deploy/prod/server/systemd/kts-disk.service deploy/prod/server/systemd/kts-disk.timer \
+  deploy/prod/server/systemd/kts-backup-failed.service; do
   if [ ! -f "$repo/$needed" ]; then
     echo "setup: $repo/$needed is missing: unpack the whole release (runbook, section 2)" >&2
+    exit 1
+  fi
+done
+for script in $scripts; do
+  if ! sh -n "$repo/$script"; then
+    echo "setup: $repo/$script does not parse: unpack the release again (runbook, section 2)" >&2
     exit 1
   fi
 done
@@ -177,10 +189,10 @@ for unit in "$here"/systemd/*; do
   sed "s|@REPO@|$repo|g" "$unit" > "/etc/systemd/system/$(basename "$unit")"
 done
 systemctl daemon-reload
-systemctl enable kts-backup.timer kts-disk.timer
-systemctl start kts-disk.timer
-# The backup timer is started by the runbook right after the first backup by hand succeeded
-# (section 2, step 8): before that platform.env is empty and every night would report a failure.
-# verify.sh checks that it is active and has its next run.
+systemctl enable --now kts-disk.timer
+# The backup timer is neither enabled nor started here: a reboot before the first backup would
+# start it with an empty platform.env, and every night would report a failure. The runbook enables
+# it right after the first backup by hand succeeded (section 2, step 7); verify.sh checks that it
+# is active and has its next run.
 
 echo "== done. Next: a new SSH login as $user (key, sudo), then the runbook, section Install."

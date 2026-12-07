@@ -7,11 +7,13 @@
 # Environment (compose.prod.yml names each one):
 #   PGHOST, PGDATABASE, PGUSER=kts_backup, PGPASSWORD - the read-only backup login;
 #   KTS_BACKUP_AGE_RECIPIENT - the age public key; the private key is never on the server;
-#   KTS_BACKUP_REMOTE        - rclone destination ("remote:bucket/path"), required;
+#   KTS_BACKUP_REMOTE        - "offsite:<bucket/path>", the external storage, required;
 #   KTS_BACKUP_LOCAL_ONLY    - "1": no external storage, the copy stays here (CI, staging only);
 #   RCLONE_CONFIG_*          - the remote, with write-only credentials (Q-30);
 #   KTS_OFFSITE_KNOWN_HOSTS  - for an SFTP remote (Storage Box): its host key, known_hosts lines;
-#   KTS_BACKUP_KEEP_LOCAL    - copies kept on the server (default 2: the disk is 50 GB).
+#   KTS_BACKUP_KEEP_LOCAL    - copies kept on the server (default 2: the disk is 50 GB);
+#   KTS_BACKUP_DIR, KTS_BACKUP_DATA_DIR - tests only (tests/unit/test_backup_run.py): the copies
+#                              and the uploads, mounted at /backups and /srv/kts/data otherwise.
 #
 # Review of Gate 5:
 #   - the dump, the manifest (key versions, rows per table) and the list of stored files all come
@@ -20,7 +22,9 @@
 #   - no plain text ever lands on a disk: pg_dump and tar stream straight into age, so a run cut
 #     off by a power loss leaves at most encrypted pieces, which the next run removes;
 #   - success means the copy reached the external storage, unless KTS_BACKUP_LOCAL_ONLY=1;
-#   - rclone never reads the destination (write-only credentials cannot).
+#   - rclone never reads the destination (write-only credentials cannot);
+#   - the dump is read back (pg_restore --list) on its way into age: a copy whose dump does not
+#     read is no copy (SECURITY_BASELINE §14).
 # The output names files, sizes and counts only.
 set -eu
 umask 077
@@ -38,19 +42,56 @@ if [ -z "$remote" ] && [ "${KTS_BACKUP_LOCAL_ONLY:-}" != 1 ]; then
     "(KTS_BACKUP_LOCAL_ONLY=1 is for CI and staging only)" >&2
   exit 1
 fi
+# The destination is the external storage and nothing else (review of Gate 5): rclone would take
+# a path, or a remote of type "local", as a folder on this very server, and a lost server would
+# take both copies with it.
+offsite_type=${RCLONE_CONFIG_OFFSITE_TYPE:-}
+if [ -n "$remote" ]; then
+  case $remote in offsite:?*) ;; *) remote_ok=no ;; esac
+  case $offsite_type in s3|sftp) ;; *) remote_ok=no ;; esac
+  if [ "${remote_ok:-yes}" = no ]; then
+    echo "backup: KTS_BACKUP_REMOTE must be offsite:<path>, an external storage of type s3 or" \
+      "sftp (KTS_OFFSITE_TYPE)" >&2
+    exit 1
+  fi
+fi
 # An SFTP storage (Storage Box) is reached only with its host key pinned: rclone without a
 # known_hosts file accepts any server, and a man in the middle would get the storage password
-# (security review of Gate 5, owner 04.12.2026). Checked before anything is dumped.
+# (security review of Gate 5, owner 04.12.2026). Checked before anything is dumped: each line is
+# "<host> <type> <key>", and the key must be a key of that type (its blob names the type and has
+# the length of one), not any base64 (review of Gate 5).
 known_hosts=${KTS_OFFSITE_KNOWN_HOSTS:-}
-host_key='^[^ ]+ (ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|rsa-sha2-(256|512)|ssh-rsa) [A-Za-z0-9+/]+=*$'
-if [ -n "$remote" ] && [ "${RCLONE_CONFIG_OFFSITE_TYPE:-}" = sftp ]; then
-  if [ -z "$known_hosts" ] || printf '%s\n' "$known_hosts" | grep -Evq "$host_key"; then
+host_key_ok() {  # host_key_ok <type> <base64 blob>
+  # Bytes of the blob: a 4-byte length, the type, then the key; the smallest real one is an
+  # ed25519 key of 51 bytes. ecdsa and RSA keys are longer.
+  blob_type=$(printf '%s' "$2" | base64 -d 2>/dev/null | head -c $((4 + ${#1})) | tail -c "${#1}")
+  size=$(printf '%s' "$2" | base64 -d 2>/dev/null | wc -c)
+  [ "$blob_type" = "$1" ] || return 1
+  case $1 in
+    ssh-ed25519) [ "$size" -eq 51 ] ;;
+    ecdsa-sha2-nistp*) [ "$size" -ge 104 ] ;;
+    ssh-rsa) [ "$size" -ge 279 ] ;;
+    *) return 1 ;;
+  esac
+}
+if [ -n "$remote" ] && [ "$offsite_type" = sftp ]; then
+  lines=0
+  bad=0
+  while read -r host type blob extra; do
+    [ -n "$host" ] || continue
+    lines=$((lines + 1))
+    { [ -z "$extra" ] && host_key_ok "$type" "$blob"; } || bad=$((bad + 1))
+  done <<EOF
+$known_hosts
+EOF
+  if [ "$lines" -eq 0 ] || [ "$bad" -ne 0 ]; then
     echo "backup: KTS_OFFSITE_KNOWN_HOSTS must hold the storage's host key (known_hosts lines)" >&2
     exit 1
   fi
 fi
 
-root=/backups
+root=${KTS_BACKUP_DIR:-/backups}
+data=${KTS_BACKUP_DATA_DIR:-/srv/kts/data}
 # Pieces of a run that was cut off: encrypted only, but no copy; gone before a new one starts.
 for old in "$root"/.work-*; do
   [ -e "$old" ] && rm -rf "$old" && echo "backup: removed the unfinished $(basename "$old")"
@@ -60,8 +101,10 @@ work="$root/.work-$stamp"
 final="$root/$stamp"
 mkdir "$work"
 psql_pid=""
+toc_pid=""
 cleanup() {
   [ -n "$psql_pid" ] && kill "$psql_pid" 2>/dev/null
+  [ -n "$toc_pid" ] && kill "$toc_pid" 2>/dev/null
   rm -rf "$work"
 }
 trap cleanup EXIT INT TERM
@@ -88,12 +131,35 @@ while [ -z "$snapshot" ]; do
   sleep 0.1
 done
 
-# 2. Database: custom format from that snapshot, streamed into age. The exit status of pg_dump is
-#    kept apart: the status of a pipeline is its last command's.
-{ pg_dump --format=custom --no-password --snapshot="$snapshot"; echo "$?" > "$work/dump.status"; } \
-  | age --encrypt --recipient "$recipient" --output "$work/db.dump.age"
+# 2. Database: custom format from that snapshot, streamed into age. On the way, tee hands the same
+#    bytes to pg_restore --list through a pipe: the dump must read back (SECURITY_BASELINE §14),
+#    with no plain file on a disk. pg_restore stops after the table of contents; cat takes the
+#    rest, so tee never writes into a closed pipe. Each exit status is kept apart: the status of
+#    a pipeline is its last command's.
+mkfifo "$work/toc"
+# set -e holds in these groups too: a failing command is caught by if, never ends its group early.
+{
+  if pg_restore --list > /dev/null 2>&1; then s=0; else s=1; fi
+  echo "$s" > "$work/toc.status"
+  cat > /dev/null
+} < "$work/toc" &
+toc_pid=$!
+{
+  if pg_dump --format=custom --no-password --snapshot="$snapshot"; then s=0; else s=1; fi
+  echo "$s" > "$work/dump.status"
+} | {
+  if tee "$work/toc"; then s=0; else s=1; fi
+  echo "$s" > "$work/tee.status"
+} | age --encrypt --recipient "$recipient" --output "$work/db.dump.age"
+wait "$toc_pid" || true
+toc_pid=""
 if [ "$(cat "$work/dump.status" 2>/dev/null)" != 0 ]; then
   echo "backup: pg_dump failed" >&2
+  exit 1
+fi
+if [ "$(cat "$work/tee.status" 2>/dev/null)" != 0 ] \
+  || [ "$(cat "$work/toc.status" 2>/dev/null)" != 0 ]; then
+  echo "backup: the dump does not read back (pg_restore --list)" >&2
   exit 1
 fi
 
@@ -105,7 +171,7 @@ printf '%s\n' "\\o $work/files.txt" \
   "\\o" >&3
 
 # 4. Uploads (read-only mount), streamed into age; tar lists what it took.
-{ tar -C /srv/kts/data --index-file="$work/uploads.list" -cvf - . ; echo "$?" > "$work/tar.status"; } \
+{ tar -C "$data" --index-file="$work/uploads.list" -cvf - . ; echo "$?" > "$work/tar.status"; } \
   | age --encrypt --recipient "$recipient" --output "$work/uploads.tar.age"
 if [ "$(cat "$work/tar.status" 2>/dev/null)" != 0 ]; then
   echo "backup: tar of the uploads failed" >&2
@@ -120,11 +186,9 @@ fi
 fingerprint=$(printf '%s' "$recipient" | sha256sum | cut -c1-16)
 db_sha256=$(cut -d' ' -f1 "$work/SHA256SUMS" | sed -n 1p)
 uploads_sha256=$(cut -d' ' -f1 "$work/SHA256SUMS" | sed -n 2p)
-stored=$(grep -c . "$work/files.txt" 2>/dev/null || true)
 {
   printf '\\set created_at %s\n\\set fingerprint %s\n' "$stamp" "$fingerprint"
   printf '\\set db_sha256 %s\n\\set uploads_sha256 %s\n' "$db_sha256" "$uploads_sha256"
-  printf '\\set stored_files %s\n' "${stored:-0}"
   printf '\\o %s\n' "$work/manifest.json"
   cat <<'SQL'
 SELECT json_build_object(
@@ -143,7 +207,11 @@ SELECT json_build_object(
     FROM core.integration_credential WHERE key_id IS NOT NULL
   ),
   'postgres_version', (SELECT current_setting('server_version')),
-  'stored_files', :stored_files,
+  -- Counted here, in the snapshot, not from the list above: that one may still be on its way.
+  'stored_files', (
+    SELECT count(*) FROM logistics_audit.import_file
+    WHERE status IN ('imported', 'pending_review')
+  ),
   -- Rows per table of the snapshot of the dump: the restore drill expects exactly these.
   'row_counts', (
     SELECT json_object_agg(name, rows ORDER BY name) FROM (
@@ -170,6 +238,8 @@ fi
 
 # Every stored file of the snapshot is in the archive. A file deleted between the snapshot and the
 # archive (an import removed at that very moment) fails this copy; the next run takes a new one.
+# psql has ended (wait above), so the list is complete.
+stored=$(grep -c . "$work/files.txt" 2>/dev/null || true)
 missing=0
 while read -r path; do
   [ -n "$path" ] || continue
@@ -180,7 +250,7 @@ if [ "$missing" -ne 0 ]; then
   exit 1
 fi
 rm -f "$work/session" "$work/session.out" "$work/dump.status" "$work/tar.status" \
-  "$work/files.txt" "$work/uploads.list"
+  "$work/toc" "$work/toc.status" "$work/tee.status" "$work/files.txt" "$work/uploads.list"
 
 mv "$work" "$final"
 trap - EXIT INT TERM

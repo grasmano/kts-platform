@@ -73,6 +73,9 @@ def test_a_date_field_shows_and_sends_its_formats() -> None:
     ]
     # A date picked in the calendar comes back as DD.MM.YYYY and clears the error.
     assert result["picked"] == ["01.10.2026", ""]
+    # The calendar starts at 1900, and a year before it is refused all the same.
+    assert result["min"] == "1900-01-01"
+    assert result["pickedEarly"] == ["01.01.1899", "", "INVALID"]
     # The button and Alt+Down open the calendar.
     assert result["pickerOpened"] == 2
 
@@ -125,6 +128,11 @@ def test_the_answer_opens_where_the_form_was() -> None:
         ("", ""),
         ("—", "—"),  # a text passes as it is
         (datetime(2026, 12, 2, 22, 30, tzinfo=UTC), "03.12.2026 00:30"),  # Tallinn, UTC+2
+        # Review of Gate 5: a quantity of eight digits is no date (Python reads it as YYYYMMDD).
+        ("20261207", "20261207"),
+        ("2026-W49-1", "2026-W49-1"),
+        ("-20261207", "-20261207"),
+        ("12.5", "12.5"),
     ],
 )
 def test_the_day_filter_shows_dates_the_european_way(value: object, shown: str) -> None:

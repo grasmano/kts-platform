@@ -9,6 +9,7 @@
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -47,9 +48,9 @@ def test_rules_match_the_review_snapshot() -> None:
     assert list(package.DENY_PATH) == _ps_array(script, "denyPath")
     assert list(package.SECRET) == _ps_array(script, "secretRx")
     assert package.ALLOW_PATH == _ps_string(script, "allowPath")
+    assert package.DATA_PATH == _ps_string(script, "dataPath")
     assert package.ASSIGN == _ps_string(script, "assignRx")
     assert package.CODE_EXT == _ps_string(script, "codeExt")
-    assert f"'{package.ALWAYS_DENY}'" in script
 
 
 @pytest.mark.parametrize(
@@ -77,6 +78,13 @@ def test_rules_match_the_review_snapshot() -> None:
         # The working reports of the owner's machine (the full FQ01 report is var/fq01.md).
         ("var/fq01.md", True),
         ("var/handover/x.zip", True),
+        # Path rules hold in the synthetic folder too (review of Gate 5): only spreadsheets and
+        # documents are allowed there.
+        ("tests/fixtures/synthetic/var/fq01.md", True),
+        ("tests/fixtures/synthetic/data/x.txt", True),
+        ("tests/fixtures/synthetic/.env", True),
+        ("tests/fixtures/synthetic/x.env", True),
+        ("tests/fixtures/synthetic/orders.csv", False),
         ("app/main.py", False),
     ],
 )
@@ -187,22 +195,23 @@ def test_the_overview_describes_every_table() -> None:
     assert sorted(described - tables) == [], "rows of docs/DATA_SCHEMA.md without a table"
 
 
+def test_hour_estimates_are_found_in_what_is_handed_over() -> None:
+    """Internal estimates stay out of the package (owner, 04.12.2026). The packer itself refuses a
+    commit whose handed-over files name plan hours, reading the commit, not a working copy (review
+    of Gate 5). The examples are built from parts: this file is handed over too."""
+    hours = "1" + "2" + " ч core"
+    total = "9" + "5" + " ч всего"
+    files = [("docs/a.md", hours.encode()), ("b.txt", total.encode()), ("c.md", b"12 core")]
+    assert package.with_estimates(files) == ["docs/a.md", "b.txt"]
+    assert package.with_estimates([("x.bin", b"\0" + hours.encode())]) == []
+
+
 @in_repository
-def test_handed_over_files_carry_no_hour_estimate() -> None:
-    """Internal estimates stay out of the package (owner, 04.12.2026): no handed-over text file
-    names hours of the plan in the form "<number> ч core" or "<number> ч всего" - this test
-    included, so its own examples are not numbers (review of Gate 5)."""
-    estimate = re.compile(r"\d+(?:[,.]\d+)? ч (?:core|всего)")
-    found = []
-    for path in subprocess.run(  # noqa: S603 - fixed arguments
-        ["git", "-C", str(ROOT), "ls-files"],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\n"):
-        if not path or package.internal(path):
-            continue
-        data = (ROOT / path).read_bytes()
-        if b"\0" not in data and estimate.search(data.decode("utf-8", errors="replace")):
-            found.append(path)
-    assert found == []
+def test_the_package_of_head_names_no_hours() -> None:
+    """The client's package of HEAD builds (the packer refuses estimates), and no file in the ZIP
+    names plan hours: the check reads the archive, the very bytes handed over."""
+    with tempfile.TemporaryDirectory() as folder:
+        target = package.build("HEAD", Path(folder), include_internal=False)
+        with zipfile.ZipFile(target) as archive:
+            files = [(name, archive.read(name)) for name in archive.namelist()]
+    assert package.with_estimates(files) == []

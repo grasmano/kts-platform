@@ -84,6 +84,26 @@ def test_the_manifest_and_the_checksum_list_must_agree(tmp_path: Path) -> None:
     ]
 
 
+def test_a_repeated_or_extra_entry_is_a_problem(tmp_path: Path) -> None:
+    """Review of Gate 5: a second, contradicting line for a file overwrote the first, and an
+    extra file in the manifest passed."""
+    manifest = _copy(tmp_path)
+    lines = (tmp_path / "SHA256SUMS").read_text("utf-8").splitlines()
+    (tmp_path / "SHA256SUMS").write_text(
+        f"{'0' * 64}  db.dump.age\n" + "\n".join(lines) + "\n", "utf-8"
+    )
+    assert restore_drill.checksum_problems(tmp_path, manifest) == [
+        "SHA256SUMS lists db.dump.age more than once"
+    ]
+    _copy(tmp_path)
+    files = manifest["files"]
+    assert isinstance(files, dict)
+    extra = {**manifest, "files": {**files, "exports.tar.age": "2" * 64}}
+    assert restore_drill.checksum_problems(tmp_path, extra) == [
+        "the manifest's files are not exactly ['db.dump.age', 'uploads.tar.age']"
+    ]
+
+
 def test_a_damaged_copy_is_never_restored(tmp_path: Path) -> None:
     """The drill stops before decrypting: no Docker is needed to see it (--check-only too)."""
     _copy(tmp_path)
@@ -136,6 +156,16 @@ def test_stored_files_are_checked_by_name_and_content() -> None:
         f"{changed[:12]}… content differs",
     ]
     assert restore_drill.stored_file_problems([good], listing) == []
+
+
+def test_a_stored_file_counts_only_at_its_own_path() -> None:
+    """Review of Gate 5: the right content in another folder passed. The application reads
+    logistics_audit/files/<sha256>.xlsx and nothing else."""
+    sha = "a" * 64
+    elsewhere = f"{sha}  logistics_audit/files/other/{sha}.xlsx\n"
+    assert restore_drill.stored_file_problems([sha], elsewhere) == [f"{sha[:12]}… missing"]
+    dotted = f"{sha}  ./logistics_audit/files/{sha}.xlsx\n"
+    assert restore_drill.stored_file_problems([sha], dotted) == []
 
 
 def test_a_failed_step_never_carries_the_database_text(capsys: pytest.CaptureFixture[str]) -> None:

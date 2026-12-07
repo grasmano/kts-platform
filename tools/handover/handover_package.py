@@ -52,13 +52,13 @@ DENY_PATH = (
     r"(^|/)\.(codex|vscode)/",
     r"(^|/)\.claude/settings\.local\.json$",
     r"(^|/)id_(rsa|ed25519|ecdsa)",
-    r"\.(pem|key|p12|pfx|kdbx|age|db|sqlite|sqlite3|dump|bak)$",
-    r"\.(pdf|xlsx|xlsm|xls|csv)$",
+    r"\.(pem|key|p12|pfx|kdbx|age|env|db|sqlite|sqlite3|dump|bak)$",
 )
+# Spreadsheets and documents may hold customer data; synthetic ones under ALLOW_PATH are
+# allowed. The exception is for these formats only: every rule of DENY_PATH holds in any folder,
+# that one included (review of Gate 5: tests/fixtures/synthetic/var/... passed).
+DATA_PATH = r"\.(pdf|xlsx|xlsm|xls|csv)$"
 ALLOW_PATH = r"^tests/fixtures/synthetic/"
-# The synthetic exception is for spreadsheets and documents only: keys, databases and dumps stay
-# refused there too (review of Gate 5).
-ALWAYS_DENY = r"\.(pem|key|p12|pfx|kdbx|age|env|db|sqlite|sqlite3|dump|bak)$"
 SECRET = (
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     r"AKIA[0-9A-Z]{16}",
@@ -96,7 +96,7 @@ INTERNAL = (
 
 _deny = [re.compile(rx, re.IGNORECASE) for rx in DENY_PATH]
 _allow = re.compile(ALLOW_PATH, re.IGNORECASE)
-_always_deny = re.compile(ALWAYS_DENY, re.IGNORECASE)
+_data = re.compile(DATA_PATH, re.IGNORECASE)
 _secret = [re.compile(rx, re.IGNORECASE) for rx in SECRET]
 _assign = re.compile(ASSIGN)
 _code = re.compile(CODE_EXT, re.IGNORECASE)
@@ -115,13 +115,28 @@ class Entry:
 
 
 def forbidden(path: str) -> bool:
-    if _allow.search(path) and not _always_deny.search(path):
-        return False
-    return any(rx.search(path) for rx in _deny)
+    if any(rx.search(path) for rx in _deny):
+        return True
+    return bool(_data.search(path)) and not _allow.search(path)
 
 
 def internal(path: str) -> bool:
     return any(rx.search(path) for rx in _internal)
+
+
+# Internal estimates stay with the owner (04.12.2026, D-73): plan hours written as
+# "<number> ч core" or "<number> ч всего". Checked in what the client's package hands over, from
+# the commit itself, not from a working copy (review of Gate 5).
+ESTIMATE = re.compile(r"\d+(?:[,.]\d+)? ч (?:core|всего)")
+
+
+def with_estimates(files: Sequence[tuple[str, bytes]]) -> list[str]:
+    """Paths of text files that name plan hours. Paths only, never the text."""
+    return [
+        path
+        for path, data in files
+        if b"\0" not in data and ESTIMATE.search(data.decode("utf-8", errors="replace"))
+    ]
 
 
 def secret_like(path: str, content: bytes) -> bool:
@@ -224,6 +239,8 @@ def build(ref: str, out_dir: Path, include_internal: bool) -> Path:
     keep = [e for e in entries if include_internal or not internal(e.path)]
     left_out = [e.path for e in entries if not include_internal and internal(e.path)]
     files = [(e.path, contents[e.path]) for e in keep]
+    if not include_internal and (named := with_estimates(files)):
+        raise Refused("internal hour estimates in handed-over files:\n  " + "\n  ".join(named))
     executable = {e.path for e in keep if e.mode == "100755"}
     prefix = f"{NAME}-{sha[:12]}"
     # The internal build has its own name: it never replaces the client's package or its checksum.

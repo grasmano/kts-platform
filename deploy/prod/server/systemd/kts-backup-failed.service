@@ -3,4 +3,4 @@ Description=Report a failed KTS backup
 
 [Service]
 Type=oneshot
-ExecStart=@REPO@/deploy/prod/server/report.sh BACKUP fail
+ExecStart=/bin/sh @REPO@/deploy/prod/server/report.sh BACKUP fail

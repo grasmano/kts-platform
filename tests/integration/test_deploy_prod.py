@@ -309,6 +309,57 @@ def test_the_backup_needs_the_external_storage_unless_told_local(config: dict[st
     assert "sh tools/ci/backup_drill.sh" in ci
 
 
+def test_timers_run_scripts_through_sh_and_the_backup_timer_waits_for_the_runbook() -> None:
+    """Review of Gate 5: no unit depends on an execute bit, and a reboot before the first backup
+    by hand starts no backup timer (setup.sh enables only the disk timer)."""
+    for unit in (SERVER / "systemd").glob("*.service"):
+        for line in unit.read_text("utf-8").splitlines():
+            if line.startswith("Exec"):
+                assert line.split("=", 1)[1].startswith("/bin/sh @REPO@/"), f"{unit.name}: {line}"
+    setup = (SERVER / "setup.sh").read_text("utf-8")
+    enables = re.findall(r"^systemctl (?:enable|start)[^\n]*kts-[^\n]*", setup, re.MULTILINE)
+    assert enables == ["systemctl enable --now kts-disk.timer"]
+    runbook = (ROOT / "docs" / "RUNBOOK.md").read_text("utf-8")
+    assert "sudo systemctl enable --now kts-backup.timer" in runbook
+
+
+def test_setup_checks_every_file_of_the_release_it_relies_on() -> None:
+    setup = (SERVER / "setup.sh").read_text("utf-8")
+    preflight = setup[: setup.index('echo "== sshd"')]
+    for needed in (
+        "compose.prod.yml",
+        "deploy/prod/backup/Dockerfile",
+        "deploy/prod/backup/backup.sh",
+        "deploy/prod/server/scan.sh",
+        "deploy/prod/server/verify.sh",
+    ):
+        assert needed in preflight
+        assert (ROOT / needed).is_file()
+    assert 'sh -n "$repo/$script"' in preflight
+
+
+def test_verify_checks_the_running_containers_and_scan_never_hides_a_failure() -> None:
+    verify = (SERVER / "verify.sh").read_text("utf-8")
+    assert "docker ps -q --filter label=com.docker.compose.project=kts" in verify
+    assert "docker inspect --format '{{.Image}}'" in verify
+    scan = (SERVER / "scan.sh").read_text("utf-8")
+    assert "|| true" not in scan
+    assert "the scanner failed on" in scan
+
+
+def test_the_runbook_builds_every_scanned_image_from_the_current_release() -> None:
+    """Review of Gate 5: scan.sh needs kts-backup too, which only the backup profile builds; kc
+    goes through the link, so a terminal opened before a switch builds the new release."""
+    runbook = (ROOT / "docs" / "RUNBOOK.md").read_text("utf-8")
+    assert "`kc` — сокращение для `sudo sh /opt/kts/platform/deploy/prod/kts-compose.sh`" in runbook
+    builds = re.findall(r"^\s*kc [^\n]*build[^\n]*", runbook, re.MULTILINE)
+    assert builds and all("--profile backup build" in line for line in builds)
+    assert "sudo sh deploy/prod/" not in runbook
+    for tag in ("<новый тег>", "<прежний тег>"):
+        switch = runbook.index(f"release.sh switch {tag}")
+        assert runbook[switch : switch + 80].count("cd /opt/kts/platform") == 1
+
+
 def test_the_uploads_volume_is_first_filled_by_one_container(config: dict[str, Any]) -> None:
     """Web and worker starting together on a fresh uploads volume raced on Docker's copy of the
     image's folder into it (CI 04.12.2026): the worker waits for a healthy web."""
@@ -335,15 +386,13 @@ def test_the_dump_the_manifest_and_the_stored_files_share_one_snapshot() -> None
 
 
 def test_no_plain_text_of_a_copy_lands_on_a_disk() -> None:
+    """The stream itself is run in tests/unit/test_backup_run.py: age gets the dump, and only the
+    four files of a copy stay. Here: nothing writes a dump or an archive to a file of its own."""
     script = BACKUP_SH.read_text("utf-8")
     assert "umask 077" in script
-    # pg_dump and tar stream into age; their own exit status is kept apart from the pipeline's.
-    assert re.search(
-        r'pg_dump [^\n]*; echo "\$\?" > "\$work/dump\.status"; \} \\\n\s*\| age ', script
-    )
-    assert re.search(
-        r'tar [^\n]*-cvf - \. ?; echo "\$\?" > "\$work/tar\.status"; \} \\\n\s*\| age ', script
-    )
+    assert script.count("| age --encrypt") == 2
+    assert not re.search(r"pg_dump [^\n]*(--file|-f )", script)
+    assert "-cvf - ." in script
     # Pieces of a run that was cut off are removed before the next one starts.
     assert 'for old in "$root"/.work-*; do' in script
 

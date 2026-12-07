@@ -180,6 +180,8 @@
     shown.required = native.required;
     native.required = false;
     shown.value = toShown(native.value);
+    // The calendar offers the same years as typing does (review of Gate 5).
+    if (!native.min || native.min < "1900-01-01") native.min = "1900-01-01";
 
     var button = document.createElement("button");
     button.type = "button";
@@ -237,9 +239,11 @@
         pick();
       }
     });
+    // A date from the calendar goes through the same check as a typed one: a browser may still
+    // let a year before 1900 through (review of Gate 5).
     native.addEventListener("change", function () {
       shown.value = toShown(native.value);
-      shown.setCustomValidity("");
+      check();
     });
     button.addEventListener("click", pick);
     if (typeof native.showPicker !== "function") button.hidden = true;

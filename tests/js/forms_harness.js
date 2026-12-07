@@ -187,6 +187,11 @@ const scenarios = {
     input.value = "2026-10-01";
     input.listeners.change();
     result.picked = [shown.value, shown.validity];
+    // A year before 1900 from the calendar is refused as a typed one is (review of Gate 5).
+    result.min = input.min;
+    input.value = "1899-01-01";
+    input.listeners.change();
+    result.pickedEarly = [shown.value, input.value, shown.validity];
     button.listeners.click();
     shown.listeners.keydown({ altKey: true, key: "ArrowDown", preventDefault() {} });
     result.pickerOpened = input.picked;

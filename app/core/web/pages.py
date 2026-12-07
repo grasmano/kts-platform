@@ -4,6 +4,7 @@ Every page gets: the language and ``t``, the module navigation filtered by permi
 signed-in user (or none), the CSRF token for its forms, and the texts its script needs.
 """
 
+import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -27,6 +28,7 @@ STATIC_DIR: Final = WEB_DIR / "static"
 TEMPLATES: Final = Jinja2Templates(directory=WEB_DIR / "templates")
 # Business dates and times are shown in Europe/Tallinn (D-21); storage stays UTC.
 BUSINESS_TZ: Final = ZoneInfo("Europe/Tallinn")
+ISO_DAY: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def format_datetime(value: datetime | None) -> str:
@@ -37,8 +39,10 @@ def format_datetime(value: datetime | None) -> str:
 
 def format_day(value: object) -> str:
     """A date as DD.MM.YYYY on every screen and in every language (owner, 04.12.2026). Takes a
-    ``date`` or an ISO date string; a date and time goes to ``format_datetime``; nothing gives an
-    empty string, so ``x | day or "—"`` keeps its dash; any other value passes as text."""
+    ``date`` or an ISO date string ``YYYY-MM-DD``; a date and time goes to ``format_datetime``;
+    nothing gives an empty string, so ``x | day or "—"`` keeps its dash; any other value passes
+    as text. Only the extended form counts as a date: Python reads eight digits ("20261207") as
+    one too, and a quantity of a calculation step would turn into a date (review of Gate 5)."""
     if value is None or value == "":
         return ""
     if isinstance(value, datetime):
@@ -46,6 +50,8 @@ def format_day(value: object) -> str:
     if isinstance(value, date):
         return value.strftime("%d.%m.%Y")
     if isinstance(value, str):
+        if not ISO_DAY.fullmatch(value):
+            return value
         try:
             return date.fromisoformat(value).strftime("%d.%m.%Y")
         except ValueError:

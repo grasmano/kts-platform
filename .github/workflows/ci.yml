@@ -108,6 +108,13 @@ jobs:
         env:
           KTS_ENV_FILE: ${{ runner.temp }}/platform.env
         run: sh tools/ci/backup_drill.sh "$RUNNER_TEMP/drill" ci
+      # Q-30, review of Gate 5: the copy reaches an S3 storage that refuses every read, listing
+      # and delete (tools/ci/write_only_s3.py), as write-only credentials do; single and multipart
+      # uploads alike.
+      - name: Backup into a write-only S3 storage
+        env:
+          KTS_ENV_FILE: ${{ runner.temp }}/platform.env
+        run: sh tools/ci/write_only_s3.sh "$RUNNER_TEMP/s3" ci
       # SECURITY_BASELINE §10, §15 item 5: High and Critical with a fix available block the
       # release; those without a fix are listed by the second pass and reviewed at the launch
       # gate. Also runs weekly (schedule above), so a new vulnerability shows without a change.

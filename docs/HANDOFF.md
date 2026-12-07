@@ -92,17 +92,25 @@
       1`); копия без хранимого файла отказывает. Добавлены статические тесты на исправления без
       тестов (снимок, поток в age, rclone, `release.sh`, откат, `--serve`). Итоги — в запросе
       `docs/reviews/2026-12-07-gate5-verify-production-request.md`.
-    - **CI красный с #68 (04.12.2026, срез 2).** До #78, вероятно, — находка 21 (права к папке
-      копий на Linux runner); #79 (исправление) тоже красный, причина не видна: `gh` на машине нет.
-      Владелец спрошен: установить GitHub CLI или прислать журнал красного шага.
+    - **CI** (GitHub CLI у владельца с 07.12.2026: `"/c/Program Files/GitHub CLI/gh.exe"` из Git
+      Bash, токен только на чтение Actions и Contents): красный с #68 — копии root на Linux runner
+      и гонка web/worker на новом томе `uploads`; исправлено в `5b898ef`, CI зелёный целиком,
+      впервые с Trivy.
+    - **Проверочное ревью (Astra, 07.12.2026):** порция 1 — CHANGES REQUESTED (13 закрыты, 10 [P1]
+      частично, новые 2 [P1] и 1 [P2]); порция 2 — CHANGES REQUESTED (10 закрыты, 3 [P1]
+      частично, новые 1 [P1] и 1 [P2]). **Владелец 07.12.2026: исправить все и проверить дифф
+      исправлений на Astra** (второй цикл по D-67). Исправления — D-73, «Исправления по
+      проверочному ревью Gate 5»; запрос цикла 2 —
+      `docs/reviews/2026-12-07-gate5-verify-2-request.md`, `-Base 5b898ef`, одна порция.
     - Прогон staging (повторить так же): одноразовый `platform.env` в scratchpad с
       `KTS_BACKUP_LOCAL_ONLY=1` и портами 18080/18443, `kts-compose.sh up -d --build --wait`, затем
-      `sh tools/ci/backup_drill.sh <папка> <тег>` (в Git Bash — `MSYS2_ARG_CONV_EXCL="type=;cp "`);
-      после — `kts-compose.sh --profile backup down -v`.
-    - Дальше: причина красного CI → проверочное ревью (Astra, та же модель; D-67 — один цикл,
-      дальше решение владельца) по запросам
-      `docs/reviews/2026-12-07-gate5-verify-{production,app}-request.md`, `-Base 09c3325`; полный
-      прогон тестов делает сам скрипт ревью.
+      `sh tools/ci/backup_drill.sh <папка> <тег>` и `sh tools/ci/write_only_s3.sh <папка> <тег>`
+      (в Git Bash — `MSYS2_ARG_CONV_EXCL="type=;cp "`); после — `kts-compose.sh --profile backup
+      down -v`.
+    - Дальше: CI на коммите исправлений зелёный → память ≥ 2 ГБ → цикл 2 на Astra (`-Kind deep
+      -Label gate5-verify-2 -Base 5b898ef -PromptPath .claude/review-prompts/codex-verify-review.md
+      -FocusPath docs/reviews/2026-12-07-gate5-verify-2-request.md`). Остались [P1] — решение
+      владельца.
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`

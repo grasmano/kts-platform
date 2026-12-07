@@ -9,7 +9,13 @@
 Обозначения:
 - `<домен>` — production-домен (Q-28);
 - `<тег>` — git-тег выпуска;
-- `kc` — сокращение для `sudo deploy/prod/kts-compose.sh`.
+- `kc` — сокращение для `sudo sh /opt/kts/platform/deploy/prod/kts-compose.sh`. Путь абсолютный
+  и идёт через ссылку `/opt/kts/platform`: так `kc` всегда берёт **текущий** выпуск, даже из
+  терминала, открытого до переключения выпуска (ревью Gate 5). Задать в терминале:
+  `alias kc='sudo sh /opt/kts/platform/deploy/prod/kts-compose.sh'`.
+
+После каждого `release.sh switch` — `cd /opt/kts/platform`: терминал, открытый в прежнем
+выпуске, иначе остаётся в его каталоге.
 
 **Команды приложения** на сервере идут через `kc exec web python -m app.cli <команда>`. Не через
 `run web`: второй контейнер web не получит фиксированный адрес (D-73).
@@ -83,12 +89,13 @@
 
 5. Сборка, проверка образов и запуск (из `/opt/kts/platform`):
    ```sh
-   kc build
-   sudo sh deploy/prod/server/scan.sh
+   kc --profile backup build
+   sudo sh /opt/kts/platform/deploy/prod/server/scan.sh
    kc up -d --wait
    ```
-   `scan.sh` проверяет Trivy **именно собранные здесь** образы и пишет их ID и итог в
-   `/var/log/kts/trivy-<тег>.txt`. Итог `FAIL` — исправляемая уязвимость High или Critical: такую
+   Профиль `backup` нужен, чтобы собрался и образ копий `kts-backup`: `scan.sh` проверяет все
+   четыре образа. `scan.sh` проверяет Trivy **именно собранные здесь** образы и пишет их ID и
+   итог в `/var/log/kts/trivy-<тег>.txt`. Итог `FAIL` — исправляемая уязвимость High или Critical: такую
    сборку не запускать (§10, §15 п. 5). Миграции выполняет сервис `migrate` под `kts_owner`. Web
    поднимается только после них.
 
@@ -103,15 +110,15 @@
    ```sh
    sudo systemctl start kts-backup.service
    journalctl -u kts-backup.service -n 20
-   sudo systemctl start kts-backup.timer
+   sudo systemctl enable --now kts-backup.timer
    systemctl list-timers kts-backup.timer
    ```
    В журнале — строки `backup: … bytes` и `backup: sent …`. У таймера — время следующего запуска
    в 02:00.
 
 8. Проверки:
-   - на сервере: `sudo sh deploy/prod/server/verify.sh [<адрес администратора>]`. С адресом скрипт
-     проверяет и то, что SSH открыт только для него;
+   - на сервере: `sudo sh /opt/kts/platform/deploy/prod/server/verify.sh [<адрес
+     администратора>]`. С адресом скрипт проверяет и то, что SSH открыт только для него;
    - с машины администратора:
      - `python deploy/prod/smoke_check.py --domain <домен>`;
      - `nmap -Pn -p- <адрес сервера>`.
@@ -164,19 +171,20 @@ age-keygen -o kts-backup-<гггг-мм>.key
    ```sh
    sudo sh /opt/kts/platform/deploy/prod/server/release.sh unpack ~/kts-<новый тег>.tar.gz <новый тег>
    sudo sh /opt/kts/platform/deploy/prod/server/release.sh switch <новый тег>
+   cd /opt/kts/platform
    ```
    В `/etc/kts/platform.env` — `KTS_RELEASE=<новый тег>`. Прежний выпуск остаётся в
    `/opt/kts/releases/<прежний тег>` без изменений: он нужен для отката.
 4. Сборка, проверка образов и перезапуск (из `/opt/kts/platform`):
    ```sh
-   kc build
-   sudo sh deploy/prod/server/scan.sh
+   kc --profile backup build
+   sudo sh /opt/kts/platform/deploy/prod/server/scan.sh
    kc up -d --wait
    ```
    `scan.sh` с итогом `FAIL` — сборку не запускать (раздел 2, шаг 5). `migrate` применит
    миграции.
 5. Smoke-проверка: `python deploy/prod/smoke_check.py --domain <домен>` с машины администратора и
-   вход в интерфейс. `sudo sh deploy/prod/server/verify.sh` — все `OK`.
+   вход в интерфейс. `sudo sh /opt/kts/platform/deploy/prod/server/verify.sh` — все `OK`.
 6. Запись в журнал выпусков (раздел 10).
 
 **Откат.** Миграции пишутся по правилу «расширить, затем сузить» (`ARCHITECTURE.md` §11), поэтому
@@ -184,6 +192,7 @@ age-keygen -o kts-backup-<гггг-мм>.key
 остановится на ней: откат запускает приложение **без мигратора**.
 ```sh
 sudo sh /opt/kts/platform/deploy/prod/server/release.sh switch <прежний тег>
+cd /opt/kts/platform
 ```
 В `platform.env` — `KTS_RELEASE=<прежний тег>`. Затем из `/opt/kts/platform`:
 ```sh
@@ -197,8 +206,8 @@ kc up -d --no-deps --wait web worker
 (§10). Пересборка того же тега подтягивает обновления безопасности ОС в образах, поэтому после неё
 — снова `scan.sh`:
 ```sh
-kc build --pull --no-cache
-sudo sh deploy/prod/server/scan.sh
+kc --profile backup build --pull --no-cache
+sudo sh /opt/kts/platform/deploy/prod/server/scan.sh
 kc up -d --wait
 ```
 Сам сервер обновляет `unattended-upgrades`.
@@ -273,8 +282,8 @@ kc exec postgres psql -U postgres -d kts
    манифесту восстанавливаемой копии.
 3. Собрать образы и проверить их — **без запуска приложения**:
    ```sh
-   kc build
-   sudo sh deploy/prod/server/scan.sh
+   kc --profile backup build
+   sudo sh /opt/kts/platform/deploy/prod/server/scan.sh
    ```
 4. Поднять только БД: `kc up -d --wait postgres`. Роли создаст `01-roles.sh`.
 5. Передать копию в БД потоком; расшифрованный файл нигде не сохраняется. `sudo` спрашивает пароль
@@ -282,7 +291,7 @@ kc exec postgres psql -U postgres -d kts
    - Терминал A (сервер, `ssh -t <пользователь>@<сервер>`): канал и приём.
      ```sh
      mkfifo ~/restore.pipe && chmod 600 ~/restore.pipe
-     sudo /opt/kts/platform/deploy/prod/kts-compose.sh exec -T postgres \
+     sudo sh /opt/kts/platform/deploy/prod/kts-compose.sh exec -T postgres \
        pg_restore -U postgres -d kts --exit-on-error < ~/restore.pipe
      ```
    - Терминал B (машина администратора): расшифровка и передача.

@@ -3,4 +3,4 @@ Description=KTS disk usage check
 
 [Service]
 Type=oneshot
-ExecStart=@REPO@/deploy/prod/server/disk-check.sh
+ExecStart=/bin/sh @REPO@/deploy/prod/server/disk-check.sh
