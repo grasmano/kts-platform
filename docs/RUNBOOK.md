@@ -46,13 +46,21 @@
 
 2. **Распаковка и первичная настройка** — на сервере под root:
    ```sh
-   mkdir -p /opt/kts/releases/<тег>
-   tar -xzf kts-<тег>.tar.gz -C /opt/kts/releases/<тег> --no-same-owner
-   chown -R root:root /opt/kts && chmod -R go-w /opt/kts
-   ln -sfn releases/<тег> /opt/kts/platform
-   sh /opt/kts/platform/deploy/prod/server/setup.sh <пользователь> <файл-ключа.pub> [<адрес администратора>]
+   mkdir -p /opt/kts/releases/<тег> \
+     && tar -xzf kts-<тег>.tar.gz -C /opt/kts/releases/<тег> --no-same-owner \
+     && others=$(find /opt/kts/releases/<тег> ! -type f ! -type d) && [ -z "$others" ] \
+     && chown -R root:root /opt/kts && chmod -R go-w /opt/kts \
+     && ln -sfn releases/<тег> /opt/kts/platform \
+     && sh /opt/kts/platform/deploy/prod/server/setup.sh <пользователь> <файл-ключа.pub> [<адрес администратора>] \
+     || echo "СТОП: шаг не удался или в выпуске не только файлы и папки ($others)"
    passwd <пользователь>
    ```
+   Это одна команда: каждый шаг выполняется, только если удался предыдущий. До того как root
+   запустит хоть один файл выпуска, `find` проверяет, что в нём только файлы и папки: ссылка внутри
+   выпуска увела бы root к чужому файлу (ревью Gate 5; при обновлении то же делает `release.sh
+   unpack`). Архив из `git archive` ссылок не содержит. Если напечаталось «СТОП» — дальше не
+   идти: удалить `/opt/kts/releases/<тег>` и сделать архив заново.
+
    `setup.sh` сначала проверяет, что выпуск распакован целиком и принадлежит root, и только потом
    меняет SSH. Пароль пользователя развёртывания нужен для `sudo`: SSH-ключа без него мало, чтобы
    получить root. Пароль хранится в менеджере паролей, не на сервере.

@@ -89,7 +89,7 @@ ignore = [
     # The parity run starts the old program's own Python with this repository's script (D-57).
     "S603",
 ]
-"tests/unit/test_{web_script,web_forms,backup_script,backup_run}.py" = [
+"tests/unit/test_{web_script,web_forms,backup_script,backup_run,runbook_install}.py" = [
     # The tests start Node or sh with the project's own harness and scripts.
     "S603",
 ]
