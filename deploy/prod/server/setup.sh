@@ -58,6 +58,15 @@ if [ -n "$writable" ]; then
   echo "$writable" >&2
   exit 1
 fi
+# Only files and folders inside the release (review of Gate 5): the owner checked above is the
+# link's, and root would run whatever a link points to. A release from git archive has none; the
+# link /opt/kts/platform itself is outside $real.
+others=$(find "$real" ! -type f ! -type d -print | head -5)
+if [ -n "$others" ]; then
+  echo "setup: $real must hold files and folders only; first others:" >&2
+  echo "$others" >&2
+  exit 1
+fi
 for start in "$repo" "$real"; do
   dir=$start
   while [ "$dir" != / ]; do
@@ -71,7 +80,7 @@ done
 # Everything this script, the timers, the runbook's next steps and the image builds need is
 # checked before anything changes, above all before SSH is closed to root (review of Gate 5): the
 # release folder as the runbook unpacks it. Only now, its owner checked, does root run its file.
-if ! sh "$here/release_check.sh" "$repo"; then
+if ! sh "$real/deploy/prod/server/release_check.sh" "$real"; then
   echo "setup: unpack the whole release again (runbook, section 2); nothing was changed" >&2
   exit 1
 fi

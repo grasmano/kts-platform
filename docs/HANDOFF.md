@@ -115,10 +115,18 @@
     - **Цикл 3 (Astra, 07.12.2026, `docs/reviews/2026-12-07-gate5-verify-3.md`, 61 тыс.
       токенов):** 3 из 5 закрыты; частично 2 [P1] и новая [P1]. Исправлены (D-73, «после цикла
       3»); запрос цикла 4 — `docs/reviews/2026-12-07-gate5-verify-4-request.md`.
-    - Дальше: **цикл 4 — только по решению владельца (D-67), владелец спрошен.** Если да: CI
-      зелёный → память ≥ 2 ГБ → `-Kind deep -Label gate5-verify-4 -Base <коммит с результатом
-      цикла 3> -PromptPath .claude/review-prompts/codex-verify-review.md -FocusPath
-      docs/reviews/2026-12-07-gate5-verify-4-request.md`. Затем срезы 8 (гейт §15) и 9 (UAT).
+    - **Цикл 4 (Astra, 07.12.2026, `docs/reviews/2026-12-07-gate5-verify-4.md`, 75 тыс.
+      токенов; разрешён владельцем):** все 3 [P1] частично — каталог `*.py` вместо миграции,
+      точка ECDSA вне кривой в положительном тесте и нет теста с настоящим rclone, ссылка внутри
+      выпуска запускалась бы root. **Владелец 07.12.2026: исправить все и проверить на Astra
+      (цикл 5).** Исправления — D-73, «после цикла 4» (в выпуске только файлы и каталоги; миграция
+      — обычный файл; новый шаг CI `tools/ci/sftp_host_key.sh`); запрос —
+      `docs/reviews/2026-12-07-gate5-verify-5-request.md`.
+    - Дальше: CI зелёный (в т. ч. новый шаг «SFTP storage with a host key off its curve» и тесты
+      ссылок на Linux) → память ≥ 2 ГБ → `-Kind deep -Label gate5-verify-5 -Base 67fb16b
+      -PromptPath .claude/review-prompts/codex-verify-review.md -FocusPath
+      docs/reviews/2026-12-07-gate5-verify-5-request.md`. Если останутся [P1] — к владельцу
+      (D-67). Затем срезы 8 (гейт §15) и 9 (UAT).
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`

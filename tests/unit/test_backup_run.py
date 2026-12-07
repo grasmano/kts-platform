@@ -188,6 +188,8 @@ def test_an_sftp_storage_is_reached_before_anything_is_dumped(tmp_path: Path) ->
 
 
 def test_a_refused_sftp_connection_dumps_nothing(tmp_path: Path) -> None:
+    """The order only: the fake refuses whatever the key. The real rclone refusing a key off its
+    curve, with nothing dumped, runs in CI (tools/ci/sftp_host_key.sh, review of Gate 5)."""
     sftp = {"RCLONE_CONFIG_OFFSITE_TYPE": "sftp", "KTS_OFFSITE_KNOWN_HOSTS": SFTP_KEY}
     done = run(tmp_path, FAKE_REFUSE="1", **sftp)
     assert done.returncode == 1

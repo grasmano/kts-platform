@@ -115,6 +115,12 @@ jobs:
         env:
           KTS_ENV_FILE: ${{ runner.temp }}/platform.env
         run: sh tools/ci/write_only_s3.sh "$RUNNER_TEMP/s3" ci
+      # Review of Gate 5: an SFTP host key that passes backup.sh's format check but is no key (a
+      # point off its curve) is refused by the image's own rclone, and nothing is dumped.
+      - name: SFTP storage with a host key off its curve
+        env:
+          KTS_ENV_FILE: ${{ runner.temp }}/platform.env
+        run: sh tools/ci/sftp_host_key.sh "$RUNNER_TEMP/sftp" ci
       # SECURITY_BASELINE §10, §15 item 5: High and Critical with a fix available block the
       # release; those without a fix are listed by the second pass and reviewed at the launch
       # gate. Also runs weekly (schedule above), so a new vulnerability shows without a change.

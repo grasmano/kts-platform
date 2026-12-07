@@ -7,6 +7,7 @@ sh or outside the repository the tests are skipped, and the skip is visible in t
 """
 
 import io
+import os
 import shutil
 import subprocess
 import tarfile
@@ -104,3 +105,36 @@ def test_a_script_that_does_not_parse_is_refused(tmp_path: Path, archive: bytes)
     done = check(target)
     assert done.returncode == 1
     assert "deploy/prod/server/disk-check.sh does not parse" in done.stderr
+
+
+def test_a_folder_named_as_a_migration_is_no_migration(tmp_path: Path, archive: bytes) -> None:
+    """Review of Gate 5: `ls versions/*.py` passed a folder of that name."""
+    target = release(tmp_path, archive)
+    for migration in (target / "migrations" / "versions").glob("*.py"):
+        migration.unlink()
+        migration.mkdir()
+    done = check(target)
+    assert done.returncode == 1
+    assert "release: migrations/versions holds no migration" in done.stderr
+
+
+def link_or_skip(link: Path, target: Path) -> None:
+    try:
+        os.symlink(target, link)
+    except OSError:
+        pytest.skip("this system makes no symbolic links for this user")
+
+
+@pytest.mark.parametrize(
+    "inside", ["deploy/prod/server/release_check.sh", "deploy/prod/server/report.sh"]
+)
+def test_a_link_inside_the_release_is_refused(tmp_path: Path, archive: bytes, inside: str) -> None:
+    """Review of Gate 5: root would run what the link points to, outside the checked tree."""
+    target = release(tmp_path, archive)
+    outside = tmp_path / "outside.sh"
+    outside.write_bytes((target / inside).read_bytes())
+    (target / inside).unlink()
+    link_or_skip(target / inside, outside)
+    done = check(target)
+    assert done.returncode == 1
+    assert "release: more than files and folders" in done.stderr

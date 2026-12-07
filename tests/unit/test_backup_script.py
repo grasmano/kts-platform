@@ -32,7 +32,17 @@ def host_line(*fields: bytes, kind: str = "", tail: bytes = b"") -> str:
 
 
 ED25519 = host_line(b"ssh-ed25519", b"\x01" * 32)
-ECDSA = host_line(b"ecdsa-sha2-nistp256", b"nistp256", b"\x04" + b"\x02" * 64)
+# A real point of P-256: its generator (SEC 2, section 2.4.2), uncompressed.
+P256_G = bytes.fromhex(
+    "04"
+    "6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296"
+    "4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5"
+)
+ECDSA = host_line(b"ecdsa-sha2-nistp256", b"nistp256", P256_G)
+# Review of Gate 5: fields of the right lengths, but the point lies off the curve. The format check
+# cannot tell it; the image's rclone refuses it before any connection and nothing is dumped
+# (tools/ci/sftp_host_key.sh, CI job prod-stack), so it is no example of a key that passes.
+OFF_CURVE = host_line(b"ecdsa-sha2-nistp256", b"nistp256", b"\x04" + b"\x02" * 64)
 RSA = host_line(b"ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xc3" * 256)
 # Review of Gate 5: the inner length says 31, the 32 bytes of the key follow; the total is right.
 BROKEN_LENGTH = host_line(
@@ -119,3 +129,22 @@ def test_a_copy_that_never_leaves_the_server_fails() -> None:
     assert refused.returncode == 1 and "a copy that never leaves the server" in refused.stderr
     local = run(KTS_BACKUP_REMOTE="", KTS_BACKUP_LOCAL_ONLY="1")
     assert "a copy that never leaves the server" not in local.stderr  # stops later: no /backups
+
+
+def on_p256(point: bytes) -> bool:
+    """y^2 = x^3 - 3x + b over the field of P-256 (SEC 2, section 2.4.2)."""
+    p = 2**256 - 2**224 + 2**192 + 2**96 - 1
+    b = int("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
+    x, y = int.from_bytes(point[1:33], "big"), int.from_bytes(point[33:], "big")
+    return point[0] == 4 and len(point) == 65 and (y * y - (x**3 - 3 * x + b)) % p == 0
+
+
+def test_the_ecdsa_examples_are_what_they_say() -> None:
+    """Review of Gate 5: the key that passes is a point of the curve; the one CI gives the real
+    rclone (tools/ci/sftp_host_key.sh) is not, and is the same key as OFF_CURVE here."""
+    assert on_p256(P256_G)
+    off = b"\x04" + b"\x02" * 64
+    assert not on_p256(off)
+    assert OFF_CURVE == host_line(b"ecdsa-sha2-nistp256", b"nistp256", off)
+    ci = (SCRIPT.parents[3] / "tools" / "ci" / "sftp_host_key.sh").read_text("utf-8")
+    assert r's(b"\x04" + b"\x02" * 64)' in ci

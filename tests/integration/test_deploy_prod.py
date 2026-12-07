@@ -288,17 +288,25 @@ def test_the_server_scans_with_the_same_trivy_as_ci() -> None:
     assert pinned and pinned.group(0) in ci
 
 
+# setup.sh runs the check of the resolved tree, the one checked for owners and links.
+CHECK_IN_SETUP = 'sh "$real/deploy/prod/server/release_check.sh" "$real"'
+
+
 def test_setup_checks_the_release_before_it_closes_ssh() -> None:
     """The whole release and root ownership are checked before root loses its SSH login."""
     setup = (SERVER / "setup.sh").read_text("utf-8")
     # Owner of the tree, then of every folder above it, then the release's own check: root runs a
     # file of the release only once nobody else can have written to it (review of Gate 5); all
     # of it before SSH changes.
+    # Links inside the release are refused before it too: the owner checked is the link's, and
+    # root would run what it points to (review of Gate 5).
     tree = setup.index("must belong to root and be writable by root only; first offenders")
+    links = setup.index("must hold files and folders only")
     parents = setup.index('echo "setup: $dir must belong to root')
-    check = setup.index('sh "$here/release_check.sh" "$repo"')
+    check = setup.index(CHECK_IN_SETUP)
     sshd = setup.index('echo "== sshd"')
-    assert tree < parents < check < sshd
+    assert tree < links < parents < check < sshd
+    assert 'find "$real" ! -type f ! -type d -print' in setup
     # A narrow SSH rule replaces the broad one of an earlier run.
     assert "ufw delete allow 22/tcp" in setup
     # The backup timer is started by the runbook after the first backup, and verify.sh checks it.
@@ -345,10 +353,15 @@ def test_no_script_runs_another_without_sh() -> None:
 def test_setup_checks_the_whole_release_before_ssh() -> None:
     setup = (SERVER / "setup.sh").read_text("utf-8")
     preflight = setup[: setup.index('echo "== sshd"')]
-    assert 'sh "$here/release_check.sh" "$repo"' in preflight
+    assert CHECK_IN_SETUP in preflight
     release = (SERVER / "release.sh").read_text("utf-8")
+    # Unpacked, then files and folders only, then owned by root, then the release's own check.
+    unpacked = release.index('tar -xzf "$archive"')
+    links = release.index("holds more than files and folders")
     owned = release.index('chmod -R go-w "$work"')
-    assert release.index('sh "$work/deploy/prod/server/release_check.sh" "$work"') > owned
+    check = release.index('sh "$work/deploy/prod/server/release_check.sh" "$work"')
+    assert unpacked < links < owned < check
+    assert 'find "$work" ! -type f ! -type d -print' in release
 
 
 def test_the_release_check_covers_every_build_input() -> None:

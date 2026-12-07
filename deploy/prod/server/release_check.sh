@@ -26,6 +26,13 @@ deploy/prod/server/systemd/kts-disk.service deploy/prod/server/systemd/kts-disk.
 deploy/prod/server/systemd/kts-backup-failed.service"
 
 missing=0
+# Files and folders only (review of Gate 5): root runs the release's files, and a link would lead
+# it out of the checked tree. git archive of a tag makes none.
+others=$(find "$repo/" ! -type f ! -type d -print | head -5)
+if [ -n "$others" ]; then
+  echo "release: more than files and folders: $others" >&2
+  missing=1
+fi
 for needed in $scripts $build $other; do
   if [ ! -f "$repo/$needed" ]; then
     echo "release: $needed is missing" >&2
@@ -38,8 +45,10 @@ for needed in $folders; do
     missing=1
   fi
 done
-# The migrations themselves: without one, migrate has nothing to build the schema from.
-if [ -d "$repo/migrations/versions" ] && ! ls "$repo"/migrations/versions/*.py > /dev/null 2>&1; then
+# The migrations themselves: without one, migrate has nothing to build the schema from. A file,
+# not anything named *.py (review of Gate 5: a folder of that name passed `ls`).
+if [ -d "$repo/migrations/versions" ] \
+  && [ -z "$(find "$repo/migrations/versions" -maxdepth 1 -type f -name '*.py' | head -1)" ]; then
   echo "release: migrations/versions holds no migration" >&2
   missing=1
 fi

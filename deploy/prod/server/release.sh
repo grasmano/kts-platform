@@ -41,6 +41,14 @@ if [ "$command" = unpack ]; then
   trap 'rm -rf "$work"' EXIT INT TERM
   # Owner and modes from root, not from the archive.
   tar -xzf "$archive" -C "$work" --no-same-owner --no-same-permissions
+  # Only files and folders (review of Gate 5): root runs files of the release below, and a link
+  # would take it outside the tree just made. A release from git archive has none.
+  others=$(find "$work" ! -type f ! -type d -print | head -5)
+  if [ -n "$others" ]; then
+    echo "release: $archive holds more than files and folders; first others:" >&2
+    echo "$others" >&2
+    exit 1
+  fi
   chown -R root:root "$work"
   chmod -R go-w "$work"
   chmod 0755 "$work"
