@@ -162,7 +162,7 @@ def test_a_link_or_an_old_folder_stops_before_setup(
     assert STOP in done.stdout and FAILED not in done.stdout, done.stdout + done.stderr
     assert marks(tmp_path) == []
     assert not (base / "platform").is_symlink()
-    assert not (base / "platform" / "t1").exists()
+    assert not (base / "platform" / "t1").is_symlink()  # also a dangling one
 
 
 def test_an_earlier_attempt_in_the_same_shell_counts_for_nothing(

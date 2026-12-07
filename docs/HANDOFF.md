@@ -139,10 +139,13 @@
       и D-73).
       **Владелец 07.12.2026: исправить и проверить на Astra (цикл 7).** Исправлено (D-73, «после
       цикла 6»); запрос — `docs/reviews/2026-12-07-gate5-verify-7-request.md`.
-    - Дальше: CI зелёный → память ≥ 2 ГБ → `-Kind deep -Label gate5-verify-7 -Base 3670fd1
-      -PromptPath .claude/review-prompts/codex-verify-review.md -FocusPath
-      docs/reviews/2026-12-07-gate5-verify-7-request.md`. Если останутся [P1] — к владельцу
-      (D-67). Затем срезы 8 (гейт §15) и 9 (UAT).
+    - ✅ **Цикл 7 (Astra, 07.12.2026, `docs/reviews/2026-12-07-gate5-verify-7.md`, 39 тыс.
+      токенов; CI `917d0a3` зелёный): APPROVED WITH NOTES — проверочное ревью Gate 5 закрыто,
+      открытых [P1] нет.** Два [P3] исправлены сразу (D-73, «цикл 7»). Всего на проверочное
+      ревью Gate 5 ушло 7 циклов на Astra (все — с подтверждения владельца).
+    - Дальше: срез 8 (чек-лист гейта §15, L05 против «модуль L сам не удаляет», у
+      `audit_retention` нет расписания), затем срез 9 (UAT; заметки: видимость поля причины,
+      текущая причина в штампе). Закрытие gate — коммит, тег, HANDOFF, отчёт владельцу.
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`
