@@ -115,8 +115,11 @@ def test_a_copy_is_made_and_sent_without_reading_the_destination(tmp_path: Path)
     ]  # fmt: skip
     assert (copy / "db.dump.age").read_bytes() == b"PGDMP stand-in dump\n"
     sent = (tmp_path / "rclone.log").read_text("utf-8").split()
-    assert sent[:4] == ["copy", "--no-check-dest", "--s3-no-check-bucket", "--s3-no-head"]
-    assert sent[5] == f"offsite:kts/{copy.name}" and len(sent) == 6
+    assert sent[:5] == [
+        "copy", "--no-check-dest", "--s3-no-check-bucket", "--s3-no-head", "--s3-no-head-object",
+    ]  # fmt: skip
+    # The trailing "/": rclone takes the path for a folder without a HEAD on it.
+    assert sent[6] == f"offsite:kts/{copy.name}/" and len(sent) == 7
     assert "stored files 1" in done.stdout
 
 

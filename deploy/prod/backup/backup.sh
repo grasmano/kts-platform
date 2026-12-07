@@ -264,7 +264,10 @@ ls -1d "$root"/2*/ 2>/dev/null | sort | head -n "-$keep" | while read -r old; do
 done
 
 # 7. External storage, write-only credentials: rclone neither lists, nor reads, nor deletes there
-#    (--no-check-dest: no HEAD or listing before the upload; --s3-no-head: none after it).
+#    (--no-check-dest: no HEAD or listing before the upload; --s3-no-head: none after it;
+#    --s3-no-head-object and the trailing "/": no HEAD on the destination path itself, which
+#    rclone makes to tell a file from a folder - a write-only key gets 403 there, and rclone took
+#    the folder for a file: CI 07.12.2026, tools/ci/write_only_s3.sh).
 #    Retention is the storage's own lifecycle rule (runbook, Q-30).
 if [ -n "$remote" ]; then
   if [ "${RCLONE_CONFIG_OFFSITE_TYPE:-}" = sftp ]; then
@@ -273,7 +276,8 @@ if [ -n "$remote" ]; then
     printf '%s\n' "$known_hosts" > "$hosts"
     export RCLONE_CONFIG_OFFSITE_KNOWN_HOSTS_FILE="$hosts"
   fi
-  rclone copy --no-check-dest --s3-no-check-bucket --s3-no-head "$final" "$remote/$stamp"
+  rclone copy --no-check-dest --s3-no-check-bucket --s3-no-head --s3-no-head-object \
+    "$final" "$remote/$stamp/"
   echo "backup: sent $stamp"
 else
   echo "backup: KTS_BACKUP_LOCAL_ONLY=1, the copy stays on this server only" >&2

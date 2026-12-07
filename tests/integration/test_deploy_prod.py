@@ -398,11 +398,12 @@ def test_no_plain_text_of_a_copy_lands_on_a_disk() -> None:
 
 
 def test_rclone_never_reads_the_destination() -> None:
-    """Write-only credentials (Q-30): no listing, no HEAD before or after the upload."""
+    """Write-only credentials (Q-30): no listing, no HEAD before, on or after the upload. The live
+    check is tools/ci/write_only_s3.sh; the arguments rclone gets, tests/unit/test_backup_run.py."""
     script = BACKUP_SH.read_text("utf-8")
     calls = re.findall(r"^\s*rclone [^\n]*", script, re.MULTILINE)
     assert calls == [
-        '  rclone copy --no-check-dest --s3-no-check-bucket --s3-no-head "$final" "$remote/$stamp"'
+        "  rclone copy --no-check-dest --s3-no-check-bucket --s3-no-head --s3-no-head-object \\"
     ]
 
 
