@@ -122,11 +122,14 @@
       (цикл 5).** Исправления — D-73, «после цикла 4» (в выпуске только файлы и каталоги; миграция
       — обычный файл; новый шаг CI `tools/ci/sftp_host_key.sh`); запрос —
       `docs/reviews/2026-12-07-gate5-verify-5-request.md`.
-    - Дальше: CI зелёный (в т. ч. новый шаг «SFTP storage with a host key off its curve» и тесты
-      ссылок на Linux) → память ≥ 2 ГБ → `-Kind deep -Label gate5-verify-5 -Base 67fb16b
-      -PromptPath .claude/review-prompts/codex-verify-review.md -FocusPath
-      docs/reviews/2026-12-07-gate5-verify-5-request.md`. Если останутся [P1] — к владельцу
-      (D-67). Затем срезы 8 (гейт §15) и 9 (UAT).
+    - **Цикл 5 (Astra, 07.12.2026, `docs/reviews/2026-12-07-gate5-verify-5.md`, 59 тыс.
+      токенов; CI `f871900` зелёный):** все 3 находки цикла 4 закрыты. Новая [P1]: первичная
+      установка (runbook §2) запускает `setup.sh` от root до проверки дерева на ссылки
+      (`release.sh unpack` при обновлении это уже делает). Предложенное исправление: в runbook §2
+      после `tar` — `find … ! -type f ! -type d`, и `setup.sh` только при пустом выводе и успехе
+      `find` (через `&&`), плюс тест порядка в `test_deploy_prod.py`.
+    - Дальше: **решение владельца (D-67), владелец спрошен** — исправить и цикл 6 на Astra
+      (`-Base 98edc44`) или иначе. Затем срезы 8 (гейт §15) и 9 (UAT).
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`
