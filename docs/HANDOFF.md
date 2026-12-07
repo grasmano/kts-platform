@@ -131,10 +131,14 @@
       **Владелец 07.12.2026: исправить и проверить на Astra (цикл 6).** Исправлено (D-73, «после
       цикла 5»; тест `tests/unit/test_runbook_install.py`); запрос —
       `docs/reviews/2026-12-07-gate5-verify-6-request.md`.
-    - Дальше: CI зелёный (тесты запуска runbook на Linux) → память ≥ 2 ГБ → `-Kind deep -Label
-      gate5-verify-6 -Base 619c9bd -PromptPath .claude/review-prompts/codex-verify-review.md
-      -FocusPath docs/reviews/2026-12-07-gate5-verify-6-request.md`. Если останутся [P1] — к
-      владельцу (D-67). Затем срезы 8 (гейт §15) и 9 (UAT).
+    - **Цикл 6 (Astra, 07.12.2026, `docs/reviews/2026-12-07-gate5-verify-6.md`, 47 тыс.
+      токенов; CI `14e1b39` зелёный):** [P1] первичной установки частично — если
+      `/opt/kts/platform` уже обычный каталог, `ln -sfn` делает ссылку внутри него и запускается
+      прежний `setup.sh` (исправление: `ln -sfnT` и тест); новая [P2] — одно «СТОП» и для отказа
+      проверки архива, и для сбоя уже начатого `setup.sh` (развести сообщения и указания в runbook
+      и D-73).
+    - Дальше: **решение владельца (D-67), владелец спрошен** — исправить и цикл 7 на Astra
+      (`-Base a973dd4`) или иначе. Затем срезы 8 (гейт §15) и 9 (UAT).
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`
