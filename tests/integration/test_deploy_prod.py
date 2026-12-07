@@ -307,3 +307,65 @@ def test_the_backup_needs_the_external_storage_unless_told_local(config: dict[st
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
     assert 'echo "KTS_BACKUP_LOCAL_ONLY=1"' in ci
     assert "sh tools/ci/backup_drill.sh" in ci
+
+
+BACKUP_SH = ROOT / "deploy" / "prod" / "backup" / "backup.sh"
+
+
+def test_the_dump_the_manifest_and_the_stored_files_share_one_snapshot() -> None:
+    """One read-only transaction exports the snapshot, pg_dump imports it, and the list of stored
+    files and the manifest are read in that transaction before its COMMIT. The live check is the
+    drill (tools/ci/backup_drill.sh, CI job prod-stack)."""
+    script = BACKUP_SH.read_text("utf-8")
+    begin = script.index("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;")
+    assert script.index("pg_export_snapshot()") > begin
+    dump = script.index('pg_dump --format=custom --no-password --snapshot="$snapshot"')
+    files = script.index("FROM logistics_audit.import_file")
+    manifest = script.index("'row_counts'")
+    assert begin < dump < files < manifest < script.index("COMMIT;")
+    # A stored file of the snapshot missing from the archive fails the copy.
+    assert "stored file(s) of the database are not in the uploads archive" in script
+
+
+def test_no_plain_text_of_a_copy_lands_on_a_disk() -> None:
+    script = BACKUP_SH.read_text("utf-8")
+    assert "umask 077" in script
+    # pg_dump and tar stream into age; their own exit status is kept apart from the pipeline's.
+    assert re.search(
+        r'pg_dump [^\n]*; echo "\$\?" > "\$work/dump\.status"; \} \\\n\s*\| age ', script
+    )
+    assert re.search(
+        r'tar [^\n]*-cvf - \. ?; echo "\$\?" > "\$work/tar\.status"; \} \\\n\s*\| age ', script
+    )
+    # Pieces of a run that was cut off are removed before the next one starts.
+    assert 'for old in "$root"/.work-*; do' in script
+
+
+def test_rclone_never_reads_the_destination() -> None:
+    """Write-only credentials (Q-30): no listing, no HEAD before or after the upload."""
+    script = BACKUP_SH.read_text("utf-8")
+    calls = re.findall(r"^\s*rclone [^\n]*", script, re.MULTILINE)
+    assert calls == [
+        '  rclone copy --no-check-dest --s3-no-check-bucket --s3-no-head "$final" "$remote/$stamp"'
+    ]
+
+
+def test_releases_belong_to_root_and_switch_atomically() -> None:
+    release = (SERVER / "release.sh").read_text("utf-8")
+    assert 'if [ "$(id -u)" -ne 0 ]; then' in release
+    assert "a release is never overwritten" in release
+    assert "--no-same-owner --no-same-permissions" in release
+    assert "chown -R root:root" in release and "chmod -R go-w" in release
+    assert 'mv -T "$base/platform.next" "$base/platform"' in release
+    assert "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" in release
+
+
+def test_the_runbook_rolls_back_without_the_migrator() -> None:
+    """A rollback starts the old web and worker only: the old migrator would refuse the newer
+    schema revision (review of Gate 5)."""
+    runbook = (ROOT / "docs" / "RUNBOOK.md").read_text("utf-8")
+    assert "release.sh switch <прежний тег>" in runbook
+    assert "kc up -d --no-deps --wait web worker" in runbook
+    # A restore checks the copy first and streams the decrypted dump, never stores it.
+    assert "restore_drill.py --copy <папка копии> --check-only" in runbook
+    assert "pg_restore -U postgres -d kts --exit-on-error < ~/restore.pipe" in runbook

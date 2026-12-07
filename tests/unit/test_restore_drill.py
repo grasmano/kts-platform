@@ -174,3 +174,20 @@ def test_report_has_no_secret_and_states_the_result() -> None:
     assert "есть ошибки" in text
     assert "| TOTP secrets decrypt (0 ok) | 3 failed |" in text
     assert "| core.app_user | 3 | 3 |  |" in text
+
+
+def test_serve_keeps_the_application_on_the_internal_network() -> None:
+    """--serve publishes only a forwarder that holds no data; the restored application and its
+    database stay on the internal network, with no route out (review of Gate 5)."""
+    source = Path(restore_drill.__file__).read_text("utf-8")
+    assert 'docker("network", "create", "--internal", net)' in source
+    published = [line for line in source.splitlines() if '"-p",' in line]
+    assert len(published) == 1 and "127.0.0.1:" in published[0]
+    forwarder = source[source.rindex("docker(", 0, source.index(published[0])) :]
+    forwarder = forwarder[: forwarder.index("# fmt: skip")]
+    assert '"--network", serve_net' in forwarder and "FORWARDER" in forwarder
+    assert 'docker("network", "connect", net, forward)' in source
+    web = source.index('"--name", web, "--network", net,')
+    assert source.index('docker("network", "create", serve_net)') > web
+    # The forwarder only passes bytes: no files, no environment of the application.
+    assert "open(" not in restore_drill.FORWARDER and "environ" not in restore_drill.FORWARDER

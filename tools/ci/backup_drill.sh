@@ -3,8 +3,9 @@
 #
 #   KTS_ENV_FILE=<platform.env> sh tools/ci/backup_drill.sh <work folder> <release tag>
 #
-# 1. synthetic encrypted records (a TOTP secret, an integration password), then a backup with a
-#    throwaway age key (KTS_BACKUP_LOCAL_ONLY=1 must be in the environment file);
+# 1. synthetic records (an encrypted TOTP secret and integration password, a stored import file),
+#    then a backup with a throwaway age key (KTS_BACKUP_LOCAL_ONLY=1 must be in the environment
+#    file);
 # 2. rotation of both keys as the runbook does it (section 5): new versions first, re-encryption;
 # 3. the copy from before the rotation, restored with the NEW versions only: must be refused;
 # 4. the same copy with the versions of its manifest: must pass, and both decryption checks must
@@ -70,4 +71,5 @@ echo "== 4. the same copy with the versions of its manifest: passes"
   --identity "$work/age-identity.txt" --env-file "$work/before-rotation.env" --release "$release"
 grep -q '| TOTP secrets decrypt (1 ok) | OK |' "$report"
 grep -q '| integration credentials decrypt (1 ok) | OK |' "$report"
+grep -q '| stored files present and intact (1) | OK |' "$report"
 echo "drill: S14 mechanics passed"

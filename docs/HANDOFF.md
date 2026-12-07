@@ -86,14 +86,23 @@
       (`passwd` в RUNBOOK §2, аварийное восстановление — через именованный канал в два
       терминала); находка 14 — тома `exports` нет, выгрузки не хранятся, исправлены
       SECURITY_BASELINE §14 и ARCHITECTURE §11 (D-73).
-    - **Не проверено вживую:** новые `backup.sh`, `restore_drill.py` и `tools/ci/backup_drill.sh`
-      прошли unit-тесты, shellcheck и `sh -n`, но не прогон на staging: памяти было 1,55 ГБ, после
-      освобождения владельцем 07.12.2026 — 1,71 ГБ (< 2), владелец спрошен снова. Прогон: свежие тома `kts_*` (старые staging-тома удалить — данные в них
-      одноразовые), одноразовый `platform.env` с `KTS_BACKUP_LOCAL_ONLY=1` и портами 18080/18443,
-      `kts-compose.sh up -d --build --wait`, затем `sh tools/ci/backup_drill.sh <папка> <тег>`.
-      Тот же сценарий — задание CI `prod-stack` после push.
-    - Дальше: staging → полный прогон → проверочное ревью (Astra, та же модель; D-67 — один
-      цикл, дальше решение владельца).
+    - **Проверено вживую на staging 07.12.2026:** стек здоров, smoke зелёный (порты 5432 и 8000
+      на машине разработчика заняты посторонними процессами, у staging не опубликованы);
+      `backup_drill.sh` успешно, теперь и с синтетическим хранимым файлом импорта (`stored files
+      1`); копия без хранимого файла отказывает. Добавлены статические тесты на исправления без
+      тестов (снимок, поток в age, rclone, `release.sh`, откат, `--serve`). Итоги — в запросе
+      `docs/reviews/2026-12-07-gate5-verify-production-request.md`.
+    - **CI красный с #68 (04.12.2026, срез 2).** До #78, вероятно, — находка 21 (права к папке
+      копий на Linux runner); #79 (исправление) тоже красный, причина не видна: `gh` на машине нет.
+      Владелец спрошен: установить GitHub CLI или прислать журнал красного шага.
+    - Прогон staging (повторить так же): одноразовый `platform.env` в scratchpad с
+      `KTS_BACKUP_LOCAL_ONLY=1` и портами 18080/18443, `kts-compose.sh up -d --build --wait`, затем
+      `sh tools/ci/backup_drill.sh <папка> <тег>` (в Git Bash — `MSYS2_ARG_CONV_EXCL="type=;cp "`);
+      после — `kts-compose.sh --profile backup down -v`.
+    - Дальше: причина красного CI → проверочное ревью (Astra, та же модель; D-67 — один цикл,
+      дальше решение владельца) по запросам
+      `docs/reviews/2026-12-07-gate5-verify-{production,app}-request.md`, `-Base 09c3325`; полный
+      прогон тестов делает сам скрипт ревью.
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`
