@@ -192,6 +192,14 @@ const scenarios = {
     input.value = "1899-01-01";
     input.listeners.change();
     result.pickedEarly = [shown.value, input.value, shown.validity];
+    // A year of five digits from the calendar: shown as it came and refused, not a cleared field.
+    input.value = "10000-01-01";
+    input.listeners.change();
+    result.pickedLate = [shown.value, input.value, shown.validity];
+    // Cleared in the calendar: an empty field, no error.
+    input.value = "";
+    input.listeners.change();
+    result.cleared = [shown.value, input.value, shown.validity];
     button.listeners.click();
     shown.listeners.keydown({ altKey: true, key: "ArrowDown", preventDefault() {} });
     result.pickerOpened = input.picked;

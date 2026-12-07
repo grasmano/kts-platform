@@ -48,30 +48,13 @@ if ! printf '%s' "$user" | grep -Eq '^[a-z][a-z0-9_-]{1,30}$'; then
   echo "setup: unusual user name: $user" >&2
   exit 1
 fi
-# Everything this script, the timers and the runbook's next steps need is checked before anything
-# changes, above all before SSH is closed to root (review of Gate 5): the release folder as the
-# runbook unpacks it. The timers run the scripts through /bin/sh, so no execute bit is needed;
-# each script must parse.
-scripts="deploy/prod/kts-compose.sh deploy/prod/server/report.sh deploy/prod/server/disk-check.sh
-deploy/prod/server/verify.sh deploy/prod/server/scan.sh deploy/prod/server/release.sh
-deploy/prod/backup/backup.sh deploy/prod/initdb/01-roles.sh"
-for needed in $scripts compose.prod.yml Dockerfile deploy/prod/platform.env.example \
-  deploy/prod/backup/Dockerfile deploy/prod/caddy/Dockerfile deploy/prod/caddy/Caddyfile \
-  deploy/prod/postgres/Dockerfile deploy/prod/server/monitor.env.example \
-  deploy/prod/server/systemd/kts-backup.service deploy/prod/server/systemd/kts-backup.timer \
-  deploy/prod/server/systemd/kts-disk.service deploy/prod/server/systemd/kts-disk.timer \
-  deploy/prod/server/systemd/kts-backup-failed.service; do
-  if [ ! -f "$repo/$needed" ]; then
-    echo "setup: $repo/$needed is missing: unpack the whole release (runbook, section 2)" >&2
-    exit 1
-  fi
-done
-for script in $scripts; do
-  if ! sh -n "$repo/$script"; then
-    echo "setup: $repo/$script does not parse: unpack the release again (runbook, section 2)" >&2
-    exit 1
-  fi
-done
+# Everything this script, the timers, the runbook's next steps and the image builds need is
+# checked before anything changes, above all before SSH is closed to root (review of Gate 5): the
+# release folder as the runbook unpacks it.
+if ! sh "$here/release_check.sh" "$repo"; then
+  echo "setup: unpack the whole release again (runbook, section 2); nothing was changed" >&2
+  exit 1
+fi
 # Root runs these files from its timers: they and every folder above them belong to root and
 # nobody else may write there (review of Gate 5).
 real=$(cd "$repo" && pwd -P)

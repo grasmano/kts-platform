@@ -76,6 +76,9 @@ def test_a_date_field_shows_and_sends_its_formats() -> None:
     # The calendar starts at 1900, and a year before it is refused all the same.
     assert result["min"] == "1900-01-01"
     assert result["pickedEarly"] == ["01.01.1899", "", "INVALID"]
+    # A date the field cannot show is refused, not taken for a cleared field (review of Gate 5).
+    assert result["pickedLate"] == ["10000-01-01", "", "INVALID"]
+    assert result["cleared"] == ["", "", ""]
     # The button and Alt+Down open the calendar.
     assert result["pickerOpened"] == 2
 

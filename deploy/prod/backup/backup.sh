@@ -61,16 +61,47 @@ fi
 # "<host> <type> <key>", and the key must be a key of that type (its blob names the type and has
 # the length of one), not any base64 (review of Gate 5).
 known_hosts=${KTS_OFFSITE_KNOWN_HOSTS:-}
+ssh_fields() {  # ssh_fields <base64 blob>: the lengths of its SSH strings, or a failure
+  # A key blob is a run of strings, each a 4-byte big-endian length and that many bytes, with
+  # nothing left over (RFC 4253 §6.6). A length that does not fit fails the whole blob.
+  bytes=$(printf '%s' "$1" | base64 -d 2>/dev/null | od -An -v -tu1) || return 1
+  # shellcheck disable=SC2086  # one argument per byte
+  set -- $bytes
+  [ $# -gt 0 ] || return 1
+  lengths=""
+  while [ $# -gt 0 ]; do
+    [ $# -ge 4 ] || return 1
+    n=$(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 ))
+    shift 4
+    [ "$n" -le $# ] || return 1
+    lengths="$lengths $n"
+    shift "$n"
+  done
+  echo "$lengths"
+}
+ssh_text() {  # ssh_text <base64 blob> <offset> <length>: bytes of the blob as text
+  printf '%s' "$1" | base64 -d 2>/dev/null | head -c $(($2 + $3)) | tail -c "$3"
+}
 host_key_ok() {  # host_key_ok <type> <base64 blob>
-  # Bytes of the blob: a 4-byte length, the type, then the key; the smallest real one is an
-  # ed25519 key of 51 bytes. ecdsa and RSA keys are longer.
-  blob_type=$(printf '%s' "$2" | base64 -d 2>/dev/null | head -c $((4 + ${#1})) | tail -c "${#1}")
-  size=$(printf '%s' "$2" | base64 -d 2>/dev/null | wc -c)
-  [ "$blob_type" = "$1" ] || return 1
+  # The blob of a key of the type named, field by field: its type string first, then the key
+  # material of exactly that type's size (review of Gate 5: a total length alone let a broken
+  # inner length through).
+  fields=$(ssh_fields "$2") || return 1
+  [ "$(ssh_text "$2" 4 "${#1}")" = "$1" ] || return 1
   case $1 in
-    ssh-ed25519) [ "$size" -eq 51 ] ;;
-    ecdsa-sha2-nistp*) [ "$size" -ge 104 ] ;;
-    ssh-rsa) [ "$size" -ge 279 ] ;;
+    ssh-ed25519) [ "$fields" = " 11 32" ] ;;
+    ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521)
+      curve=${1#ecdsa-sha2-}
+      [ "$(ssh_text "$2" 27 8)" = "$curve" ] || return 1
+      case $curve in
+        nistp256) [ "$fields" = " 19 8 65" ] ;;
+        nistp384) [ "$fields" = " 19 8 97" ] ;;
+        nistp521) [ "$fields" = " 19 8 133" ] ;;
+      esac ;;
+    ssh-rsa)
+      # shellcheck disable=SC2086  # the three lengths
+      set -- $fields
+      [ $# -eq 3 ] && [ "$1" -eq 7 ] && [ "$2" -ge 1 ] && [ "$2" -le 8 ] && [ "$3" -ge 257 ] ;;
     *) return 1 ;;
   esac
 }

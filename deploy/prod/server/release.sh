@@ -41,8 +41,10 @@ if [ "$command" = unpack ]; then
   trap 'rm -rf "$work"' EXIT INT TERM
   # Owner and modes from root, not from the archive.
   tar -xzf "$archive" -C "$work" --no-same-owner --no-same-permissions
-  if [ ! -f "$work/deploy/prod/kts-compose.sh" ]; then
-    echo "release: $archive is not a release of the platform (git archive of a tag)" >&2
+  # The release checks itself with its own list: what it needs, it knows (review of Gate 5).
+  if [ ! -f "$work/deploy/prod/server/release_check.sh" ] \
+    || ! sh "$work/deploy/prod/server/release_check.sh" "$work"; then
+    echo "release: $archive is not a whole release of the platform (git archive of a tag)" >&2
     exit 1
   fi
   chown -R root:root "$work"

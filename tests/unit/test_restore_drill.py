@@ -158,6 +158,19 @@ def test_stored_files_are_checked_by_name_and_content() -> None:
     assert restore_drill.stored_file_problems([good], listing) == []
 
 
+def test_the_manifest_counts_the_stored_files_of_the_database() -> None:
+    """Review of Gate 5: a manifest with a wrong count passed every check."""
+    sha = ["a" * 64]
+    assert restore_drill.stored_count_problem({"stored_files": 1}, sha) == ""
+    assert restore_drill.stored_count_problem({"stored_files": 0}, sha) == (
+        "the manifest counts 0, the database 1"
+    )
+    for manifest in ({}, {"stored_files": "1"}, {"stored_files": True}):
+        assert restore_drill.stored_count_problem(manifest, sha) == (
+            "the manifest has no count of stored files"
+        )
+
+
 def test_a_stored_file_counts_only_at_its_own_path() -> None:
     """Review of Gate 5: the right content in another folder passed. The application reads
     logistics_audit/files/<sha256>.xlsx and nothing else."""

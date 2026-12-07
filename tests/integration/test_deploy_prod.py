@@ -292,7 +292,7 @@ def test_setup_checks_the_release_before_it_closes_ssh() -> None:
     """The whole release and root ownership are checked before root loses its SSH login."""
     setup = (SERVER / "setup.sh").read_text("utf-8")
     sshd = setup.index('echo "== sshd"')
-    assert setup.index("deploy/prod/platform.env.example") < sshd
+    assert setup.index('sh "$here/release_check.sh" "$repo"') < sshd
     assert setup.index("must belong to root") < sshd
     # A narrow SSH rule replaces the broad one of an earlier run.
     assert "ufw delete allow 22/tcp" in setup
@@ -323,19 +323,51 @@ def test_timers_run_scripts_through_sh_and_the_backup_timer_waits_for_the_runboo
     assert "sudo systemctl enable --now kts-backup.timer" in runbook
 
 
-def test_setup_checks_every_file_of_the_release_it_relies_on() -> None:
+def test_no_script_runs_another_without_sh() -> None:
+    """Review of Gate 5: disk-check.sh ran report.sh directly, so the disk mark depended on an
+    execute bit after all. Every script of the server calls the others through sh."""
+    direct = []
+    for script in (ROOT / "deploy" / "prod").rglob("*.sh"):
+        for number, line in enumerate(script.read_text("utf-8").splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if re.search(r'(^|[;&|]\s*|\bthen\s+|\belse\s+)"\$[a-z_]+/[^"]*\.sh"', code.strip()):
+                direct.append(f"{script.name}:{number}")
+    assert direct == []
+    disk = (SERVER / "disk-check.sh").read_text("utf-8")
+    assert disk.count('sh "$here/report.sh" DISK') == 2
+
+
+def test_setup_checks_the_whole_release_before_ssh() -> None:
     setup = (SERVER / "setup.sh").read_text("utf-8")
     preflight = setup[: setup.index('echo "== sshd"')]
-    for needed in (
-        "compose.prod.yml",
-        "deploy/prod/backup/Dockerfile",
-        "deploy/prod/backup/backup.sh",
-        "deploy/prod/server/scan.sh",
-        "deploy/prod/server/verify.sh",
-    ):
-        assert needed in preflight
-        assert (ROOT / needed).is_file()
-    assert 'sh -n "$repo/$script"' in preflight
+    assert 'sh "$here/release_check.sh" "$repo"' in preflight
+    release = (SERVER / "release.sh").read_text("utf-8")
+    assert 'sh "$work/deploy/prod/server/release_check.sh" "$work"' in release
+
+
+def test_the_release_check_covers_every_build_input() -> None:
+    """Every source a Dockerfile copies from its build context is in release_check.sh: a release
+    without it would pass the check and stop only at the first build, after SSH has changed."""
+    check = (SERVER / "release_check.sh").read_text("utf-8")
+    lists = dict(re.findall(r'^(\w+)="([^"]*)"', check, re.MULTILINE))
+    files = set(lists["scripts"].split() + lists["build"].split() + lists["other"].split())
+    folders = set(lists["folders"].split())
+    contexts = {
+        ROOT / "Dockerfile": "",
+        ROOT / "deploy/prod/backup/Dockerfile": "deploy/prod/backup/",
+        ROOT / "deploy/prod/caddy/Dockerfile": "deploy/prod/caddy/",
+        ROOT / "deploy/prod/postgres/Dockerfile": "deploy/prod/postgres/",
+    }
+    assert set(contexts) == {ROOT / "Dockerfile", *(ROOT / "deploy/prod").glob("*/Dockerfile")}
+    for dockerfile, context in contexts.items():
+        assert dockerfile.relative_to(ROOT).as_posix() in files
+        for line in dockerfile.read_text("utf-8").splitlines():
+            parts = line.split()
+            if not parts or parts[0] != "COPY" or any(p.startswith("--from") for p in parts):
+                continue
+            for source in [p for p in parts[1:-1] if not p.startswith("--")]:
+                path = context + source.rstrip("/")
+                assert path in files or path in folders, f"{dockerfile.name}: {source}"
 
 
 def test_verify_checks_the_running_containers_and_scan_never_hides_a_failure() -> None:

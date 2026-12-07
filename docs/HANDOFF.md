@@ -107,10 +107,15 @@
       `sh tools/ci/backup_drill.sh <папка> <тег>` и `sh tools/ci/write_only_s3.sh <папка> <тег>`
       (в Git Bash — `MSYS2_ARG_CONV_EXCL="type=;cp "`); после — `kts-compose.sh --profile backup
       down -v`.
-    - Дальше: CI на коммите исправлений зелёный → память ≥ 2 ГБ → цикл 2 на Astra (`-Kind deep
-      -Label gate5-verify-2 -Base 5b898ef -PromptPath .claude/review-prompts/codex-verify-review.md
-      -FocusPath docs/reviews/2026-12-07-gate5-verify-2-request.md`). Остались [P1] — решение
-      владельца.
+    - **Цикл 2 (Astra, 07.12.2026, `docs/reviews/2026-12-07-gate5-verify-2.md`):** порция 2
+      закрыта; в порции 1 частично 4 [P1] и новая [P2]. Новая проверка CI попутно нашла ошибку
+      rclone с ключом «только запись» (HEAD на путь назначения) — исправлено в `9b0ba67`.
+      **Владелец 07.12.2026: исправить и проверить на Astra (цикл 3).** Исправления — D-73,
+      «цикл 3»; запрос — `docs/reviews/2026-12-07-gate5-verify-3-request.md`, `-Base 36a9719`.
+    - Дальше: CI на коммите цикла 3 зелёный → память ≥ 2 ГБ → цикл 3 на Astra (`-Kind deep
+      -Label gate5-verify-3 -Base 36a9719 -PromptPath .claude/review-prompts/codex-verify-review.md
+      -FocusPath docs/reviews/2026-12-07-gate5-verify-3-request.md`). Остались [P1] — решение
+      владельца. Затем срезы 8 (гейт §15) и 9 (UAT).
   - ✅ Срез 6 (документация и пакет передачи; D-73):
     - инструкции `docs/guides/supply-planner-user.md` и `docs/guides/platform-admin.md`;
     - схема данных `docs/DATA_SCHEMA.md` и генерируемый `docs/DATA_SCHEMA_TABLES.md`

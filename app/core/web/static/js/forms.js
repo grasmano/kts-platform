@@ -241,8 +241,10 @@
     });
     // A date from the calendar goes through the same check as a typed one: a browser may still
     // let a year before 1900 through (review of Gate 5).
+    // A value that cannot be shown as DD.MM.YYYY (a year of five digits) stays visible as it came
+    // and is refused, never taken for a field cleared on purpose (review of Gate 5).
     native.addEventListener("change", function () {
-      shown.value = toShown(native.value);
+      shown.value = toShown(native.value) || native.value;
       check();
     });
     button.addEventListener("click", pick);

@@ -222,6 +222,17 @@ def stored_file_problems(expected: Sequence[str], listing: str) -> list[str]:
     return problems
 
 
+def stored_count_problem(manifest: Mapping[str, object], expected: Sequence[str]) -> str:
+    """The manifest's count of stored files is the count of the restored database: the backup
+    reads both from one snapshot (review of Gate 5: a wrong count passed every check)."""
+    counted = manifest.get("stored_files")
+    if not isinstance(counted, int) or isinstance(counted, bool):
+        return "the manifest has no count of stored files"
+    if counted != len(expected):
+        return f"the manifest counts {counted}, the database {len(expected)}"
+    return ""
+
+
 def parse_verify(output: str) -> tuple[int, int] | None:
     """(decrypted, failed) from the last line of verify-mfa-secrets or verify-secrets."""
     for line in reversed(output.strip().splitlines()):
@@ -443,6 +454,8 @@ def run_drill(args: argparse.Namespace) -> Report:
         expected = docker(
             "exec", pg, "psql", "-U", "postgres", "-d", "kts", "-Atc", STORED_FILES_SQL,
         ).split()  # fmt: skip
+        counted = stored_count_problem(manifest, expected)
+        report.record("stored files counted in the manifest", counted)
         try:
             listing = stream(
                 [*decrypt, "/copy/uploads.tar.age"],

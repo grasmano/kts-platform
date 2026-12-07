@@ -99,6 +99,10 @@ drill "$copy_a" "$work/age-identity.txt" "$work/before-rotation.env"
 grep -q '| TOTP secrets decrypt (1 ok) | OK |' "$report"
 grep -q '| integration credentials decrypt (1 ok) | OK |' "$report"
 grep -q '| stored files present and intact (1) | OK |' "$report"
+# The manifest itself counts the one synthetic import (review of Gate 5).
+grep -q '| stored files counted in the manifest | OK |' "$report"
+"$python" -c "import json, sys; assert json.load(open(sys.argv[1]))['stored_files'] == 1" \
+  "$copy_a/manifest.json"
 
 echo "== 6. copy B, made after the rotation, with the new keys only: passes"
 drill "$copy_b" "$work/age-identity-2.txt" "$work/new-only.env"

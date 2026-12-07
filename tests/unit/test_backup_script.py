@@ -3,8 +3,10 @@ review of Gate 5, owner 04.12.2026): rclone without a known_hosts file accepts a
 man in the middle would get the storage password. Runs the script's own checks with sh; without
 sh the tests are skipped, and the skip is visible in the pytest summary."""
 
+import base64
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -16,6 +18,26 @@ RECIPIENT = "age1" + "q" * 58
 # A synthetic ed25519 key in the known_hosts form of a Storage Box (port 23).
 KEY = "[u1.example.test]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
 REFUSED = "KTS_OFFSITE_KNOWN_HOSTS must hold the storage's host key"
+
+
+def ssh_string(data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + data
+
+
+def host_line(*fields: bytes, kind: str = "", tail: bytes = b"") -> str:
+    """A known_hosts line of a synthetic key built field by field (RFC 4253 section 6.6)."""
+    blob = b"".join(ssh_string(field) for field in fields) + tail
+    name = kind or fields[0].decode()
+    return f"[u1.example.test]:23 {name} {base64.b64encode(blob).decode()}"
+
+
+ED25519 = host_line(b"ssh-ed25519", b"\x01" * 32)
+ECDSA = host_line(b"ecdsa-sha2-nistp256", b"nistp256", b"\x04" + b"\x02" * 64)
+RSA = host_line(b"ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xc3" * 256)
+# Review of Gate 5: the inner length says 31, the 32 bytes of the key follow; the total is right.
+BROKEN_LENGTH = host_line(
+    b"ssh-ed25519", kind="ssh-ed25519", tail=struct.pack(">I", 31) + b"\x01" * 32
+)
 
 pytestmark = pytest.mark.skipif(SH is None, reason="sh is not installed")
 
@@ -47,6 +69,12 @@ def run(**env: str) -> subprocess.CompletedProcess[str]:
         # An ed25519 key under another type's name, and one byte short of a key.
         KEY.replace("ssh-ed25519", "ssh-rsa"),
         KEY[:-4] + "AAA=",
+        # Field by field (review of Gate 5): a broken inner length with the right total, a byte
+        # left over, a curve other than the type names, an RSA modulus too short for a key.
+        BROKEN_LENGTH,
+        host_line(b"ssh-ed25519", b"\x01" * 32, tail=b"\x00"),
+        host_line(b"ecdsa-sha2-nistp256", b"nistp384", b"\x04" + b"\x02" * 64),
+        host_line(b"ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xc3" * 64),
     ],
 )
 def test_an_sftp_storage_without_a_pinned_host_key_is_refused(known_hosts: str) -> None:
@@ -66,6 +94,14 @@ def test_an_sftp_storage_without_a_pinned_host_key_is_refused(known_hosts: str) 
             "RCLONE_CONFIG_OFFSITE_TYPE": "sftp",
             "KTS_OFFSITE_KNOWN_HOSTS": KEY,
         },
+        *(
+            {
+                "KTS_BACKUP_REMOTE": "offsite:kts",
+                "RCLONE_CONFIG_OFFSITE_TYPE": "sftp",
+                "KTS_OFFSITE_KNOWN_HOSTS": line,
+            }
+            for line in (ED25519, ECDSA, RSA, f"{ED25519}\n{RSA}")
+        ),
         {"KTS_BACKUP_REMOTE": "offsite:kts", "RCLONE_CONFIG_OFFSITE_TYPE": "s3"},
         {"KTS_BACKUP_REMOTE": ""},
     ],
