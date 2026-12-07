@@ -178,9 +178,13 @@ services:
       - /tmp:size=128m
     # egress: Erply and the exchange rate source; backend: the database.
     networks: [backend, egress]
+    # After web: on a fresh uploads volume Docker copies the image's /srv/kts/data into it, and
+    # two containers starting together race on that copy ("mkdir ... file exists", CI 04.12.2026).
     depends_on:
       migrate:
         condition: service_completed_successfully
+      web:
+        condition: service_healthy
     mem_limit: 768m
     cpus: 1.0
 

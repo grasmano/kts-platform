@@ -50,10 +50,13 @@ kc exec -T web python -m app.cli verify-secrets
 
 copies="$work/copies"
 mkdir -p "$copies"
-# As root inside the container: the copies belong to the backup user (999), the folder to us.
-docker run --rm --user 0:0 --mount type=volume,source=kts_backups,target=/b,readonly \
+# As root inside the container: the copies belong to the backup user (999). They are handed to
+# the user running the drill, who writes the report into the copy's folder (on a Linux runner a
+# folder copied by root stays root's otherwise).
+docker run --rm --user 0:0 -e "OWNER=$(id -u):$(id -g)" \
+  --mount type=volume,source=kts_backups,target=/b,readonly \
   --mount "type=bind,source=$copies,target=/out" --entrypoint sh "kts-backup:$release" \
-  -c 'cp -r /b/2* /out/ && chmod -R a+rX /out'
+  -c 'cp -r /b/2* /out/ && chown -R "$OWNER" /out && chmod -R u+rwX /out'
 copy=$(ls -d "$copies"/2* | head -1)
 
 echo "== 3. the copy from before the rotation, new key versions only: refused"

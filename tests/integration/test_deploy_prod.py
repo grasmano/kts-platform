@@ -309,6 +309,13 @@ def test_the_backup_needs_the_external_storage_unless_told_local(config: dict[st
     assert "sh tools/ci/backup_drill.sh" in ci
 
 
+def test_the_uploads_volume_is_first_filled_by_one_container(config: dict[str, Any]) -> None:
+    """Web and worker starting together on a fresh uploads volume raced on Docker's copy of the
+    image's folder into it (CI 04.12.2026): the worker waits for a healthy web."""
+    worker = services(config)["worker"]
+    assert worker["depends_on"]["web"]["condition"] == "service_healthy"
+
+
 BACKUP_SH = ROOT / "deploy" / "prod" / "backup" / "backup.sh"
 
 
