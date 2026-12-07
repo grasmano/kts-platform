@@ -198,6 +198,9 @@ def test_the_screen_needs_financials_and_the_administrator(
     response = post_form(buyer, PAGE, f"{PAGE}/freight", form)
     assert [r.status_code for r in response.history] == [303]
     assert "3000.5 EUR" in response.text
+    # UAT (Gate 5, slice 9): the form's reason field is empty again after saving; the stamp of
+    # the current version shows the reason it was saved with.
+    assert "Причина: Forwarder offer" in response.text
     holding = post_form(
         buyer,
         PAGE,

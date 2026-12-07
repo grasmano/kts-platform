@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_sp_macros.html" import data_state with context %}
+{% from "_sp_macros.html" import data_state, stamp with context %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings#section-supply_planner"), (t("supply_planner.ui.logistics.title"), none)] %}
@@ -13,7 +13,6 @@
 <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('supply_planner.ui.confirmed_on') }}" title="{{ t('supply_planner.ui.confirmed_on') }}"></div>
 <div class="col-md-3"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div>
 {% endmacro %}
-{% macro stamp(v) %}<span class="muted">— {{ t("supply_planner.ui.origin." ~ v.origin) }}{% if v.confirmed_by %} ({{ v.confirmed_by }}, {{ v.confirmed_on | day }}){% endif %}, {{ v.valid_from | dt }}, {{ v.created_by_login }}</span>{% endmacro %}
 {% macro factory_form(f=None) %}
 <form method="post" action="/supply-planner/admin/factories" class="row g-2 mb-2">
   {{ csrf() }}

@@ -31,7 +31,7 @@
         <td>{{ t("catalog.ui.source." ~ view.warehouse.source_system) }}{% if view.warehouse.source_system == "erply" %} #{{ view.warehouse.external_id }}{% endif %}</td>
         <td>{% if view.role %}{{ t("catalog.ui.role." ~ view.role.role) }}{% else %}<span class="badge text-bg-secondary">{{ t("catalog.ui.no_data") }}</span>{% endif %}</td>
         <td>{% if view.role %}{{ t("catalog.ui.origin." ~ view.role.origin) }}{% if view.role.confirmed_by %} — {{ view.role.confirmed_by }}, {{ view.role.confirmed_on | day }}{% endif %}{% endif %}</td>
-        <td>{% if view.role %}{{ view.role.valid_from | dt }}, {{ view.role.created_by_login }}{% endif %}</td>
+        <td>{% if view.role %}{{ view.role.valid_from | dt }}, {{ view.role.created_by_login }}{% if view.role.reason %} · {{ t("catalog.ui.reason") }}: {{ view.role.reason }}{% endif %}{% endif %}</td>
         <td>
           <form method="post" action="/catalog/warehouses/role" class="row g-1">
             {{ csrf() }}

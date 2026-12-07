@@ -8,7 +8,7 @@
 <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('supply_planner.ui.confirmed_on') }}" title="{{ t('supply_planner.ui.confirmed_on') }}"></div>
 <div class="col-md-3"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div>
 {% endmacro %}
-{% macro stamp(v) %}<span class="muted">— {{ t("supply_planner.ui.origin." ~ v.origin) }}{% if v.confirmed_by %} ({{ v.confirmed_by }}, {{ v.confirmed_on | day }}){% endif %}, {{ v.valid_from | dt }}, {{ v.created_by_login }}</span>{% endmacro %}
+{% macro stamp(v) %}<span class="muted">— {{ t("supply_planner.ui.origin." ~ v.origin) }}{% if v.confirmed_by %} ({{ v.confirmed_by }}, {{ v.confirmed_on | day }}){% endif %}, {{ v.valid_from | dt }}, {{ v.created_by_login }}{% if v.reason %} · {{ t("supply_planner.ui.reason") }}: {{ v.reason }}{% endif %}</span>{% endmacro %}
 {% macro no_data() %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.no_data") }}</span>{% endmacro %}
 {% macro data_state(freshness, calculated_at=none) %}
 <section class="mb-3 small" aria-label="{{ t('supply_planner.ui.freshness.title') }}">
