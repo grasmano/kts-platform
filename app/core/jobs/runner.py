@@ -18,6 +18,7 @@ import hashlib
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Final
 
@@ -117,6 +118,18 @@ def enqueue(
         # The queued twin was claimed between the two statements: queue a fresh one.
         return enqueue(session, job_type, payload, requested_by=requested_by)
     return int(existing)
+
+
+def enqueue_daily(session: Session, job_type: str, now: datetime | None = None) -> int | None:
+    """Queue a job of a daily schedule: when none of its type was queued in the last day, or ever.
+    The queued job id, or None when it is not due (Gate 5, slice 8: the journal retention and
+    the session cleanup)."""
+    last = session.execute(
+        select(func.max(JobRun.queued_at)).where(JobRun.job_type == job_type)
+    ).scalar()
+    if last is not None and (now or utc_now()) - last < timedelta(days=1):
+        return None
+    return enqueue(session, job_type, requested_by="schedule:daily")
 
 
 class Worker:

@@ -7,14 +7,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from sqlalchemy import Engine, func, select, text
+from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
-from app.core.audit import journal
+from app.core.audit import journal, retention
 from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
+from app.core.jobs import JobRun, JobStatus, Worker
 from app.core.types import utc_now
+from app.worker import build_registry
 from tests.integration.conftest import make_person, post_form, sign_in
 
 pytestmark = pytest.mark.db
@@ -90,6 +92,48 @@ def test_purge_removes_only_rows_older_than_retention(app_engine: Engine, engine
     with Session(engine) as db:
         actions = db.scalars(select(AuditLog.action).order_by(AuditLog.id)).all()
     assert actions == ["auth.login", "audit.purged"]
+
+
+def test_the_schedule_queues_a_purge_once_a_day(engine: Engine) -> None:
+    """Gate 5, slice 8: the purge job was registered, but nothing queued it."""
+    with Session(engine) as db:
+        first = retention.tick(db)
+        assert first is not None
+        # Within the day: nothing more, also 23 hours on.
+        assert retention.tick(db) is None
+        assert retention.tick(db, utc_now() + timedelta(hours=23)) is None
+        # A day later (the first run done): the next purge.
+        db.execute(
+            update(JobRun)
+            .where(JobRun.id == first)
+            .values(
+                status=JobStatus.SUCCEEDED.value,
+                queued_at=utc_now() - timedelta(days=1, minutes=1),
+            )
+        )
+        later = retention.tick(db)
+        assert later is not None and later != first
+        assert retention.tick(db) is None
+        jobs = db.scalars(select(JobRun).where(JobRun.job_type == retention.JOB)).all()
+        assert [job.requested_by for job in jobs] == ["schedule:daily"] * 2
+        db.rollback()
+
+
+def test_the_worker_purges_as_the_application_login(app_engine: Engine, engine: Engine) -> None:
+    """The queued purge runs through the worker's registry, with the application's own rights:
+    an old row goes, the purge is journalled with its count."""
+    add_entry(engine, age_days=800)
+    with Session(engine) as db:
+        assert retention.tick(db) is not None
+        db.commit()
+    assert Worker(app_engine, build_registry()).run_once() is True
+    with Session(engine) as db:
+        job = db.scalars(select(JobRun).where(JobRun.job_type == retention.JOB)).one()
+        entries = db.scalars(select(AuditLog).order_by(AuditLog.id)).all()
+    assert job.status == JobStatus.SUCCEEDED.value
+    assert [(entry.action, entry.details.get("count")) for entry in entries] == [
+        ("audit.purged", 1)
+    ]
 
 
 def test_financial_values_never_reach_the_journal(engine: Engine) -> None:

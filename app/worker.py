@@ -1,8 +1,9 @@
 """Worker process: runs queued background jobs (D-07). Run: ``python -m app.worker``.
 
 Composition root for job handlers: modules register their job types here as they are delivered
-(Erply synchronisation in WP4, recalculation in WP6). The Erply schedule is asked about once a
-minute what is due (ERP-07); it queues nothing without credentials and the rights mark (D-59).
+(Erply synchronisation in WP4, recalculation in WP6). The schedules are asked once a minute what is
+due: Erply's (ERP-07; it queues nothing without credentials and the rights mark, D-59), the
+recalculation's, and once a day the journal retention's and the session cleanup's.
 
 The worker survives a database outage: every failure is logged through ``SafeFormatter``
 (without exception text), the loop pauses and retries, and abandoned ``running`` jobs are
@@ -17,11 +18,11 @@ from collections.abc import Callable
 from types import FrameType
 from typing import Final, Protocol
 
-from sqlalchemy import text
-
+from app.core.audit import retention as audit_retention
+from app.core.auth import cleanup as session_cleanup
 from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine, create_session_factory, session_scope
-from app.core.jobs import JobContext, JobRegistry, Worker
+from app.core.jobs import JobRegistry, Worker
 from app.core.logging import configure_logging
 from app.core.security.secret_box import SecretBox
 from app.integrations import erply
@@ -47,16 +48,12 @@ class JobWorker(Protocol):
     def run_once(self) -> bool: ...
 
 
-def purge_audit_log(context: JobContext) -> None:
-    """Journal retention (SECURITY_BASELINE §9): only through the database function, which
-    removes rows older than the retention and journals the purge itself."""
-    context.set_step("purge")
-    context.session.execute(text("SELECT core.purge_audit_log()"))
-
-
 def build_registry(settings: Settings | None = None) -> JobRegistry:
     registry = JobRegistry()
-    registry.register("core.audit_retention", purge_audit_log)
+    # Journal retention, once a day (app/core/audit/retention.py).
+    registry.register(audit_retention.JOB, audit_retention.purge)
+    # Ended sessions and one-time links, once a day (app/core/auth/cleanup.py).
+    registry.register(session_cleanup.JOB, session_cleanup.run)
     # Supply Planner runs after synchronisation, changes and each business day (D-47, D-62).
     registry.register(planning_run.JOB, planning_run.make_handler())
     if settings is not None:
@@ -123,6 +120,10 @@ def main() -> None:
                 erply_schedule.tick(db, settings.environment, key_ids=key_ids)
             with session_scope(factory) as db:
                 planning_run.tick(db)
+            with session_scope(factory) as db:
+                audit_retention.tick(db)
+            with session_scope(factory) as db:
+                session_cleanup.tick(db)
 
         run_loop(
             Worker(engine, build_registry(settings)),
