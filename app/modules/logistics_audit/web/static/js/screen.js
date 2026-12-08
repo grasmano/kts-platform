@@ -438,8 +438,7 @@
     state.tab = tab;
     hide(document.getElementById("check-view"), tab !== "check");
     hide(document.getElementById("history-view"), tab !== "history");
-    hide(document.getElementById("settings-view"), tab !== "settings");
-    ["check", "history", "settings"].forEach(function (name) {
+    ["check", "history"].forEach(function (name) {
       var button = document.getElementById("tab-" + name);
       if (name === tab) {
         button.classList.add("active");
@@ -453,9 +452,6 @@
     if (tab === "history") {
       state.keptView = remembered.history;
       loadAnalyses(remembered.history ? String(remembered.history.analysisId) : null);
-    } else if (tab === "settings") {
-      // The settings screen loads its own data each time it opens (settings.js).
-      if (window.KtsSettings) window.KtsSettings.open();
     } else if (state.checkRunId !== null) {
       var back = remembered.check;
       state.keptView = back && String(back.analysisId) === String(state.checkRunId) ? back : null;
@@ -468,9 +464,6 @@
   });
   document.getElementById("tab-history").addEventListener("click", function () {
     openTab("history");
-  });
-  document.getElementById("tab-settings").addEventListener("click", function () {
-    openTab("settings");
   });
 
   // The list is asked for each time the history opens; only the latest answer may fill it.
@@ -1394,7 +1387,7 @@
       var saved = window.sessionStorage.getItem(KEEP_KEY);
       window.sessionStorage.removeItem(KEEP_KEY);
       var kept = saved ? JSON.parse(saved) : null;
-      return kept && ["check", "history", "settings"].indexOf(kept.tab) !== -1 ? kept : null;
+      return kept && ["check", "history"].indexOf(kept.tab) !== -1 ? kept : null;
     } catch (error) {
       return null;
     }
@@ -1412,7 +1405,7 @@
     openTab(kept.tab);
   }
 
-  // After every script of the page: the settings screen is the last one.
+  // After every script of the page.
   function whenReady(action) {
     if (document.readyState === "loading" && document.addEventListener) {
       document.addEventListener("DOMContentLoaded", action);
@@ -1427,10 +1420,9 @@
       restore(keptScreen);
     });
   } else if (window.location.hash === "#settings") {
-    // The platform settings screen links here (D-63).
-    whenReady(function () {
-      openTab("settings");
-    });
+    // The settings were a tab of this page; they are a page of the platform settings now (owner,
+    // UAT of Gate 5): an old link still leads there.
+    window.location.replace("/logistics-audit/settings");
   }
 
   // The check shows the analysis it has just saved; it waits if the history is open.

@@ -140,11 +140,33 @@ def test_the_page_is_in_the_shell_with_the_module_texts_and_no_inline_script(
     for asset in (
         "/logistics-audit/static/js/screen.js",
         "/logistics-audit/static/js/check.js",
-        "/logistics-audit/static/js/settings.js",
         "/logistics-audit/static/css/logistics-audit.css",
     ):
         assert asset in html
         assert client.get(asset).status_code == 200
+    # The settings are a page of the platform settings (owner, UAT of Gate 5), with its script.
+    assert "/logistics-audit/static/js/settings.js" not in html
+    settings = client.get("/logistics-audit/settings").text
+    assert "/logistics-audit/static/js/settings.js" in settings
+    assert 'data-settings-page="1"' in settings and 'id="settings-view"' in settings
+    assert re.search(r"<script(?![^>]*\bsrc=)", settings) is None
+
+
+def test_the_settings_page_is_in_the_platform_settings_for_operators(
+    people: dict[str, TestClient],
+) -> None:
+    """The operator deletes loaded files there, so the page and the settings section open for
+    the operator; the viewer gets neither (the thresholds stay the administrator's, web/api.py)."""
+    operator = people["operator"]
+    page = operator.get("/logistics-audit/settings")
+    assert page.status_code == 200
+    side = page.text[page.text.index('<nav class="card side-menu"') :]
+    assert 'active" href="/admin/settings/logistics_audit" aria-current="page"' in side
+    section = operator.get("/admin/settings/logistics_audit").text
+    assert 'href="/logistics-audit/settings"' in section
+    viewer = people["viewer"]
+    assert viewer.get("/logistics-audit/settings").status_code == 403
+    assert 'href="/admin/settings"' not in viewer.get("/logistics-audit/").text
 
 
 def test_the_shell_lists_the_module_as_available(client: TestClient) -> None:

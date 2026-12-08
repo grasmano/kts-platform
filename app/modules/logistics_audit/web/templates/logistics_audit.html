@@ -14,7 +14,6 @@
   <nav class="nav nav-underline header__nav" aria-label="{{ t('ui.module.logistics_audit') }}">
         <button type="button" id="tab-check" class="nav-link active" aria-current="page">{{ lt("ui.nav.check") }}</button>
         <button type="button" id="tab-history" class="nav-link">{{ lt("ui.nav.history") }}</button>
-        <button type="button" id="tab-settings" class="nav-link">{{ lt("ui.nav.settings") }}</button>
       </nav>
   </div>
     <div id="layout" class="row g-4">
@@ -41,91 +40,6 @@
           <label for="analysis-select" class="form-label">{{ lt("ui.history.label") }}</label>
           <select id="analysis-select" class="form-select"></select>
           <p id="analysis-empty" class="muted mt-2" hidden>{{ lt("ui.analysis.none") }}</p>
-        </section>
-        <section id="settings-view" class="settings mb-4" hidden>
-          <div id="tol-message" class="mb-3" aria-live="polite"></div>
-          <div class="row g-4">
-            <div class="col-xl-7">
-              <div class="card h-100">
-                <div class="card-body">
-                  <h2 class="h5 card-title">{{ lt("ui.settings.tolerance_title") }}</h2>
-                  <p class="muted">{{ lt("ui.settings.tolerance_note") }}</p>
-                  <p class="settings-example">{{ lt("ui.settings.tolerance_example") }}</p>
-                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
-                    <div>
-                      <label for="tol-percent" class="form-label">{{ lt("ui.settings.percent") }}</label>
-                      <input type="text" inputmode="decimal" id="tol-percent" class="form-control settings-number">
-                    </div>
-                    <div>
-                      <label for="tol-absolute" class="form-label">{{ lt("ui.settings.absolute") }}</label>
-                      <input type="text" inputmode="decimal" id="tol-absolute" class="form-control settings-number">
-                    </div>
-                    <button type="button" id="tol-save" class="btn btn-primary">{{ lt("ui.settings.save") }}</button>
-                  </div>
-                  <p id="tol-error" class="text-danger mb-3" aria-live="polite"></p>
-                  <h3 class="h6">{{ lt("ui.settings.overrides_title") }}</h3>
-                  <div id="overrides"></div>
-                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
-                    <div>
-                      <label for="ovr-charge" class="form-label">{{ lt("ui.settings.col_charge") }}</label>
-                      <select id="ovr-charge" class="form-select"></select>
-                    </div>
-                    <div>
-                      <label for="ovr-percent" class="form-label">{{ lt("ui.settings.percent") }}</label>
-                      <input type="text" inputmode="decimal" id="ovr-percent" class="form-control settings-number">
-                    </div>
-                    <div>
-                      <label for="ovr-absolute" class="form-label">{{ lt("ui.settings.absolute") }}</label>
-                      <input type="text" inputmode="decimal" id="ovr-absolute" class="form-control settings-number">
-                    </div>
-                    <button type="button" id="ovr-add" class="btn btn-outline-secondary">{{ lt("ui.settings.add") }}</button>
-                  </div>
-                  <p id="ovr-error" class="text-danger mb-0" aria-live="polite"></p>
-                </div>
-              </div>
-            </div>
-            <div class="col-xl-5">
-              <div class="card h-100">
-                <div class="card-body">
-                  <h2 class="h5 card-title">{{ lt("ui.settings.weight_title") }}</h2>
-                  <p class="muted">{{ lt("ui.settings.weight_note") }}</p>
-                  <p class="settings-example">{{ lt("ui.settings.weight_example") }}</p>
-                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
-                    <div>
-                      <label for="wt-percent" class="form-label">{{ lt("ui.settings.percent") }}</label>
-                      <input type="text" inputmode="decimal" id="wt-percent" class="form-control settings-number">
-                    </div>
-                    <div>
-                      <label for="wt-kg" class="form-label">{{ lt("ui.settings.kg") }}</label>
-                      <input type="text" inputmode="decimal" id="wt-kg" class="form-control settings-number">
-                    </div>
-                    <button type="button" id="wt-save" class="btn btn-primary">{{ lt("ui.settings.save") }}</button>
-                  </div>
-                  <p id="wt-error" class="text-danger mb-0" aria-live="polite"></p>
-                </div>
-              </div>
-            </div>
-            <div class="col-12">
-              <div class="card">
-                <div class="card-body">
-                  <h2 class="h5 card-title">{{ lt("ui.settings.files_title") }}</h2>
-                  <p class="muted">{{ lt("ui.settings.files_note") }}</p>
-                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
-                    <div>
-                      <label for="rt-days" class="form-label">{{ lt("ui.settings.retention_label") }}</label>
-                      <input type="text" id="rt-days" class="form-control" inputmode="numeric" placeholder="{{ lt('ui.settings.retention_example') }}">
-                    </div>
-                    <button type="button" id="rt-save" class="btn btn-outline-secondary">{{ lt("ui.settings.save") }}</button>
-                  </div>
-                  <p class="muted small mb-1">{{ lt("ui.settings.retention_hint") }}</p>
-                  <p id="rt-error" class="text-danger mb-2" aria-live="polite"></p>
-                  <div id="files-message" aria-live="polite"></div>
-                  <div id="delete-confirm"></div>
-                  <div id="loaded-files"></div>
-                </div>
-              </div>
-            </div>
-          </div>
         </section>
         <p id="result-placeholder" class="result-placeholder muted">{{ lt("ui.result.placeholder") }}</p>
         <div id="screen-alert"></div>
@@ -158,5 +72,4 @@
 {% block scripts %}
   <script src="/logistics-audit/static/js/screen.js"></script>
   <script src="/logistics-audit/static/js/check.js"></script>
-  <script src="/logistics-audit/static/js/settings.js"></script>
 {% endblock %}

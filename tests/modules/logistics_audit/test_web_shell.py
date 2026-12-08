@@ -90,19 +90,18 @@ def test_r051_theme_switch_is_on_the_page_and_remembered(client: TestClient) -> 
 
 def test_r087_page_has_the_places_of_the_analysis_screen(client: TestClient) -> None:
     page = client.get("/logistics-audit/").text
+    # The settings are a page of the platform settings (owner, UAT of Gate 5), not a tab here.
+    assert 'id="tab-settings"' not in page and 'id="settings-view"' not in page
+    settings = client.get("/logistics-audit/settings").text
+    for place in ("settings-view", "tol-percent", "tol-absolute", "tol-save", "overrides"):
+        assert f'id="{place}"' in settings
+    for place in ("ovr-charge", "ovr-add", "rt-days", "loaded-files"):
+        assert f'id="{place}"' in settings
     for place in (
         "screen-alert",
         "tab-check",
         "tab-history",
-        "tab-settings",
         "history-view",
-        "settings-view",
-        "tol-percent",
-        "tol-absolute",
-        "tol-save",
-        "overrides",
-        "ovr-charge",
-        "ovr-add",
         "result",
         "export-link",
         "analysis-select",
@@ -187,8 +186,9 @@ def test_r116_the_check_is_a_column_beside_the_result_and_the_header_stays(
     assert re.search(r'<aside id="check-view"', page)
     layout = page[page.index('id="layout"') :]
     assert layout.index('id="check-view"') < layout.index('id="result"')
-    # The settings are laid out as cards (R117).
-    settings = page[page.index('id="settings-view"') : page.index('id="screen-alert"')]
+    # The settings are laid out as cards (R117), on their own page now.
+    settings = client.get("/logistics-audit/settings").text
+    settings = settings[settings.index('id="settings-view"') :]
     assert settings.count('class="card') >= 2
 
 

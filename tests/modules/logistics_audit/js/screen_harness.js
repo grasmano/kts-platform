@@ -515,14 +515,16 @@ const SCENARIOS = {
     },
     actions: [],
   },
-  // The platform settings screen links to the module page with "#settings" (D-63).
+  // An old link to the settings tab, "#settings" (D-63; the settings are a page of the platform
+  // settings now, owner, UAT of Gate 5).
   hash_settings: {
     open: "none",
     hash: "#settings",
     routes: {},
     actions: [],
   },
-  // The settings, open when the language was switched, open again.
+  // The settings tab, open when the language was switched before the settings left the page:
+  // nothing to open again, the page opens on the check.
   restore_settings: {
     open: "none",
     session: { "kts.keep.screen": JSON.stringify({ tab: "settings", checkRunId: null, check: null,
@@ -720,6 +722,7 @@ async function main() {
     return settle(answer.delay || 0).then(() => response);
   };
   let settingsOpened = 0;
+  const replaced = [];
   // The browser's storage: what a scenario kept before, and what the screen keeps (R120).
   const stored = Object.assign({}, scenario.storage || {});
   // The storage of this tab: what is kept over a change of language (R125).
@@ -735,7 +738,7 @@ async function main() {
       setItem: (key, value) => { stored[key] = String(value); },
     },
     KtsSettings: { open: () => { settingsOpened += 1; } },
-    location: { hash: scenario.hash || "" },
+    location: { hash: scenario.hash || "", replace: (url) => { replaced.push(url); } },
     bootstrap: { Modal: { getOrCreateInstance: () => ({ show: () => { shown += 1; } }) } },
   };
 
@@ -790,6 +793,7 @@ async function main() {
       historyHidden: document.getElementById("history-view").hasAttribute("hidden"),
       settingsHidden: document.getElementById("settings-view").hasAttribute("hidden"),
       settingsOpened,
+      replaced: [...replaced],
       // The tables (R120, R121, R122): the shipments listed, in order; the pagers; the sorted
       // column and its direction; the products in order; how the tables are aligned.
       rowIds: ["shipments", "groups"].flatMap((id) =>

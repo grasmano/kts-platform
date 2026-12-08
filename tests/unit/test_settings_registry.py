@@ -48,7 +48,9 @@ def test_the_core_registers_its_sections_with_their_permissions() -> None:
 def test_the_application_has_the_sections_of_its_modules() -> None:
     sections = settings_store.SECTIONS
     assert sections["logistics_audit"].permission == "logistics_audit.admin"
-    assert sections["logistics_audit"].links[0].path == "/logistics-audit/#settings"
+    # The module's settings page; the operator reaches it too (owner, UAT of Gate 5).
+    assert sections["logistics_audit"].links[0].path == "/logistics-audit/settings"
+    assert sections["logistics_audit"].links[0].permission == "logistics_audit.operate"
     assert sections["supply_planner"].permission == "supply_planner.admin"
     assert {
         "core.settings",
@@ -63,9 +65,9 @@ def test_the_application_has_the_sections_of_its_modules() -> None:
 
 def test_the_settings_link_of_the_audit_module_points_at_its_page() -> None:
     from app.modules.logistics_audit.settings_section import SETTINGS_PATH
-    from app.modules.logistics_audit.web.page import PAGE_PATH
+    from app.modules.logistics_audit.web.page import SETTINGS_PAGE_PATH
 
-    assert SETTINGS_PATH == PAGE_PATH + "#settings"
+    assert SETTINGS_PATH == SETTINGS_PAGE_PATH
 
 
 def test_a_module_adds_its_section_and_settings_without_changing_the_core() -> None:

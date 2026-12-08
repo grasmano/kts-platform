@@ -255,23 +255,20 @@ def test_r125_a_checks_result_comes_back_on_its_tab() -> None:
     )
 
 
-def test_the_settings_tab_opens_from_the_platform_settings_link() -> None:
-    """D-63: the module's section of the platform settings links to "#settings"."""
+def test_an_old_link_to_the_settings_tab_leads_to_the_settings_page() -> None:
+    """D-63 linked "#settings"; the settings are a page of the platform settings now (owner, UAT
+    of Gate 5): the old link is sent on there, nothing opens on this page."""
     start = view(run("hash_settings"), "start")
-    assert (start["settingsHidden"], start["checkHidden"], start["settingsOpened"]) == (
-        False,
-        True,
-        1,
-    )
-    assert view(run("results"), "start")["settingsOpened"] == 0
+    assert start["replaced"] == ["/logistics-audit/settings"]
+    assert start["settingsOpened"] == 0
+    assert view(run("results"), "start")["replaced"] == []
 
 
-def test_r125_the_settings_open_again_and_the_history_is_remembered_too() -> None:
-    result = run("restore_settings")
-    start = view(result, "start")
-    assert (start["settingsHidden"], start["settingsOpened"]) == (False, 1)
-    back = view(result, "click #tab-history")
-    assert (back["selected"], back["activeView"], back["rowIds"]) == ("7", "all", ["11"])
+def test_r125_a_remembered_settings_tab_opens_the_check() -> None:
+    """A screen kept over a language switch while the settings were a tab of this page: there is
+    no such tab any more, so nothing of it is opened again."""
+    start = view(run("restore_settings"), "start")
+    assert (start["checkHidden"], start["settingsOpened"]) == (False, 0)
 
 
 def test_r126_an_analysis_of_the_history_is_there_on_coming_back() -> None:
@@ -552,19 +549,6 @@ def test_r089_the_report_of_the_open_analysis_is_offered_for_download() -> None:
         == "/api/logistics-audit/analyses/5/export"
     )
     assert view(run("fresh"), "start")["exportHref"] is None
-
-
-def test_r083_the_settings_tab_opens_its_part_and_hides_the_result() -> None:
-    result = run("settings")
-    opened = view(result, "click #tab-settings")
-    assert (opened["settingsHidden"], opened["checkHidden"], opened["historyHidden"]) == (
-        False,
-        True,
-        True,
-    )
-    assert (opened["resultHidden"], opened["settingsOpened"]) == (True, 1)
-    back = view(result, "click #tab-check")
-    assert (back["settingsHidden"], back["resultHidden"]) == (True, False)
 
 
 def test_r116_the_empty_result_column_says_where_the_result_will_appear() -> None:

@@ -1,16 +1,18 @@
 """The module's section of the platform settings screen (D-63).
 
-The module's settings (thresholds, exceptions, uploaded files) live on its own page, in the
-settings tab; the platform section links there for whoever administers the module.
+The module's settings (thresholds, exceptions, the loaded files and their retention) are a page
+of the platform's settings (owner, UAT of Gate 5: every setting in the settings, none in the
+module's own screens). The operator reaches it too: the loaded files are deleted there (Operator
+in web/api.py); the thresholds and the retention stay the administrator's (Administrator).
 """
 
 from typing import Final
 
-from app.core.auth.permissions import LOGISTICS_AUDIT_ADMIN
+from app.core.auth.permissions import LOGISTICS_AUDIT_ADMIN, LOGISTICS_AUDIT_OPERATE
 from app.core.settings_store import SettingsLink, SettingsSection, register_section
 
-# The module page with its settings tab open (web/page.py serves the page at PAGE_PATH).
-SETTINGS_PATH: Final = "/logistics-audit/#settings"
+# The module's settings page (web/page.py).
+SETTINGS_PATH: Final = "/logistics-audit/settings"
 
 
 def register() -> None:
@@ -25,7 +27,7 @@ def register() -> None:
                 SettingsLink(
                     SETTINGS_PATH,
                     "logistics_audit.ui.settings.platform_link",
-                    LOGISTICS_AUDIT_ADMIN,
+                    LOGISTICS_AUDIT_OPERATE,
                 ),
             ),
         )

@@ -59,7 +59,7 @@ def test_a_module_administrator_reaches_the_module_section_only(
     page = client.get("/admin/settings")
     assert page.status_code == 200
     assert 'id="section-logistics_audit"' in page.text
-    assert 'href="/logistics-audit/#settings"' in page.text
+    assert 'href="/logistics-audit/settings"' in page.text
     assert 'id="section-platform"' not in page.text
     assert "core.default_language" not in page.text
     assert client.get("/admin/settings/logistics_audit").status_code == 200

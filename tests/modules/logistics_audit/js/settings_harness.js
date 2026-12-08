@@ -77,6 +77,8 @@ function deleted(files, analyses, shipments, orders, left) {
 
 const SCENARIOS = {
   show: { routes: base({}), actions: [] },
+  // The platform's settings page: the script opens the screen itself (owner, UAT of Gate 5).
+  page_opens: { page: true, routes: base({}), actions: [] },
   empty: {
     routes: base({ "GET /api/logistics-audit/settings/tolerances": tolerances([]) }),
     actions: [],
@@ -310,9 +312,11 @@ async function main() {
   };
   const window = {};
 
+  // The settings page of the platform marks its root (owner, UAT of Gate 5): the script opens
+  // the screen itself; without the mark it waits to be opened.
+  if (scenario.page) document.provide("div", "la-root").setAttribute("data-settings-page", "1");
   new Function("document", "window", "fetch", fs.readFileSync(scriptPath, "utf8"))(document, window, fetch);
-  // What the screen script does when the settings tab opens.
-  window.KtsSettings.open();
+  if (!scenario.page) window.KtsSettings.open();
   if (scenario.open === "twice") window.KtsSettings.open();
   await settle();
 

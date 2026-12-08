@@ -276,3 +276,11 @@ def test_r047_every_text_of_the_loaded_files_comes_from_the_catalogue(
     for snapshot in run(scenario, language)["views"]:
         for name in ("files", "confirm", "filesMessage", "rtError"):
             assert "ui." not in snapshot[name], (scenario, snapshot["label"], name)
+
+
+def test_the_settings_page_opens_the_screen_itself() -> None:
+    """On the platform's settings page (owner, UAT of Gate 5) no tab opens the screen: the script
+    asks for its data once, by itself."""
+    result = run("page_opens")
+    asked = [r["url"] for r in result["sent"] if r["method"] == "GET"]
+    assert asked.count("/api/logistics-audit/settings/tolerances") == 1

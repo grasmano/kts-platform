@@ -1,0 +1,103 @@
+{#- Logistics Invoice Audit: its settings as a page of the platform settings (owner, UAT of
+    Gate 5). The same markup and script as the old settings tab; settings.js opens it itself. -#}
+{% extends "base.html" %}
+{% set active = "/admin/settings" %}
+{% set section = "logistics_audit" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.logistics_audit"), "/admin/settings/logistics_audit"), (lt("ui.nav.settings"), none)] %}
+{% block title %}{{ t("ui.module.logistics_audit") }}{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="/logistics-audit/static/css/logistics-audit.css">
+{% endblock %}
+{% block content %}
+<div id="la-root" data-csrf-token="{{ csrf_token }}" data-settings-page="1">
+  <h1 class="content__title">{{ t("ui.module.logistics_audit") }}: {{ lt("ui.nav.settings") }}</h1>
+        <section id="settings-view" class="settings mb-4">
+          <div id="tol-message" class="mb-3" aria-live="polite"></div>
+          <div class="row g-4">
+            <div class="col-xl-7">
+              <div class="card h-100">
+                <div class="card-body">
+                  <h2 class="h5 card-title">{{ lt("ui.settings.tolerance_title") }}</h2>
+                  <p class="muted">{{ lt("ui.settings.tolerance_note") }}</p>
+                  <p class="settings-example">{{ lt("ui.settings.tolerance_example") }}</p>
+                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
+                    <div>
+                      <label for="tol-percent" class="form-label">{{ lt("ui.settings.percent") }}</label>
+                      <input type="text" inputmode="decimal" id="tol-percent" class="form-control settings-number">
+                    </div>
+                    <div>
+                      <label for="tol-absolute" class="form-label">{{ lt("ui.settings.absolute") }}</label>
+                      <input type="text" inputmode="decimal" id="tol-absolute" class="form-control settings-number">
+                    </div>
+                    <button type="button" id="tol-save" class="btn btn-primary">{{ lt("ui.settings.save") }}</button>
+                  </div>
+                  <p id="tol-error" class="text-danger mb-3" aria-live="polite"></p>
+                  <h3 class="h6">{{ lt("ui.settings.overrides_title") }}</h3>
+                  <div id="overrides"></div>
+                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
+                    <div>
+                      <label for="ovr-charge" class="form-label">{{ lt("ui.settings.col_charge") }}</label>
+                      <select id="ovr-charge" class="form-select"></select>
+                    </div>
+                    <div>
+                      <label for="ovr-percent" class="form-label">{{ lt("ui.settings.percent") }}</label>
+                      <input type="text" inputmode="decimal" id="ovr-percent" class="form-control settings-number">
+                    </div>
+                    <div>
+                      <label for="ovr-absolute" class="form-label">{{ lt("ui.settings.absolute") }}</label>
+                      <input type="text" inputmode="decimal" id="ovr-absolute" class="form-control settings-number">
+                    </div>
+                    <button type="button" id="ovr-add" class="btn btn-outline-secondary">{{ lt("ui.settings.add") }}</button>
+                  </div>
+                  <p id="ovr-error" class="text-danger mb-0" aria-live="polite"></p>
+                </div>
+              </div>
+            </div>
+            <div class="col-xl-5">
+              <div class="card h-100">
+                <div class="card-body">
+                  <h2 class="h5 card-title">{{ lt("ui.settings.weight_title") }}</h2>
+                  <p class="muted">{{ lt("ui.settings.weight_note") }}</p>
+                  <p class="settings-example">{{ lt("ui.settings.weight_example") }}</p>
+                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
+                    <div>
+                      <label for="wt-percent" class="form-label">{{ lt("ui.settings.percent") }}</label>
+                      <input type="text" inputmode="decimal" id="wt-percent" class="form-control settings-number">
+                    </div>
+                    <div>
+                      <label for="wt-kg" class="form-label">{{ lt("ui.settings.kg") }}</label>
+                      <input type="text" inputmode="decimal" id="wt-kg" class="form-control settings-number">
+                    </div>
+                    <button type="button" id="wt-save" class="btn btn-primary">{{ lt("ui.settings.save") }}</button>
+                  </div>
+                  <p id="wt-error" class="text-danger mb-0" aria-live="polite"></p>
+                </div>
+              </div>
+            </div>
+            <div class="col-12">
+              <div class="card">
+                <div class="card-body">
+                  <h2 class="h5 card-title">{{ lt("ui.settings.files_title") }}</h2>
+                  <p class="muted">{{ lt("ui.settings.files_note") }}</p>
+                  <div class="d-flex flex-wrap align-items-end gap-3 mb-1">
+                    <div>
+                      <label for="rt-days" class="form-label">{{ lt("ui.settings.retention_label") }}</label>
+                      <input type="text" id="rt-days" class="form-control" inputmode="numeric" placeholder="{{ lt('ui.settings.retention_example') }}">
+                    </div>
+                    <button type="button" id="rt-save" class="btn btn-outline-secondary">{{ lt("ui.settings.save") }}</button>
+                  </div>
+                  <p class="muted small mb-1">{{ lt("ui.settings.retention_hint") }}</p>
+                  <p id="rt-error" class="text-danger mb-2" aria-live="polite"></p>
+                  <div id="files-message" aria-live="polite"></div>
+                  <div id="delete-confirm"></div>
+                  <div id="loaded-files"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+</div>
+{% endblock %}
+{% block scripts %}
+  <script src="/logistics-audit/static/js/settings.js"></script>
+{% endblock %}

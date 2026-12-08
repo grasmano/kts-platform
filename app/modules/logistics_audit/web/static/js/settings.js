@@ -2,7 +2,7 @@
 // without a restart, their exceptions for single invoice lines, the weight thresholds, and the
 // loaded files with their deletion and the retention period (backups are the platform's, WP8). Data comes from the JSON API only (R054); texts for people come from the catalogue
 // through the page's data-ui-text only (R047). Charge and file names come from customer files and are set as
-// text, never as markup. The screen script opens this part (window.KtsSettings.open).
+// text, never as markup. On its own page (the platform settings, owner, UAT of Gate 5) it opens itself.
 (function () {
   "use strict";
 
@@ -510,4 +510,6 @@
   }
 
   window.KtsSettings = { open: open };
+  var root = document.getElementById("la-root");
+  if (root && root.getAttribute("data-settings-page") === "1") open();
 })();
