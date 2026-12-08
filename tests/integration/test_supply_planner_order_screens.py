@@ -424,3 +424,23 @@ def test_the_list_comes_a_page_at_a_time(
     assert first.count('href="/supply-planner/orders/') == 100 and "?page=2" in first
     second = client.get(f"{LIST}?page=2").text
     assert second.count('href="/supply-planner/orders/') == 1
+
+
+def test_an_empty_build_says_why_and_where_to_look(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    """Owner, UAT of Gate 5: "drafts created: 0" said nothing more. Without a recommendation to
+    order the page says so, counts the pairs calculated incompletely and links the data
+    quality screen."""
+    sign_in(client, make_person(engine, app, "buyer", ("supply_planner.editor",)))
+    built = post_form(
+        client,
+        "/supply-planner/orders",
+        "/supply-planner/orders/build",
+        {"reason": "UAT", "submission": secrets.token_urlsafe(16)},
+    )
+    assert built.status_code == 200
+    assert "Создано черновиков: 0" in built.text
+    assert "Рекомендаций к заказу нет" in built.text
+    assert "Посчитать полностью не удалось для 0 пар" in built.text
+    assert 'href="/supply-planner/data-quality"' in built.text

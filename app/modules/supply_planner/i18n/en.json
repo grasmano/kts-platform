@@ -549,6 +549,7 @@
   "ui.order.list": "Purchase orders",
   "ui.order.build": "Build drafts from the recommendations",
   "ui.order.built": "Drafts created: {created}; groups that already had an order: {kept}.",
+  "ui.order.nothing_to_order": "No recommendations to order: no product × warehouse pair of the current calculation has a quantity to order. {incomplete} pairs could not be calculated fully for missing data (MOQ, multiple, lead times, factory, package); the program substitutes nothing. What to fill in —",
   "ui.order.skipped.no_factory": "the product has no factory",
   "ui.order.skipped.no_deadline": "no deadline (route lead time or calendar)",
   "ui.order.skipped.in_draft": "the product is already in a draft for this warehouse",

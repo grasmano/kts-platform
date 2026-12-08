@@ -57,6 +57,11 @@ class Built:
     created: tuple[int, ...]
     kept: tuple[int, ...]  # orders of groups that already had one: not touched
     skipped: tuple[Skipped, ...]
+    # Why nothing may have been built (owner, UAT of Gate 5: "0 drafts" said nothing more):
+    # results of the current calculation with a quantity to order, and those it could not
+    # calculate fully for missing data.
+    recommended: int = 0
+    incomplete: int = 0
 
 
 @dataclass(frozen=True)
@@ -71,11 +76,11 @@ class Deviation:
 
 def recommendations(db: Session) -> list[PlanningResult]:
     """The current results with a quantity to order; a failed calculation recommends nothing."""
-    return [
-        r
-        for r in planning_run.current_results(db)
-        if r.quantity > 0 and "calc_error" not in r.flags
-    ]
+    return _to_order(planning_run.current_results(db))
+
+
+def _to_order(results: Iterable[PlanningResult]) -> list[PlanningResult]:
+    return [r for r in results if r.quantity > 0 and "calc_error" not in r.flags]
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -155,7 +160,10 @@ def build(db: Session, actor: Actor, reason: str) -> Built:
     groups: dict[Group, list[PlanningResult]] = defaultdict(list)
     skipped: list[Skipped] = []
     kept: set[int] = set()
-    for result in recommendations(db):
+    current = planning_run.current_results(db)
+    to_order = _to_order(current)
+    incomplete = sum(1 for r in current if "incomplete" in r.flags)
+    for result in to_order:
         pair = (result.product_id, result.warehouse_id)
         factory = factories.get(result.product_id)
         if factory is None:
@@ -188,7 +196,7 @@ def build(db: Session, actor: Actor, reason: str) -> Built:
         # As many containers as the lines need: an overflow later is answered explicitly.
         state = replace(state, containers=composition.needed(db, factory, state))
         created.append(orders.create(db, actor, factory, warehouse, week, state, reason))
-    return Built(tuple(created), tuple(sorted(kept)), tuple(skipped))
+    return Built(tuple(created), tuple(sorted(kept)), tuple(skipped), len(to_order), incomplete)
 
 
 def deviations(db: Session, order: orders.Order) -> list[Deviation]:
