@@ -4,7 +4,7 @@
 {% set active = "/admin/settings" %}
 {% set section = "supply_planner" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("supply_planner.ui.skus.title"), "/supply-planner/admin/skus"), (product.code or ("#" ~ product.external_id), none)] %}
-{% macro num(name, value, label) %}<div class="col-md-1"><input class="form-control form-control-sm" name="{{ name }}" inputmode="decimal" value="{{ value | plain if value is not none else '' }}" placeholder="{{ label }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
+{% macro num(name, value, label) %}<label class="col-md-1"><span class="form-label d-block">{{ label }}</span><input class="form-control" name="{{ name }}" inputmode="decimal" value="{{ value | plain if value is not none else '' }}" aria-label="{{ label }}" title="{{ label }}"></label>{% endmacro %}
 {% block content %}
 <p><a href="/supply-planner/admin/skus">← {{ t("supply_planner.ui.skus.title") }}</a></p>
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }}</h1>
@@ -12,83 +12,81 @@
 {{ messages(error=error, notice=notice) }}
 {% if row %}<p class="small">{{ stamp(row) }}</p>{% endif %}
 
-<section class="mb-4" aria-labelledby="sku-params">
-  <h2 class="h5" id="sku-params">{{ t("supply_planner.ui.sku.params") }}</h2>
+<section class="card mb-4" aria-labelledby="sku-params">
+  <div class="card-header"><h2 class="card-title" id="sku-params">{{ t("supply_planner.ui.sku.params") }}</h2></div>
+  <div class="card-body">
   <p class="small muted">{{ t("supply_planner.ui.sku.rule", moq=rule.moq | plain if rule.moq is not none else "—", moq_source=t("supply_planner.ui.source." ~ rule.moq_source), multiple=rule.multiple | plain if rule.multiple is not none else "—", multiple_source=t("supply_planner.ui.source." ~ rule.multiple_source)) }}</p>
-  <form method="post" action="/supply-planner/admin/skus/{{ product.id }}" class="row g-2">
+  <form method="post" action="/supply-planner/admin/skus/{{ product.id }}" class="row g-3 align-items-end">
     {{ csrf() }}
-    <div class="col-md-2">
-      <select class="form-select form-select-sm" name="factory_id" aria-label="{{ t('supply_planner.ui.factory') }}">
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.factory') }}</span><select class="form-select" name="factory_id" aria-label="{{ t('supply_planner.ui.factory') }}">
         <option value="0">{{ t("supply_planner.ui.no_data") }}</option>
         {% for f in factories %}<option value="{{ f.factory_id }}"{% if row and row.factory_id == f.factory_id %} selected{% endif %}>{{ f.name }}</option>{% endfor %}
-      </select>
-    </div>
+      </select></label>
     {{ num("moq", row.moq if row else none, t("supply_planner.ui.moq")) }}
     {{ num("order_multiple", row.order_multiple if row else none, t("supply_planner.ui.order_multiple")) }}
     {{ num("pack_volume_m3", row.pack_volume_m3 if row else none, t("supply_planner.ui.pack_volume_m3")) }}
     {{ num("pack_weight_kg", row.pack_weight_kg if row else none, t("supply_planner.ui.pack_weight_kg")) }}
-    <div class="col-md-2">
-      <select class="form-select form-select-sm" name="analog_product_id" aria-label="{{ t('supply_planner.ui.analog') }}">
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.analog') }}</span><select class="form-select" name="analog_product_id" aria-label="{{ t('supply_planner.ui.analog') }}">
         <option value="0">{{ t("supply_planner.ui.no_analog") }}</option>
         {% for p in analogs %}<option value="{{ p.id }}"{% if row and row.analog_product_id == p.id %} selected{% endif %}>{{ p.code or p.external_id }} {{ p.name }}</option>{% endfor %}
-      </select>
-    </div>
+      </select></label>
     {{ num("analog_coefficient", row.analog_coefficient if row else none, t("supply_planner.ui.analog_coefficient")) }}
-    <div class="col-md-1">
-      <select class="form-select form-select-sm" name="lifecycle" aria-label="{{ t('supply_planner.ui.lifecycle') }}">
+    <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.lifecycle') }}</span><select class="form-select" name="lifecycle" aria-label="{{ t('supply_planner.ui.lifecycle') }}">
         {% for l in lifecycles %}<option value="{{ l }}"{% if (row.lifecycle if row else "active") == l %} selected{% endif %}>{{ t("supply_planner.ui.lifecycle." ~ l) }}</option>{% endfor %}
-      </select>
-    </div>
+      </select></label>
     {{ origin_fields(origins, today) }}
-    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
+  </div>
 </section>
 
 {% if financials %}
-<section class="mb-4" aria-labelledby="sku-price">
-  <h2 class="h5" id="sku-price">{{ t("supply_planner.ui.sku.price") }}</h2>
-  <form method="post" action="/supply-planner/admin/skus/{{ product.id }}/price" class="row g-2">
+<section class="card mb-4" aria-labelledby="sku-price">
+  <div class="card-header"><h2 class="card-title" id="sku-price">{{ t("supply_planner.ui.sku.price") }}</h2></div>
+  <div class="card-body">
+  <form method="post" action="/supply-planner/admin/skus/{{ product.id }}/price" class="row g-3 align-items-end">
     {{ csrf() }}
     {{ num("purchase_price", row.purchase_price if row else none, t("supply_planner.ui.purchase_price")) }}
-    <div class="col-md-1"><input class="form-control form-control-sm" name="currency" maxlength="3" value="{{ (row.currency or '') if row else '' }}" placeholder="EUR" aria-label="{{ t('supply_planner.ui.currency') }}"></div>
+    <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.currency') }}</span><input class="form-control" name="currency" maxlength="3" value="{{ (row.currency or '') if row else '' }}" placeholder="EUR" aria-label="{{ t('supply_planner.ui.currency') }}"></label>
     {{ origin_fields(origins, today) }}
-    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
+  </div>
 </section>
 {% endif %}
 
-<section class="mb-4" aria-labelledby="sku-warehouses">
-  <h2 class="h5" id="sku-warehouses">{{ t("supply_planner.ui.sku.warehouses") }}</h2>
+<section class="card mb-4" aria-labelledby="sku-warehouses">
+  <div class="card-header"><h2 class="card-title" id="sku-warehouses">{{ t("supply_planner.ui.sku.warehouses") }}</h2></div>
+  <div class="card-body">
   {% for w in warehouses %}{% set v = in_warehouses.get(w.id) %}
   <div class="border rounded p-2 mb-2">
     <p class="mb-1"><strong>{{ w.name }}</strong> {% if v %}{{ stamp(v) }}{% endif %}
       {% if not v or v.reserve_kind is none %}{{ no_data() }} {{ t("supply_planner.ui.reserve") }}{% endif %}</p>
-    <form method="post" action="/supply-planner/admin/skus/{{ product.id }}/warehouses/{{ w.id }}" class="row g-2">
+    <form method="post" action="/supply-planner/admin/skus/{{ product.id }}/warehouses/{{ w.id }}" class="row g-3 align-items-end">
       {{ csrf() }}
-      <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="sales_start" value="{{ v.sales_start if v and v.sales_start else '' }}" aria-label="{{ t('supply_planner.ui.sales_start') }}" title="{{ t('supply_planner.ui.sales_start') }}"></div>
-      <div class="col-md-1">
-        <select class="form-select form-select-sm" name="reserve_kind" aria-label="{{ t('supply_planner.ui.reserve') }}">
+      <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.sales_start') }}</span><input class="form-control" type="date" name="sales_start" value="{{ v.sales_start if v and v.sales_start else '' }}" aria-label="{{ t('supply_planner.ui.sales_start') }}" title="{{ t('supply_planner.ui.sales_start') }}"></label>
+      <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.reserve') }}</span><select class="form-select" name="reserve_kind" aria-label="{{ t('supply_planner.ui.reserve') }}">
           <option value="">{{ t("supply_planner.ui.no_data") }}</option>
           {% for k in ("units", "weeks") %}<option value="{{ k }}"{% if v and v.reserve_kind == k %} selected{% endif %}>{{ t("supply_planner.ui.reserve." ~ k) }}</option>{% endfor %}
-        </select>
-      </div>
+        </select></label>
       {{ num("reserve_value", v.reserve_value if v else none, t("supply_planner.ui.reserve")) }}
       {{ num("growth_pct", v.growth_pct if v else none, t("supply_planner.ui.growth_pct")) }}
       {{ num("blend_weight", v.blend_weight if v else none, t("supply_planner.ui.blend_weight")) }}
       <div class="col-12 small muted">{{ t("supply_planner.ui.seasonality_intro") }}</div>
       {% for m in months %}{{ num("s" ~ m, v.seasonality[m - 1] if v and v.seasonality else none, t("supply_planner.ui.month." ~ m)) }}{% endfor %}
       {{ origin_fields(origins, today) }}
-      <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+      <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
     </form>
   </div>
   {% else %}
   <p class="muted">{{ t("supply_planner.ui.no_planning_warehouses") }}</p>
   {% endfor %}
+  </div>
 </section>
 
 {% if history %}
 <details><summary>{{ t("supply_planner.ui.history") }}</summary>
-  <table class="table table-sm">
+  <table class="table table-sm table-vcenter">
     <thead><tr><th>{{ t("supply_planner.ui.moq") }}</th><th>{{ t("supply_planner.ui.order_multiple") }}</th><th>{{ t("supply_planner.ui.lifecycle") }}</th><th>{{ t("supply_planner.ui.origin") }}</th><th>{{ t("supply_planner.ui.reason") }}</th><th>{{ t("supply_planner.ui.valid_from") }}</th><th>{{ t("supply_planner.ui.valid_to") }}</th><th>{{ t("supply_planner.ui.author") }}</th></tr></thead>
     <tbody>{% for h in history %}<tr><td>{{ h.moq | plain if h.moq is not none else "—" }}</td><td>{{ h.order_multiple | plain if h.order_multiple is not none else "—" }}</td><td>{{ t("supply_planner.ui.lifecycle." ~ h.lifecycle) }}</td><td>{{ t("supply_planner.ui.origin." ~ h.origin) }}</td><td>{{ h.reason }}</td><td>{{ h.valid_from | dt }}</td><td>{% if h.valid_to %}{{ h.valid_to | dt }}{% endif %}</td><td>{{ h.created_by_login }}</td></tr>{% endfor %}</tbody>
   </table>

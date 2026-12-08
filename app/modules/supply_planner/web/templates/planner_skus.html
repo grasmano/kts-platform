@@ -13,15 +13,16 @@
 {% if result %}
 <p>{{ t("supply_planner.ui.import_counts", rows=result.rows, saved=result.saved, unchanged=result.unchanged) }}</p>
 {% if result.errors %}
-<table class="table table-sm"><thead><tr><th>{{ t("supply_planner.ui.import_row") }}</th><th>{{ t("supply_planner.ui.import_problem") }}</th></tr></thead>
+<table class="table table-sm table-vcenter"><thead><tr><th>{{ t("supply_planner.ui.import_row") }}</th><th>{{ t("supply_planner.ui.import_problem") }}</th></tr></thead>
   <tbody>{% for number, problem in result.errors[:200] %}<tr><td>{{ number }}</td><td>{{ t("supply_planner.ui.import." ~ problem) }}</td></tr>{% endfor %}</tbody></table>
 {% endif %}
 {% endif %}
 
-<section class="mb-4" aria-labelledby="skus-list">
-  <h2 class="h5" id="skus-list">{{ t("supply_planner.ui.skus.list") }}</h2>
+<section class="card mb-4" aria-labelledby="skus-list">
+  <div class="card-header"><h2 class="card-title" id="skus-list">{{ t("supply_planner.ui.skus.list") }}</h2></div>
+  <div class="card-body">
   {% if products %}
-  <table class="table table-sm">
+  <table class="table table-sm table-vcenter">
     <thead><tr><th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.dq.name") }}</th><th>{{ t("supply_planner.ui.factory") }}</th><th>{{ t("supply_planner.ui.moq") }}</th><th>{{ t("supply_planner.ui.order_multiple") }}</th><th>{{ t("supply_planner.ui.pack_volume_m3") }}</th><th>{{ t("supply_planner.ui.lifecycle") }}</th></tr></thead>
     <tbody>
       {% for p in products %}{% set r = params.get(p.id) %}
@@ -40,32 +41,37 @@
   {% else %}
   <p class="muted">{{ t("supply_planner.ui.skus.none") }}</p>
   {% endif %}
+  </div>
 </section>
 
 {% if groups and warehouses %}
-<section class="mb-4" aria-labelledby="skus-group">
-  <h2 class="h5" id="skus-group">{{ t("supply_planner.ui.skus.group") }}</h2>
+<section class="card mb-4" aria-labelledby="skus-group">
+  <div class="card-header"><h2 class="card-title" id="skus-group">{{ t("supply_planner.ui.skus.group") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("supply_planner.ui.skus.group_intro") }}</p>
-  <form method="post" action="/supply-planner/admin/skus/group" class="row g-2">
+  <form method="post" action="/supply-planner/admin/skus/group" class="row g-3 align-items-end">
     {{ csrf() }}
-    <div class="col-md-2"><select class="form-select form-select-sm" name="group_id" aria-label="{{ t('supply_planner.ui.skus.group_name') }}">{% for g in groups %}<option value="{{ g.external_id }}">{{ g.name }}</option>{% endfor %}</select></div>
-    <div class="col-md-2"><select class="form-select form-select-sm" name="warehouse_id" aria-label="{{ t('supply_planner.ui.warehouse') }}">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select></div>
-    <div class="col-md-1"><input class="form-control form-control-sm" name="growth_pct" inputmode="decimal" placeholder="{{ t('supply_planner.ui.growth_pct') }}" aria-label="{{ t('supply_planner.ui.growth_pct') }}"></div>
-    {% for m in months %}<div class="col-md-1"><input class="form-control form-control-sm" name="s{{ m }}" inputmode="decimal" placeholder="{{ t('supply_planner.ui.month.' ~ m) }}" aria-label="{{ t('supply_planner.ui.month.' ~ m) }}"></div>{% endfor %}
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.skus.group_name') }}</span><select class="form-select" name="group_id" aria-label="{{ t('supply_planner.ui.skus.group_name') }}">{% for g in groups %}<option value="{{ g.external_id }}">{{ g.name }}</option>{% endfor %}</select></label>
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.warehouse') }}</span><select class="form-select" name="warehouse_id" aria-label="{{ t('supply_planner.ui.warehouse') }}">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select></label>
+    <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.growth_pct') }}</span><input class="form-control" name="growth_pct" inputmode="decimal" aria-label="{{ t('supply_planner.ui.growth_pct') }}"></label>
+    {% for m in months %}<label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.month.' ~ m) }}</span><input class="form-control" name="s{{ m }}" inputmode="decimal" aria-label="{{ t('supply_planner.ui.month.' ~ m) }}"></label>{% endfor %}
     {{ origin_fields(origins, today) }}
-    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
+  </div>
 </section>
 {% endif %}
 
-<section class="mb-4" aria-labelledby="skus-import">
-  <h2 class="h5" id="skus-import">{{ t("supply_planner.ui.skus.import") }}</h2>
+<section class="card mb-4" aria-labelledby="skus-import">
+  <div class="card-header"><h2 class="card-title" id="skus-import">{{ t("supply_planner.ui.skus.import") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("supply_planner.ui.skus.import_intro") }}</p>
-  <form method="post" action="/supply-planner/admin/skus/import" enctype="multipart/form-data" class="row g-2">
+  <form method="post" action="/supply-planner/admin/skus/import" enctype="multipart/form-data" class="row g-3 align-items-end">
     {{ csrf() }}
-    <div class="col-md-3"><input class="form-control form-control-sm" type="file" name="workbook" accept=".xlsx" required aria-label="{{ t('supply_planner.ui.skus.import') }}"></div>
+    <label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.skus.import') }}</span><input class="form-control" type="file" name="workbook" accept=".xlsx" required aria-label="{{ t('supply_planner.ui.skus.import') }}"></label>
     {{ origin_fields(origins, today) }}
     <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("supply_planner.ui.import_button") }}</button></div>
   </form>
+  </div>
 </section>
 {% endblock %}

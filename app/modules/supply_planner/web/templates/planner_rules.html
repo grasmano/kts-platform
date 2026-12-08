@@ -19,11 +19,11 @@
       <td>{{ t("supply_planner.ui.rule_value." ~ s.value) }}</td>
       <td>{% if s.status == "confirmed" %}<span class="badge text-bg-success">{{ t("supply_planner.ui.rules.confirmed") }}</span>{% elif s.status == "manual" %}<span class="badge text-bg-info">{{ t("supply_planner.ui.rules.manual") }}</span>{% else %}<span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}</span>{% endif %}{% if s.version %}<br>{{ stamp(s.version) }}{% endif %}</td>
       <td>
-        <form method="post" action="/supply-planner/admin/rules/{{ s.definition.code }}" class="row g-1">
+        <form method="post" action="/supply-planner/admin/rules/{{ s.definition.code }}" class="row g-3 align-items-end">
           {{ csrf() }}
-          <div class="col-md-2"><select class="form-select form-select-sm" name="value" aria-label="{{ t('supply_planner.ui.rules.value') }}">{% for v in s.definition.values %}<option value="{{ v }}"{% if v == s.value %} selected{% endif %}>{{ t("supply_planner.ui.rule_value." ~ v) }}</option>{% endfor %}</select></div>
+          <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.rules.value') }}</span><select class="form-select" name="value" aria-label="{{ t('supply_planner.ui.rules.value') }}">{% for v in s.definition.values %}<option value="{{ v }}"{% if v == s.value %} selected{% endif %}>{{ t("supply_planner.ui.rule_value." ~ v) }}</option>{% endfor %}</select></label>
           {{ origin_fields(origins, today) }}
-          <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+          <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
         </form>
       </td>
     </tr>

@@ -4,22 +4,21 @@
 {% set section = "supply_planner" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("catalog.ui.reference.title"), none)] %}
 {% macro origin_fields() %}
-<div class="col-md-2">
-  <select class="form-select form-select-sm" name="origin" aria-label="{{ t('catalog.ui.origin') }}">
+<label class="col-md-2"><span class="form-label d-block">{{ t('catalog.ui.origin') }}</span><select class="form-select" name="origin" aria-label="{{ t('catalog.ui.origin') }}">
     {% for o in origins %}<option value="{{ o }}">{{ t('catalog.ui.origin.' ~ o) }}</option>{% endfor %}
-  </select>
-</div>
-<div class="col-md-2"><input class="form-control form-control-sm" name="confirmed_by" maxlength="128" placeholder="{{ t('catalog.ui.confirmed_by') }}" aria-label="{{ t('catalog.ui.confirmed_by') }}"></div>
-<div class="col-md-1"><input class="form-control form-control-sm" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('catalog.ui.confirmed_on') }}" title="{{ t('catalog.ui.confirmed_on') }}"></div>
-<div class="col-md-3"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('catalog.ui.reason') }}" aria-label="{{ t('catalog.ui.reason') }}"></div>
+  </select></label>
+<label class="col-md-2"><span class="form-label d-block">{{ t('catalog.ui.confirmed_by') }}</span><input class="form-control" name="confirmed_by" maxlength="128" aria-label="{{ t('catalog.ui.confirmed_by') }}"></label>
+<label class="col-md-1"><span class="form-label d-block">{{ t('catalog.ui.confirmed_on') }}</span><input class="form-control" type="date" name="confirmed_on" max="{{ today }}" aria-label="{{ t('catalog.ui.confirmed_on') }}" title="{{ t('catalog.ui.confirmed_on') }}"></label>
+<label class="col-md-3"><span class="form-label d-block">{{ t('catalog.ui.reason') }}</span><input class="form-control" name="reason" minlength="3" maxlength="256" required aria-label="{{ t('catalog.ui.reason') }}"></label>
 {% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ t("catalog.ui.reference.title") }}</h1>
 {{ messages(error=error, notice=notice) }}
 <p class="muted">{{ t("catalog.ui.reference.intro") }}</p>
 
-<section class="mb-5" aria-labelledby="warehouses-title">
-  <h2 class="h4" id="warehouses-title">{{ t("catalog.ui.warehouses") }}</h2>
+<section class="card mb-4" aria-labelledby="warehouses-title">
+  <div class="card-header"><h2 class="card-title" id="warehouses-title">{{ t("catalog.ui.warehouses") }}</h2></div>
+  <div class="card-body">
   <table class="table table-sm align-middle">
     <thead><tr>
       <th>{{ t("catalog.ui.warehouse") }}</th><th>{{ t("catalog.ui.source") }}</th><th>{{ t("catalog.ui.role") }}</th>
@@ -34,16 +33,14 @@
         <td>{% if view.role %}{{ t("catalog.ui.origin." ~ view.role.origin) }}{% if view.role.confirmed_by %} — {{ view.role.confirmed_by }}, {{ view.role.confirmed_on | day }}{% endif %}{% endif %}</td>
         <td>{% if view.role %}{{ view.role.valid_from | dt }}, {{ view.role.created_by_login }}{% if view.role.reason %} · {{ t("catalog.ui.reason") }}: {{ view.role.reason }}{% endif %}{% endif %}</td>
         <td>
-          <form method="post" action="/catalog/warehouses/role" class="row g-1">
+          <form method="post" action="/catalog/warehouses/role" class="row g-3 align-items-end">
             {{ csrf() }}
             <input type="hidden" name="warehouse_id" value="{{ view.warehouse.id }}">
-            <div class="col-md-3">
-              <select class="form-select form-select-sm" name="role" aria-label="{{ t('catalog.ui.role') }}">
+            <label class="col-md-3"><span class="form-label d-block">{{ t('catalog.ui.role') }}</span><select class="form-select" name="role" aria-label="{{ t('catalog.ui.role') }}">
                 {% for r in roles %}<option value="{{ r }}"{% if view.role and view.role.role == r %} selected{% endif %}>{{ t('catalog.ui.role.' ~ r) }}</option>{% endfor %}
-              </select>
-            </div>
+              </select></label>
             {{ origin_fields() }}
-            <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+            <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
           </form>
         </td>
       </tr>
@@ -53,24 +50,26 @@
     </tbody>
   </table>
   <h3 class="h6">{{ t("catalog.ui.add_manual") }}</h3>
-  <form method="post" action="/catalog/warehouses" class="row g-2 mb-3">
+  <form method="post" action="/catalog/warehouses" class="row g-3 align-items-end mb-3">
     {{ csrf() }}
-    <div class="col-md-4"><input class="form-control" name="name" minlength="2" maxlength="256" required placeholder="{{ t('catalog.ui.warehouse_name') }}" aria-label="{{ t('catalog.ui.warehouse_name') }}"></div>
-    <div class="col-md-2"><input class="form-control" name="code" maxlength="64" placeholder="{{ t('catalog.ui.warehouse_code') }}" aria-label="{{ t('catalog.ui.warehouse_code') }}"></div>
+    <label class="col-md-4"><span class="form-label d-block">{{ t('catalog.ui.warehouse_name') }}</span><input class="form-control" name="name" minlength="2" maxlength="256" required aria-label="{{ t('catalog.ui.warehouse_name') }}"></label>
+    <label class="col-md-2"><span class="form-label d-block">{{ t('catalog.ui.warehouse_code') }}</span><input class="form-control" name="code" maxlength="64" aria-label="{{ t('catalog.ui.warehouse_code') }}"></label>
     <div class="col-md-2"><button class="btn btn-outline-primary" type="submit">{{ t("catalog.ui.add") }}</button></div>
   </form>
   {% if role_history %}
   <details><summary>{{ t("catalog.ui.history") }}</summary>
-    <table class="table table-sm">
+    <table class="table table-sm table-vcenter">
       <thead><tr><th>{{ t("catalog.ui.warehouse") }}</th><th>{{ t("catalog.ui.role") }}</th><th>{{ t("catalog.ui.origin") }}</th><th>{{ t("catalog.ui.reason") }}</th><th>{{ t("catalog.ui.valid_from") }}</th><th>{{ t("catalog.ui.valid_to") }}</th><th>{{ t("catalog.ui.author") }}</th></tr></thead>
       <tbody>{% for role, wh in role_history %}<tr><td>{{ wh.name }}</td><td>{{ t("catalog.ui.role." ~ role.role) }}</td><td>{{ t("catalog.ui.origin." ~ role.origin) }}{% if role.confirmed_by %} — {{ role.confirmed_by }}, {{ role.confirmed_on | day }}{% endif %}</td><td>{{ role.reason }}</td><td>{{ role.valid_from | dt }}</td><td>{% if role.valid_to %}{{ role.valid_to | dt }}{% endif %}</td><td>{{ role.created_by_login }}</td></tr>{% endfor %}</tbody>
     </table>
   </details>
   {% endif %}
+  </div>
 </section>
 
-<section class="mb-5" aria-labelledby="doc-types-title">
-  <h2 class="h4" id="doc-types-title">{{ t("catalog.ui.document_types") }}</h2>
+<section class="card mb-4" aria-labelledby="doc-types-title">
+  <div class="card-header"><h2 class="card-title" id="doc-types-title">{{ t("catalog.ui.document_types") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("catalog.ui.document_types.intro") }}</p>
   <table class="table table-sm align-middle">
     <thead><tr>
@@ -89,16 +88,14 @@
           {% if view.doc_type == no_type %}
           <span class="text-danger">{{ t("catalog.ui.type_missing") }}</span>
           {% else %}
-          <form method="post" action="/catalog/document-types/class" class="row g-1">
+          <form method="post" action="/catalog/document-types/class" class="row g-3 align-items-end">
             {{ csrf() }}
             <input type="hidden" name="doc_type" value="{{ view.doc_type }}">
-            <div class="col-md-3">
-              <select class="form-select form-select-sm" name="doc_class" aria-label="{{ t('catalog.ui.doc_class') }}">
+            <label class="col-md-3"><span class="form-label d-block">{{ t('catalog.ui.doc_class') }}</span><select class="form-select" name="doc_class" aria-label="{{ t('catalog.ui.doc_class') }}">
                 {% for c in classes %}<option value="{{ c }}"{% if view.current and view.current.doc_class == c %} selected{% endif %}>{{ t('catalog.ui.class.' ~ c) }}</option>{% endfor %}
-              </select>
-            </div>
+              </select></label>
             {{ origin_fields() }}
-            <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+            <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
           </form>
           {% endif %}
         </td>
@@ -110,11 +107,12 @@
   </table>
   {% if class_history %}
   <details><summary>{{ t("catalog.ui.history") }}</summary>
-    <table class="table table-sm">
+    <table class="table table-sm table-vcenter">
       <thead><tr><th>{{ t("catalog.ui.doc_type") }}</th><th>{{ t("catalog.ui.doc_class") }}</th><th>{{ t("catalog.ui.origin") }}</th><th>{{ t("catalog.ui.reason") }}</th><th>{{ t("catalog.ui.valid_from") }}</th><th>{{ t("catalog.ui.valid_to") }}</th><th>{{ t("catalog.ui.author") }}</th></tr></thead>
       <tbody>{% for row in class_history %}<tr><td><code>{{ row.doc_type }}</code></td><td>{{ t("catalog.ui.class." ~ row.doc_class) }}</td><td>{{ t("catalog.ui.origin." ~ row.origin) }}{% if row.confirmed_by %} — {{ row.confirmed_by }}, {{ row.confirmed_on | day }}{% endif %}</td><td>{{ row.reason }}</td><td>{{ row.valid_from | dt }}</td><td>{% if row.valid_to %}{{ row.valid_to | dt }}{% endif %}</td><td>{{ row.created_by_login }}</td></tr>{% endfor %}</tbody>
     </table>
   </details>
   {% endif %}
+  </div>
 </section>
 {% endblock %}
