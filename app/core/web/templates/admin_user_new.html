@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% set active = "/admin/users" %}
-{% set crumbs = [(t("ui.admin.users"), "/admin/users"), (t("ui.admin.new_user"), none)] %}
+{% set active = "/admin/settings" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.security"), "/admin/settings/security"), (t("ui.admin.users"), "/admin/users"), (t("ui.admin.new_user"), none)] %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.new_user") }}</h1>
 {{ messages(error=error) }}

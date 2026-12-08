@@ -152,3 +152,37 @@ def test_a_section_registered_by_a_module_works_without_core_changes(
         client, "/admin/settings", "/admin/settings/core.default_language", {"value": "en"}
     )
     assert refused.status_code == 403
+
+
+def test_users_journal_and_errors_live_in_the_settings_not_the_main_menu(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    """Owner, UAT of Gate 5: the main menu was overloaded. Users and the journal are links of the
+    security section, the technical errors of the integrations section; their pages mark the
+    settings in the menu and lead back through their section."""
+    sign_in(client, make_person(engine, app, "admin", ("core.admin",)))
+    home = client.get("/").text
+    menu = home[home.index('<nav class="nav nav-underline"') : home.index("</nav>")]
+    assert 'href="/admin/settings"' in menu
+    for page in ("/admin/users", "/admin/audit", "/admin/errors"):
+        assert f'href="{page}"' not in menu
+    for page, section in (
+        ("/admin/users", "security"),
+        ("/admin/audit", "security"),
+        ("/admin/errors", "integrations"),
+    ):
+        text = client.get(page).text
+        menu = text[text.index('<nav class="nav nav-underline"') : text.index("</nav>")]
+        assert 'active" href="/admin/settings" aria-current="page"' in menu
+        assert f'href="/admin/settings/{section}"' in text
+    assert 'href="/admin/users"' in client.get("/admin/settings/security").text
+    assert 'href="/admin/errors"' in client.get("/admin/settings/integrations").text
+
+
+def test_a_journal_reader_alone_reaches_the_journal_through_the_settings(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    sign_in(client, make_person(engine, app, "auditor", ("core.auditor",)))
+    assert 'href="/admin/settings"' in client.get("/").text
+    page = client.get("/admin/settings/security").text
+    assert 'href="/admin/audit"' in page and 'href="/admin/users"' not in page

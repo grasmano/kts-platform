@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% set active = "/admin/users" %}
-{% set crumbs = [(t("ui.admin.users"), none)] %}
+{% set active = "/admin/settings" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.security"), "/admin/settings/security"), (t("ui.admin.users"), none)] %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.users") }}</h1>
 <a class="btn btn-primary mb-3" href="/admin/users/new">{{ t("ui.admin.new_user") }}</a>

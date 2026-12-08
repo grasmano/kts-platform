@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.core import settings_store
 from app.core.auth.deps import PRELOGIN_CSRF_COOKIE, SESSION_COOKIE, AuthContext
-from app.core.auth.permissions import ADMIN_AREA, CORE_AUDIT_LOG, CORE_INTEGRATIONS, CORE_USERS
+from app.core.auth.permissions import ADMIN_AREA
 from app.core.config import Language
 from app.core.errors import request_language
 from app.core.i18n import LANGUAGES, template, translate
@@ -76,13 +76,11 @@ SCRIPT_TEXT_KEYS: Final = (
     "ui.flash.close",
 )
 
-# None: the settings screen, open with the permission of any registered section (D-63).
-ADMIN_LINKS: Final = (
-    (CORE_USERS, "/admin/users", "ui.admin.users"),
-    (CORE_AUDIT_LOG, "/admin/audit", "ui.admin.audit"),
-    (None, "/admin/settings", "ui.admin.settings"),
-    (CORE_INTEGRATIONS, "/admin/errors", "ui.admin.errors"),
-)
+# None: the settings screen, open with the permission of any registered section (D-63). Users,
+# the journal and the technical errors are links of their settings sections, not of the main
+# menu (owner, UAT of Gate 5: the menu was overloaded); every administration permission opens
+# the settings screen, where its section links them.
+ADMIN_LINKS: Final = ((None, "/admin/settings", "ui.admin.settings"),)
 
 
 def admin_links(permissions: frozenset[str]) -> list[tuple[str, str]]:
