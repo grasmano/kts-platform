@@ -29,11 +29,19 @@ def test_each_person_sees_only_the_sections_they_may_act_in(
     page = client.get("/admin/settings").text
     for section in ("platform", "integrations", "security"):
         assert f'id="section-{section}"' in page
+        assert f'href="/admin/settings/{section}"' in page
     # The core administrator has no business permissions, so no module sections.
     assert 'id="section-logistics_audit"' not in page
     assert 'id="section-supply_planner"' not in page
-    assert 'action="/admin/settings/core.default_language"' in page
+    assert 'href="/admin/settings/supply_planner"' not in page
     assert 'href="/admin/users"' in page and 'href="/admin/errors"' in page
+    # Each section is a page of its own (owner, UAT of Gate 5): the forms are there.
+    assert 'action="/admin/settings/core.default_language"' not in page
+    platform = client.get("/admin/settings/platform").text
+    assert 'action="/admin/settings/core.default_language"' in platform
+    assert 'aria-current="page" href="/admin/settings/platform"' in platform
+    assert client.get("/admin/settings/supply_planner").status_code == 403
+    assert client.get("/admin/settings/nothing").status_code == 404
 
 
 def test_a_module_administrator_reaches_the_module_section_only(
@@ -49,6 +57,9 @@ def test_a_module_administrator_reaches_the_module_section_only(
     assert 'href="/logistics-audit/#settings"' in page.text
     assert 'id="section-platform"' not in page.text
     assert "core.default_language" not in page.text
+    assert client.get("/admin/settings/logistics_audit").status_code == 200
+    # Another section's page is refused by the server, not just left out of the menu.
+    assert client.get("/admin/settings/platform").status_code == 403
     # A change of a platform setting is refused by the server, not just hidden.
     refused = client.post(
         "/admin/settings/core.default_language",
@@ -57,7 +68,10 @@ def test_a_module_administrator_reaches_the_module_section_only(
     assert refused.status_code == 403
     with Session(engine) as db:
         assert db.scalars(select(SettingVersion)).all() == []
-    assert [d.details["permission"] for d in denials(engine)] == ["core.settings"]
+    assert [d.details["permission"] for d in denials(engine)] == [
+        "core.settings",
+        "core.settings",
+    ]
 
 
 def test_the_planner_section_links_its_reference_screens(
@@ -67,7 +81,7 @@ def test_the_planner_section_links_its_reference_screens(
     "arrives with the module" is gone with the first link."""
     person = make_person(engine, app, "sp_admin", ("supply_planner.admin",))
     sign_in(client, person)
-    page = client.get("/admin/settings").text
+    page = client.get("/admin/settings/supply_planner").text
     assert 'id="section-supply_planner"' in page
     assert 'href="/catalog/reference"' in page
     assert "Настройки модуля появятся вместе с модулем." not in page
@@ -82,12 +96,13 @@ def test_without_any_section_the_screen_is_refused_and_journalled(
     sign_in(client, person)
     assert 'href="/admin/settings"' not in client.get("/").text
     assert client.get("/admin/settings").status_code == 403
+    assert client.get("/admin/settings/supply_planner").status_code == 403
     token = csrf_from(client.get("/account").text)
     refused = client.post(
         "/admin/settings/core.default_language", data={"value": "en", "csrf_token": token}
     )
     assert refused.status_code == 403
-    assert [d.details["permission"] for d in denials(engine)] == ["settings", "settings"]
+    assert [d.details["permission"] for d in denials(engine)] == ["settings"] * 3
 
 
 def test_a_section_registered_by_a_module_works_without_core_changes(
@@ -124,6 +139,8 @@ def test_a_section_registered_by_a_module_works_without_core_changes(
     page = client.get("/admin/settings").text
     assert 'id="section-demo"' in page and 'href="/demo/factories"' in page
     assert 'id="section-platform"' not in page
+    demo = client.get("/admin/settings/demo").text
+    assert 'action="/admin/settings/demo.weeks"' in demo
     post_form(client, "/admin/settings", "/admin/settings/demo.weeks", {"value": "13"})
     bad = post_form(client, "/admin/settings", "/admin/settings/demo.weeks", {"value": "53"})
     assert bad.status_code == 422

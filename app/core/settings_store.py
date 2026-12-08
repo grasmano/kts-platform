@@ -188,6 +188,13 @@ def visible_sections(db: Session, permissions: frozenset[str]) -> list[SectionVi
     return shown
 
 
+def section_permission(section: SettingsSection) -> str:
+    """The permission a refusal of the section's page names: its own, else its first link's."""
+    if section.permission:
+        return section.permission
+    return section.links[0].permission if section.links else "settings"
+
+
 def validate(item: SettingDefinition, raw: str) -> Any:
     value = raw.strip()
     if item.choices and value not in item.choices:

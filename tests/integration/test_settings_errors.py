@@ -33,7 +33,7 @@ def test_setting_change_creates_a_version_and_keeps_the_old_value(
     assert [v.value for v in versions] == ["en", "ru"]
     assert all(v.created_by_login == "admin" for v in versions)
     assert [c.details["before"] for c in changes] == ["ru", "en"]
-    page = client.get("/admin/settings").text
+    page = client.get("/admin/settings/platform").text
     assert "team works in English" in page
 
 

@@ -2,7 +2,7 @@
 {% from "_sp_macros.html" import data_state, stamp with context %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
-{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings#section-supply_planner"), (t("supply_planner.ui.logistics.title"), none)] %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("supply_planner.ui.logistics.title"), none)] %}
 {% macro origin_fields() %}
 <div class="col-md-2">
   <select class="form-select form-select-sm" name="origin" aria-label="{{ t('supply_planner.ui.origin') }}">

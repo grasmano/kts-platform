@@ -51,7 +51,7 @@ def navigation(auth: AuthContext) -> list[tuple[str, str]]:
         links.append(("/supply-planner/plans", "supply_planner.ui.nav.plans"))
     if auth.has(SUPPLY_PLANNER_ADMIN):
         links.append(("/supply-planner/admin/rules", "supply_planner.ui.nav.rules"))
-        links.append(("/admin/settings#section-supply_planner", "supply_planner.ui.nav.settings"))
+        links.append(("/admin/settings/supply_planner", "supply_planner.ui.nav.settings"))
     return links
 
 

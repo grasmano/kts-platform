@@ -206,7 +206,7 @@ def test_the_page_shows_where_it_is(admin: TestClient) -> None:
     nav = page[page.index('<ol class="breadcrumb">') : page.index("</ol>")]
     assert '<a href="/">Главная</a>' in nav
     assert '<a href="/admin/settings">Настройки</a>' in nav
-    assert '<a href="/admin/settings#section-supply_planner">Планирование закупок</a>' in nav
+    assert '<a href="/admin/settings/supply_planner">Планирование закупок</a>' in nav
     assert 'aria-current="page">' in nav and nav.count("<a ") == 3
 
 

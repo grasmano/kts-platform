@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
-{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings#section-supply_planner"), (t("catalog.ui.reference.title"), none)] %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("catalog.ui.reference.title"), none)] %}
 {% macro origin_fields() %}
 <div class="col-md-2">
   <select class="form-select form-select-sm" name="origin" aria-label="{{ t('catalog.ui.origin') }}">

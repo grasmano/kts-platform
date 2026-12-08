@@ -526,17 +526,47 @@ def audit_export(
 
 
 def settings_view(
-    request: Request, db: Any, auth: AuthContext, status_code: int = 200, error: str | None = None
+    request: Request,
+    db: Any,
+    auth: AuthContext,
+    section_key: str | None = None,
+    status_code: int = 200,
+    error: str | None = None,
 ) -> Response:
+    """The overview of the sections the person may act in, or one section on its own page
+    (owner, UAT of Gate 5: a page per section, so a section can be shown or not by its rights)."""
     sections = settings_store.visible_sections(db, auth.permissions)
+    if section_key is None:
+        return pages.render(request, "admin_settings.html", sections=sections, current=None)
+    section = settings_store.SECTIONS.get(section_key)
+    if section is None:
+        return not_found(request)
+    current = next((view for view in sections if view.section.key == section_key), None)
+    if current is None:
+        raise Forbidden(settings_store.section_permission(section), auth.actor(request))
     return pages.render(
-        request, "admin_settings.html", status_code=status_code, sections=sections, error=error
+        request,
+        "admin_settings.html",
+        status_code=status_code,
+        sections=sections,
+        current=current,
+        error=error,
     )
 
 
 @router.get("/settings")
 def settings_page(request: Request, db: DB, auth: SettingsArea) -> Response:
     return settings_view(request, db, auth)
+
+
+@router.get("/settings/{section}")
+def settings_section_page(
+    request: Request,
+    db: DB,
+    auth: SettingsArea,
+    section: Annotated[str, Path(max_length=64, pattern=r"^[a-z_]+$")],
+) -> Response:
+    return settings_view(request, db, auth, section)
 
 
 @router.post("/settings/{key}")
@@ -557,13 +587,13 @@ def settings_change(
     try:
         changed = change(db, auth.actor(request), key, data.value, data.comment)
     except InvalidSettingValue:
-        return settings_view(request, db, auth, 422, "ui.settings.invalid")
+        return settings_view(request, db, auth, item.section, 422, "ui.settings.invalid")
     if changed:
         db.commit()
         provider = getattr(request.app.state, "default_language_provider", None)
         if provider is not None and hasattr(provider, "invalidate"):
             provider.invalidate()
-    return pages.redirect("/admin/settings")
+    return pages.redirect(f"/admin/settings/{item.section}")
 
 
 # --- errors

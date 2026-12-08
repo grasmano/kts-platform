@@ -2,7 +2,7 @@
 {% from "_forms.html" import csrf, messages with context %}
 {% from "_sp_macros.html" import data_state, origin_fields, stamp, no_data with context %}
 {% set active = "/admin/settings" %}
-{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings#section-supply_planner"), (t("supply_planner.ui.skus.title"), "/supply-planner/admin/skus"), (product.code or ("#" ~ product.external_id), none)] %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("supply_planner.ui.skus.title"), "/supply-planner/admin/skus"), (product.code or ("#" ~ product.external_id), none)] %}
 {% macro num(name, value, label) %}<div class="col-md-1"><input class="form-control form-control-sm" name="{{ name }}" inputmode="decimal" value="{{ value | plain if value is not none else '' }}" placeholder="{{ label }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
 {% block content %}
 <p><a href="/supply-planner/admin/skus">← {{ t("supply_planner.ui.skus.title") }}</a></p>
