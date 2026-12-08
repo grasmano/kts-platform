@@ -96,14 +96,6 @@ def register() -> None:
                     "catalog.ui.settings.reference_link",
                     SUPPLY_PLANNER_ADMIN,
                 ),
-                # Linked for the administrator only: a link's permission opens the settings
-                # screen (D-63), which a viewer must not reach. Viewers reach the screen from
-                # the module's navigation (web/planning.py).
-                SettingsLink(
-                    DATA_QUALITY_PATH,
-                    "supply_planner.ui.settings.data_quality_link",
-                    SUPPLY_PLANNER_ADMIN,
-                ),
             ),
         )
     )

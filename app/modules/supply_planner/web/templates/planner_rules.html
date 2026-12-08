@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
-{% set active = "/supply-planner/" %}
-{% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.rules.title"), none)] %}
+{% set active = "/admin/settings" %}
+{% set section = "supply_planner" %}
+{% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("supply_planner.ui.rules.title"), none)] %}
 {% block content %}
-<p><a href="/supply-planner/">← {{ t("supply_planner.ui.table.title") }}</a></p>
 <h1 class="content__title">{{ t("supply_planner.ui.rules.title") }}</h1>
 {{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}

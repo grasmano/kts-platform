@@ -462,3 +462,27 @@ def test_the_module_screens_are_its_side_menu(
     assert 'active" href="/supply-planner/orders" aria-current="page"' in side
     assert 'active" href="/supply-planner/" aria-current' not in side
     assert "/supply-planner/admin/rules" not in side  # the module administrator's only
+
+
+def side_menu_of(page: str) -> str:
+    side = page[page.index('<nav class="card side-menu"') :]
+    return side[: side.index("</nav>")]
+
+
+def test_working_screens_in_the_module_settings_in_the_settings(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    """Owner, UAT of Gate 5: the data quality screen showed the settings' side menu; the
+    module's settings are in the settings only, its working screens in the module only."""
+    sign_in(
+        client,
+        make_person(engine, app, "sp_admin", ("supply_planner.admin", "supply_planner.editor")),
+    )
+    quality = side_menu_of(client.get("/supply-planner/data-quality").text)
+    assert 'active" href="/supply-planner/data-quality" aria-current="page"' in quality
+    assert "/admin/settings" not in quality and "/supply-planner/admin/rules" not in quality
+    rules = side_menu_of(client.get("/supply-planner/admin/rules").text)
+    assert 'active" href="/admin/settings/supply_planner" aria-current="page"' in rules
+    section = client.get("/admin/settings/supply_planner").text
+    assert 'href="/supply-planner/admin/rules"' in section
+    assert 'href="/supply-planner/data-quality"' not in section

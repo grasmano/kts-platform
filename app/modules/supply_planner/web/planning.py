@@ -20,7 +20,6 @@ from app.catalog import read as catalog_read
 from app.core.audit import journal
 from app.core.auth.deps import DB, AuthContext, Write, require
 from app.core.auth.permissions import (
-    SUPPLY_PLANNER_ADMIN,
     SUPPLY_PLANNER_EDIT,
     SUPPLY_PLANNER_FINANCIALS,
     SUPPLY_PLANNER_VIEW,
@@ -48,15 +47,14 @@ def navigation(auth: AuthContext) -> list[tuple[str, str]]:
 
 
 def side_menu(permissions: frozenset[str]) -> list[tuple[str, str]]:
-    """The module's screens these permissions open, for the side menu of its pages."""
+    """The module's working screens these permissions open, for the side menu of its pages.
+    Its settings, the business rules among them, are in the settings only (owner, UAT of
+    Gate 5)."""
     links = [(TABLE_PATH, "supply_planner.ui.nav.table")]
     links.append((DATA_QUALITY_PATH, "supply_planner.ui.nav.data_quality"))
     links.append(("/supply-planner/orders", "supply_planner.ui.nav.orders"))
     if SUPPLY_PLANNER_EDIT in permissions:
         links.append(("/supply-planner/plans", "supply_planner.ui.nav.plans"))
-    if SUPPLY_PLANNER_ADMIN in permissions:
-        links.append(("/supply-planner/admin/rules", "supply_planner.ui.nav.rules"))
-        links.append(("/admin/settings/supply_planner", "supply_planner.ui.nav.settings"))
     return links
 
 
