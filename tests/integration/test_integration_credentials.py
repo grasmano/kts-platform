@@ -123,7 +123,7 @@ def test_credentials_are_checked_saved_encrypted_and_never_shown(
 ) -> None:
     caplog.set_level(logging.DEBUG)
     person = admin(engine, app, client)
-    assert 'href="/admin/integrations/demo"' in client.get("/admin/settings").text
+    assert 'href="/admin/integrations/demo"' in client.get("/admin/settings/integrations").text
     saved = submit(client, person, FIRST)
     assert saved.status_code == 200, saved.text
     assert [c.password for c in checker.tried] == [FIRST]
@@ -319,7 +319,7 @@ def test_the_integration_pages_need_core_integrations(
     with Session(engine) as db:
         denied = db.scalars(select(AuditLog).where(AuditLog.action == "auth.access_denied")).all()
     assert {d.details["permission"] for d in denied} == {"core.integrations"}
-    assert 'href="/admin/integrations/demo"' not in client.get("/admin/settings").text
+    assert 'href="/admin/integrations/demo"' not in client.get("/admin/settings/integrations").text
 
 
 def test_an_unknown_integration_is_not_found(
@@ -333,7 +333,7 @@ def test_erply_is_registered_with_its_page_and_labels(
     engine: Engine, app: FastAPI, client: TestClient
 ) -> None:
     admin(engine, app, client)
-    assert 'href="/admin/integrations/erply"' in client.get("/admin/settings").text
+    assert 'href="/admin/integrations/erply"' in client.get("/admin/settings/integrations").text
     page = client.get("/admin/integrations/erply").text
     assert "Номер аккаунта Erply (clientCode)" in page
     assert "Реквизиты не заданы" in page

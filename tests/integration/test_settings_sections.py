@@ -26,20 +26,21 @@ def test_each_person_sees_only_the_sections_they_may_act_in(
 ) -> None:
     admin = make_person(engine, app, "admin", ("core.admin",))
     sign_in(client, admin)
-    page = client.get("/admin/settings").text
+    # The settings screen opens the first section the person may act in (owner, UAT of Gate 5:
+    # an overview was a needless step); the others are tabs.
+    opened = client.get("/admin/settings", follow_redirects=False)
+    assert opened.status_code == 303 and opened.headers["location"] == "/admin/settings/platform"
+    page = client.get("/admin/settings/platform").text
     for section in ("platform", "integrations", "security"):
-        assert f'id="section-{section}"' in page
         assert f'href="/admin/settings/{section}"' in page
     # The core administrator has no business permissions, so no module sections.
-    assert 'id="section-logistics_audit"' not in page
-    assert 'id="section-supply_planner"' not in page
     assert 'href="/admin/settings/supply_planner"' not in page
-    assert 'href="/admin/users"' in page and 'href="/admin/errors"' in page
-    # Each section is a page of its own (owner, UAT of Gate 5): the forms are there.
-    assert 'action="/admin/settings/core.default_language"' not in page
-    platform = client.get("/admin/settings/platform").text
-    assert 'action="/admin/settings/core.default_language"' in platform
-    assert 'aria-current="page" href="/admin/settings/platform"' in platform
+    assert 'href="/admin/settings/logistics_audit"' not in page
+    assert 'action="/admin/settings/core.default_language"' in page
+    assert 'aria-current="page" href="/admin/settings/platform"' in page
+    security = client.get("/admin/settings/security").text
+    assert 'href="/admin/users"' in security and 'href="/admin/audit"' in security
+    assert 'href="/admin/errors"' in client.get("/admin/settings/integrations").text
     assert client.get("/admin/settings/supply_planner").status_code == 403
     assert client.get("/admin/settings/nothing").status_code == 404
 
@@ -136,7 +137,7 @@ def test_a_section_registered_by_a_module_works_without_core_changes(
     )
     person = make_person(engine, app, "editor", ("supply_planner.editor",))
     sign_in(client, person)
-    page = client.get("/admin/settings").text
+    page = client.get("/admin/settings/demo").text
     assert 'id="section-demo"' in page and 'href="/demo/factories"' in page
     assert 'id="section-platform"' not in page
     demo = client.get("/admin/settings/demo").text

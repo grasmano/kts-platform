@@ -1,35 +1,15 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
-{% if current %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t(current.section.title_key), none)] %}
-{% else %}
-{% set crumbs = [(t("ui.admin.settings"), none)] %}
-{% endif %}
 {% block content %}
-<h1 class="content__title">{{ t(current.section.title_key) if current else t("ui.admin.settings") }}</h1>
+<h1 class="content__title">{{ t("ui.admin.settings") }}</h1>
 {{ messages(error=error) }}
-{% if sections | length > 1 or current %}
+{% if sections | length > 1 %}
 <nav class="nav nav-pills mb-4" aria-label="{{ t('ui.settings.sections') }}">
-  {% for view in sections %}{% set here = current and view.section.key == current.section.key %}<a class="nav-link{{ ' active' if here }}"{% if here %} aria-current="page"{% endif %} href="/admin/settings/{{ view.section.key }}">{{ t(view.section.title_key) }}</a>{% endfor %}
+  {% for view in sections %}{% set here = view.section.key == current.section.key %}<a class="nav-link{{ ' active' if here }}"{% if here %} aria-current="page"{% endif %} href="/admin/settings/{{ view.section.key }}">{{ t(view.section.title_key) }}</a>{% endfor %}
 </nav>
 {% endif %}
-{% if not current %}
-{# The overview: each section the person may act in, with what is inside, linked to its page. #}
-{% for view in sections %}
-<section class="mb-4" id="section-{{ view.section.key }}" aria-labelledby="section-{{ view.section.key }}-title">
-  <h2 class="h5" id="section-{{ view.section.key }}-title"><a href="/admin/settings/{{ view.section.key }}">{{ t(view.section.title_key) }}</a></h2>
-  {% if view.links or view.items %}
-  <ul class="list-unstyled mb-0">
-    {% for link in view.links %}<li><a href="{{ link.path }}">{{ t(link.title_key) }}</a></li>{% endfor %}
-    {% for item, value, versions in view.items %}<li><a href="/admin/settings/{{ view.section.key }}#setting-{{ item.key }}">{{ t(item.title_key) }}</a>: <span class="muted">{{ value }}</span></li>{% endfor %}
-  </ul>
-  {% else %}
-  <p class="muted mb-0">{{ t(view.section.note_key or "ui.settings.section_empty") }}</p>
-  {% endif %}
-</section>
-{% endfor %}
-{% else %}
 {% set view = current %}
 <section id="section-{{ view.section.key }}">
   {% if view.links %}
@@ -64,5 +44,4 @@
   <p class="muted">{{ t(view.section.note_key or "ui.settings.section_empty") }}</p>
   {% endif %}
 </section>
-{% endif %}
 {% endblock %}

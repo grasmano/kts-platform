@@ -175,7 +175,7 @@ def test_the_integration_page_shows_state_and_runs_a_data_set_now(
         "admin",
     )
     assert entry.details["dataset"] == "stock"
-    settings_page = client.get("/admin/settings").text
+    settings_page = client.get("/admin/settings/integrations").text
     assert "integrations.erply.stock_minutes" in settings_page
 
 

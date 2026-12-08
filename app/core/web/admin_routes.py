@@ -533,11 +533,15 @@ def settings_view(
     status_code: int = 200,
     error: str | None = None,
 ) -> Response:
-    """The overview of the sections the person may act in, or one section on its own page
-    (owner, UAT of Gate 5: a page per section, so a section can be shown or not by its rights)."""
+    """One section of the settings on its own page, with the other sections the person may act
+    in as tabs (owner, UAT of Gate 5: a page per section, so a section can be shown or not by its
+    rights). The settings screen itself opens the first of them: an overview was a needless
+    step."""
     sections = settings_store.visible_sections(db, auth.permissions)
     if section_key is None:
-        return pages.render(request, "admin_settings.html", sections=sections, current=None)
+        if not sections:
+            raise Forbidden("settings", auth.actor(request))
+        return pages.redirect(f"/admin/settings/{sections[0].section.key}")
     section = settings_store.SECTIONS.get(section_key)
     if section is None:
         return not_found(request)
