@@ -4,17 +4,18 @@
 {% block content %}
 <h1 class="content__title">{{ t("ui.account.title") }}</h1>
 {{ messages(notice=notice) }}
-<section class="mb-4">
+<section class="card mb-4"><div class="card-body">
   <p><strong>{{ auth.display_name }}</strong> · {{ auth.login }}</p>
   <p class="muted">
     {% if previous_at %}{{ t("ui.auth.previous_login", at=previous_at | dt, ip=previous_ip or "—") }}{% else %}{{ t("ui.auth.first_login") }}{% endif %}{# gitleaks:allow: a date, not a key #}
     {% if failures %} {{ t("ui.auth.failures_since", count=failures) }}{% endif %}
   </p>
   <p class="muted">{{ t("ui.account.roles") }}: {% for role in roles %}{{ t("role." ~ role) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</p>
-</section>
+</div></section>
 
-<section class="mb-4">
-  <h2 class="h5">{{ t("ui.account.sessions") }}</h2>
+<section class="card mb-4">
+  <div class="card-header"><h2 class="card-title">{{ t("ui.account.sessions") }}</h2></div>
+  <div class="card-body">
   <table class="table table-sm">
     <thead><tr><th>{{ t("ui.account.signed_in") }}</th><th>{{ t("ui.account.last_seen") }}</th><th>IP</th><th>{{ t("ui.account.browser") }}</th><th></th></tr></thead>
     <tbody>
@@ -32,10 +33,12 @@
     </tbody>
   </table>
   <form method="post" action="/account/sessions/end" data-keep-place="off">{{ csrf() }}<input type="hidden" name="session_id" value="others"><button class="btn btn-sm btn-outline-secondary" type="submit">{{ t("ui.account.end_others") }}</button></form>
+  </div>
 </section>
 
-<section class="mb-4">
-  <h2 class="h5">{{ t("ui.account.change_password") }}</h2>
+<section class="card mb-4">
+  <div class="card-header"><h2 class="card-title">{{ t("ui.account.change_password") }}</h2></div>
+  <div class="card-body">
   {{ messages(errors=password_errors) }}
   <form method="post" action="/account/password" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
@@ -45,27 +48,30 @@
     <p class="form-text">{{ t("ui.password.rules") }}</p>
     <button class="btn btn-primary" type="submit">{{ t("ui.account.save_password") }}</button>
   </form>
+  </div>
 </section>
 
-<section class="mb-4">
-  <h2 class="h5">{{ t("ui.account.second_factor") }}</h2>
+<section class="card mb-4">
+  <div class="card-header"><h2 class="card-title">{{ t("ui.account.second_factor") }}</h2></div>
+  <div class="card-body">
   {{ messages(errors=mfa_errors) }}
   <p class="muted">{{ t("ui.account.second_factor_intro") }}</p>
   <form method="post" action="/account/mfa/reenroll" data-keep-place="off" class="mb-3" autocomplete="off">
     {{ csrf() }}
-    <div class="row g-2">
-      <div class="col-md-4"><input class="form-control" name="password" type="password" maxlength="128" required placeholder="{{ t('ui.auth.password') }}" aria-label="{{ t('ui.auth.password') }}" autocomplete="current-password"></div>
-      <div class="col-md-3"><input class="form-control" name="code" maxlength="6" required placeholder="{{ t('ui.mfa.code_short') }}" aria-label="{{ t('ui.mfa.code_short') }}" autocomplete="one-time-code"></div>
+    <div class="row g-3 align-items-end">
+      <label class="col-md-4"><span class="form-label d-block">{{ t('ui.auth.password') }}</span><input class="form-control" name="password" type="password" maxlength="128" required aria-label="{{ t('ui.auth.password') }}" autocomplete="current-password"></label>
+      <label class="col-md-3"><span class="form-label d-block">{{ t('ui.mfa.code_short') }}</span><input class="form-control" name="code" maxlength="6" required aria-label="{{ t('ui.mfa.code_short') }}" autocomplete="one-time-code"></label>
       <div class="col-md-5"><button class="btn btn-outline-secondary" type="submit">{{ t("ui.account.reenroll") }}</button></div>
     </div>
   </form>
   <form method="post" action="/account/mfa/codes" data-keep-place="off" autocomplete="off">
     {{ csrf() }}
-    <div class="row g-2">
-      <div class="col-md-4"><input class="form-control" name="password" type="password" maxlength="128" required placeholder="{{ t('ui.auth.password') }}" aria-label="{{ t('ui.auth.password') }}" autocomplete="current-password"></div>
-      <div class="col-md-3"><input class="form-control" name="code" maxlength="6" required placeholder="{{ t('ui.mfa.code_short') }}" aria-label="{{ t('ui.mfa.code_short') }}" autocomplete="one-time-code"></div>
+    <div class="row g-3 align-items-end">
+      <label class="col-md-4"><span class="form-label d-block">{{ t('ui.auth.password') }}</span><input class="form-control" name="password" type="password" maxlength="128" required aria-label="{{ t('ui.auth.password') }}" autocomplete="current-password"></label>
+      <label class="col-md-3"><span class="form-label d-block">{{ t('ui.mfa.code_short') }}</span><input class="form-control" name="code" maxlength="6" required aria-label="{{ t('ui.mfa.code_short') }}" autocomplete="one-time-code"></label>
       <div class="col-md-5"><button class="btn btn-outline-secondary" type="submit">{{ t("ui.account.new_codes") }}</button></div>
     </div>
   </form>
+  </div>
 </section>
 {% endblock %}

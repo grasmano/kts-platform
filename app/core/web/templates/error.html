@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="card"><div class="card-body">
 <h1 class="content__title">{{ t("ui.error.title") }}</h1>
 {% if view %}
 <p>{{ view.message }}</p>
@@ -9,5 +10,6 @@
 <p>{{ t("error." ~ code ~ ".message") }}</p>
 <p class="muted">{{ t("ui.error.code", code=code) }}</p>
 {% endif %}
-<a href="/">{{ t("ui.nav.home") }}</a>
+<a class="btn btn-primary" href="/">{{ t("ui.nav.home") }}</a>
+</div></div>
 {% endblock %}

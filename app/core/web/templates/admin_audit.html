@@ -6,16 +6,17 @@
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.audit") }}</h1>
 {{ messages(error=error) }}
-<form method="get" action="/admin/audit" class="row g-2 mb-3">
-  <div class="col-md-2"><input class="form-control" name="login" maxlength="64" value="{{ filters.login }}" placeholder="{{ t('ui.auth.login') }}" aria-label="{{ t('ui.auth.login') }}"></div>
-  <div class="col-md-2"><input class="form-control" name="module" maxlength="32" value="{{ filters.module }}" placeholder="{{ t('ui.audit.module') }}" aria-label="{{ t('ui.audit.module') }}"></div>
-  <div class="col-md-2"><input class="form-control" name="action" maxlength="64" value="{{ filters.action }}" placeholder="{{ t('ui.audit.action') }}" aria-label="{{ t('ui.audit.action') }}"></div>
-  <div class="col-md-2"><select class="form-select" name="outcome" aria-label="{{ t('ui.audit.outcome') }}">
+<div class="card mb-4"><div class="card-body">
+<form method="get" action="/admin/audit" class="row g-3 align-items-end mb-3">
+  <label class="col-md-2"><span class="form-label d-block">{{ t('ui.auth.login') }}</span><input class="form-control" name="login" maxlength="64" value="{{ filters.login }}" aria-label="{{ t('ui.auth.login') }}"></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('ui.audit.module') }}</span><input class="form-control" name="module" maxlength="32" value="{{ filters.module }}" aria-label="{{ t('ui.audit.module') }}"></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('ui.audit.action') }}</span><input class="form-control" name="action" maxlength="64" value="{{ filters.action }}" aria-label="{{ t('ui.audit.action') }}"></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('ui.audit.outcome') }}</span><select class="form-select" name="outcome" aria-label="{{ t('ui.audit.outcome') }}">
     <option value="">{{ t("ui.audit.any_outcome") }}</option>
     {% for o in ("success", "failure", "denied") %}<option value="{{ o }}"{% if filters.outcome == o %} selected{% endif %}>{{ t("ui.audit.outcome." ~ o) }}</option>{% endfor %}
-  </select></div>
-  <div class="col-md-2"><input class="form-control" type="date" name="date_from" value="{{ filters.date_from }}" aria-label="{{ t('ui.audit.from') }}"></div>
-  <div class="col-md-2"><input class="form-control" type="date" name="date_to" value="{{ filters.date_to }}" aria-label="{{ t('ui.audit.to') }}"></div>
+  </select></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('ui.audit.from') }}</span><input class="form-control" type="date" name="date_from" value="{{ filters.date_from }}" aria-label="{{ t('ui.audit.from') }}"></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('ui.audit.to') }}</span><input class="form-control" type="date" name="date_to" value="{{ filters.date_to }}" aria-label="{{ t('ui.audit.to') }}"></label>
   <div class="col-md-2"><button class="btn btn-primary" type="submit">{{ t("ui.audit.filter") }}</button></div>
 </form>
 <form method="post" action="/admin/audit/export" class="mb-3">
@@ -23,7 +24,9 @@
   {% for name, value in filters.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   <button class="btn btn-outline-secondary btn-sm" type="submit">{{ t("ui.audit.export") }}</button>
 </form>
-<table class="table table-sm">
+</div></div>
+<div class="card mb-3"><div class="table-responsive">
+<table class="table table-sm table-vcenter card-table">
   <thead><tr><th>{{ t("ui.audit.time") }}</th><th>{{ t("ui.auth.login") }}</th><th>{{ t("ui.audit.module") }}</th><th>{{ t("ui.audit.action") }}</th><th>{{ t("ui.audit.outcome") }}</th><th>{{ t("ui.audit.object") }}</th><th>IP</th><th>{{ t("ui.audit.details") }}</th></tr></thead>
   <tbody>
     {% for row in rows %}
@@ -37,6 +40,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div></div>
 <nav aria-label="{{ t('ui.audit.pages') }}">
   {% if page > 1 %}<a class="btn btn-sm btn-outline-secondary" href="?login={{ filters.login | urlencode }}&module={{ filters.module | urlencode }}&action={{ filters.action | urlencode }}&outcome={{ filters.outcome | urlencode }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&page={{ page - 1 }}">{{ t("ui.audit.previous") }}</a>{% endif %}
   {% if has_next %}<a class="btn btn-sm btn-outline-secondary" href="?login={{ filters.login | urlencode }}&module={{ filters.module | urlencode }}&action={{ filters.action | urlencode }}&outcome={{ filters.outcome | urlencode }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&page={{ page + 1 }}">{{ t("ui.audit.next") }}</a>{% endif %}

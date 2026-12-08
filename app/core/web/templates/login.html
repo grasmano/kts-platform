@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% block content %}
-<div class="auth-card">
+<div class="auth-card mx-auto"><div class="card card-md"><div class="card-body">
   <h1 class="content__title">{{ t("ui.auth.login_title") }}</h1>
   {{ messages(error=error, notice="ui.auth.notice.password_set" if notice == "password_set" else None) }}
   <form method="post" action="/login" data-keep-place="off" autocomplete="on">
@@ -17,5 +17,5 @@
     <button type="submit" class="btn btn-primary">{{ t("ui.auth.submit") }}</button>
   </form>
   <p class="muted mt-3">{{ t("ui.auth.forgot") }}</p>
-</div>
+</div></div></div>
 {% endblock %}

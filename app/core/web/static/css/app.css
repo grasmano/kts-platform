@@ -24,25 +24,13 @@
   background: var(--color-status-error);
 }
 
-.module-card {
-  border: var(--border-width) solid var(--color-border-subtle);
-  background: var(--color-surface);
-  padding: var(--space-3);
-  height: 100%;
-}
-
-.module-card__status {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-
 .nav-link[aria-disabled="true"] {
   color: var(--color-text-muted);
   pointer-events: none;
 }
 
 .auth-card {
-  max-width: 460px;
+  max-width: 30rem;
 }
 
 .enroll-qr {

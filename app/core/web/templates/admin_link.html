@@ -4,8 +4,10 @@
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.security"), "/admin/settings/security"), (t("ui.admin.users"), "/admin/users"), (user.display_name, "/admin/users/" ~ user.id), (t("ui.admin.link_title." ~ kind), none)] %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.link_title." ~ kind) }}</h1>
+<div class="card"><div class="card-body">
 <p>{{ t("ui.admin.link_for", login=user.login) }}</p>
 <p><code class="access-link">{{ link }}</code></p>
 <div class="alert alert-warning" role="note">{{ t("ui.admin.link_rules") }}</div>
 <a class="btn btn-outline-secondary" href="/admin/users/{{ user.id }}">{{ t("ui.admin.back_to_user") }}</a>
+</div></div>
 {% endblock %}

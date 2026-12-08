@@ -4,7 +4,7 @@
 {% set section = "integrations" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.integrations"), "/admin/settings/integrations"), (t(item.title_key), none)] %}
 {% macro reconfirm(prefix) %}
-<div class="row g-2 mb-2">
+<div class="row g-3 align-items-end mb-2">
   <div class="col-md-4"><label class="form-label" for="{{ prefix }}-password">{{ t("ui.integrations.your_password") }}</label><input class="form-control" id="{{ prefix }}-password" name="password" type="password" maxlength="128" required autocomplete="current-password"></div>
   <div class="col-md-3"><label class="form-label" for="{{ prefix }}-code">{{ t("ui.mfa.code_short") }}</label><input class="form-control" id="{{ prefix }}-code" name="code" maxlength="6" required inputmode="numeric" autocomplete="one-time-code"></div>
 </div>
@@ -16,8 +16,9 @@
 {% if problem %}<div class="alert alert-danger" role="alert"><strong>{{ problem.code }}</strong> {{ problem.message }} {{ problem.hint }}</div>{% endif %}
 {% if not key_ready %}<div class="alert alert-warning" role="alert">{{ t("ui.integrations.no_key") }}</div>{% endif %}
 
-<section class="mb-4" aria-labelledby="current-title">
-  <h2 class="h5" id="current-title">{{ t("ui.integrations.current") }}</h2>
+<section class="card mb-4" aria-labelledby="current-title">
+  <div class="card-header"><h2 class="card-title" id="current-title">{{ t("ui.integrations.current") }}</h2></div>
+  <div class="card-body">
   {% if current %}
   <dl class="row mb-0">
     <dt class="col-sm-4">{{ t(item.account_label_key) }}</dt><dd class="col-sm-8">{{ current.account }}</dd>
@@ -30,14 +31,16 @@
   {% else %}
   <p class="muted">{{ t("ui.integrations.not_set") }}</p>
   {% endif %}
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="change-title">
-  <h2 class="h5" id="change-title">{{ t("ui.integrations.change") }}</h2>
+<section class="card mb-4" aria-labelledby="change-title">
+  <div class="card-header"><h2 class="card-title" id="change-title">{{ t("ui.integrations.change") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("ui.integrations.change_intro") }}</p>
   <form method="post" action="/admin/integrations/{{ item.key }}/credentials" autocomplete="off">
     {{ csrf() }}
-    <div class="row g-2 mb-2">
+    <div class="row g-3 align-items-end mb-2">
       <div class="col-md-4"><label class="form-label" for="account">{{ t(item.account_label_key) }}</label><input class="form-control" id="account" name="account" maxlength="64" required value="{{ current.account if current else '' }}"></div>
       <div class="col-md-4"><label class="form-label" for="username">{{ t(item.username_label_key) }}</label><input class="form-control" id="username" name="username" maxlength="128" required value="{{ current.username if current else '' }}" autocomplete="off"></div>
       <div class="col-md-4"><label class="form-label" for="new_password">{{ t("ui.integrations.password") }}</label><input class="form-control" id="new_password" name="new_password" type="password" maxlength="128" required autocomplete="new-password"></div>
@@ -45,11 +48,13 @@
     {{ reconfirm("change") }}
     <button class="btn btn-primary" type="submit"{% if not key_ready %} disabled{% endif %}>{{ t("ui.integrations.check_and_save") }}</button>
   </form>
+  </div>
 </section>
 
 {% if datasets %}
-<section class="mb-4" aria-labelledby="sync-title">
-  <h2 class="h5" id="sync-title">{{ t("ui.integrations.sync") }}</h2>
+<section class="card mb-4" aria-labelledby="sync-title">
+  <div class="card-header"><h2 class="card-title" id="sync-title">{{ t("ui.integrations.sync") }}</h2></div>
+  <div class="card-body">
   {% if blocked %}<div class="alert alert-warning" role="status">{{ t("ui.integrations.blocked") }} {{ t(blocked) }}</div>{% endif %}
   <p class="muted">{{ t("ui.integrations.sync_intro") }} <a href="/admin/settings/integrations">{{ t("ui.integrations.sync_settings") }}</a></p>
   <table class="table table-sm">
@@ -67,23 +72,27 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 {% endif %}
 
 {% if problems %}
-<section class="mb-4" aria-labelledby="problems-title">
-  <h2 class="h5" id="problems-title">{{ t("ui.integrations.problems") }}</h2>
+<section class="card mb-4" aria-labelledby="problems-title">
+  <div class="card-header"><h2 class="card-title" id="problems-title">{{ t("ui.integrations.problems") }}</h2></div>
+  <div class="card-body">
   <div class="alert alert-warning" role="status">{{ t("ui.integrations.problems_intro", count=problems | length) }}</div>
   <table class="table table-sm">
     <thead><tr>{% for h in problem_header %}<th>{{ t(h) }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in problems[:200] %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table>
+  </div>
 </section>
 {% endif %}
 
 {% if current %}
-<section class="mb-4" aria-labelledby="mark-title">
-  <h2 class="h5" id="mark-title">{{ t("ui.integrations.mark") }}</h2>
+<section class="card mb-4" aria-labelledby="mark-title">
+  <div class="card-header"><h2 class="card-title" id="mark-title">{{ t("ui.integrations.mark") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("ui.integrations.mark_intro") }}</p>
   <form method="post" action="/admin/integrations/{{ item.key }}/mark" autocomplete="off">
     {{ csrf() }}
@@ -94,24 +103,29 @@
     {{ reconfirm("mark") }}
     <button class="btn btn-outline-primary" type="submit">{{ t("ui.admin.save") }}</button>
   </form>
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="remove-title">
-  <h2 class="h5" id="remove-title">{{ t("ui.integrations.remove") }}</h2>
+<section class="card mb-4" aria-labelledby="remove-title">
+  <div class="card-header"><h2 class="card-title" id="remove-title">{{ t("ui.integrations.remove") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("ui.integrations.remove_intro") }}</p>
   <form method="post" action="/admin/integrations/{{ item.key }}/remove" autocomplete="off">
     {{ csrf() }}
     {{ reconfirm("remove") }}
     <button class="btn btn-outline-danger" type="submit">{{ t("ui.integrations.remove") }}</button>
   </form>
+  </div>
 </section>
 {% endif %}
 
-<section class="mb-4" aria-labelledby="versions-title">
-  <h2 class="h5" id="versions-title">{{ t("ui.integrations.versions") }}</h2>
+<section class="card mb-4" aria-labelledby="versions-title">
+  <div class="card-header"><h2 class="card-title" id="versions-title">{{ t("ui.integrations.versions") }}</h2></div>
+  <div class="card-body">
   <table class="table table-sm">
     <thead><tr><th>{{ t("ui.integrations.version") }}</th><th>{{ t("ui.integrations.status") }}</th><th>{{ t("ui.settings.valid_from") }}</th><th>{{ t("ui.settings.author") }}</th><th>{{ t("ui.integrations.ended") }}</th></tr></thead>
     <tbody>{% for v in versions %}<tr><td>{{ v.version }}</td><td>{{ t("ui.integrations.status." ~ v.status) }}</td><td>{{ v.created_at | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.ended_at | dt }}</td></tr>{% else %}<tr><td colspan="5" class="muted">—</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
 </section>
 {% endblock %}

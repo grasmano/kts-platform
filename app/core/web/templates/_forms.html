@@ -4,3 +4,8 @@
 {% if errors %}<div class="alert alert-danger" role="alert"><ul class="mb-0">{% for e in errors %}<li>{{ t(e) }}</li>{% endfor %}</ul></div>{% endif %}
 {% if notice %}<div class="alert alert-success" role="status">{{ t(notice) }}</div>{% endif %}
 {% endmacro %}
+{#- A field with its label above it (owner, UAT of Gate 5: placeholders alone left a filled field
+    unnamed). The label wraps the control, so no id is needed to tie them. -#}
+{% macro labelled(label, cls="col-md-3") %}<label class="{{ cls }}"><span class="form-label d-block">{{ label }}</span>{{ caller() }}</label>{% endmacro %}
+{#- A part of a screen: a Tabler card with its title. -#}
+{% macro card(title, id=None, cls="mb-4") %}<section class="card {{ cls }}"{% if id %} aria-labelledby="{{ id }}"{% endif %}><div class="card-header"><h2 class="card-title"{% if id %} id="{{ id }}"{% endif %}>{{ title }}</h2></div>{{ caller() }}</section>{% endmacro %}

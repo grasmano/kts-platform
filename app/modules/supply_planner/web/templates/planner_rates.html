@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import data_state, labelled, origin_block, stamp with context %}
+{% from "_forms.html" import csrf, labelled, messages with context %}
+{% from "_sp_macros.html" import data_state, origin_block, stamp with context %}
 {% set active = "/admin/settings" %}
 {% set section = "supply_planner" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("supply_planner.ui.rates.title"), none)] %}

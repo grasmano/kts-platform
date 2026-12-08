@@ -6,13 +6,14 @@
 {% block content %}
 <h1 class="content__title">{{ t("catalog.ui.legal_entity") }}</h1>
 {{ messages(notice=notice) }}
+<div class="card"><div class="card-body">
 <p class="muted">{{ t("catalog.ui.legal_entity.intro") }}</p>
 <p>{{ t("catalog.ui.legal_entity.name") }}: <strong>{{ current.name if current else t("catalog.ui.not_set") }}</strong>{% if current %} — {{ t("catalog.ui.legal_entity.account", account=current.erply_account or t("catalog.ui.not_set")) }}{% endif %}</p>
 {% if account_differs %}<div class="alert alert-warning" role="alert">{{ t("catalog.ui.legal_entity.account_differs", account=active_account or t("catalog.ui.not_set")) }}</div>{% endif %}
-<form method="post" action="/catalog/legal-entity" class="row g-2">
+<form method="post" action="/catalog/legal-entity" class="row g-3 align-items-end">
   {{ csrf() }}
-  <div class="col-md-5"><input class="form-control" name="name" minlength="2" maxlength="256" required value="{{ current.name if current else '' }}" aria-label="{{ t('catalog.ui.legal_entity.name') }}" placeholder="{{ t('catalog.ui.legal_entity.name') }}"></div>
-  <div class="col-md-5"><input class="form-control" name="reason" minlength="3" maxlength="256" required aria-label="{{ t('catalog.ui.reason') }}" placeholder="{{ t('catalog.ui.reason') }}"></div>
+  <label class="col-md-5"><span class="form-label d-block">{{ t('catalog.ui.legal_entity.name') }}</span><input class="form-control" name="name" minlength="2" maxlength="256" required value="{{ current.name if current else '' }}" aria-label="{{ t('catalog.ui.legal_entity.name') }}"></label>
+  <label class="col-md-5"><span class="form-label d-block">{{ t('catalog.ui.reason') }}</span><input class="form-control" name="reason" minlength="3" maxlength="256" required aria-label="{{ t('catalog.ui.reason') }}"></label>
   <div class="col-md-2"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
 </form>
 {% if names %}
@@ -23,4 +24,5 @@
   </table>
 </details>
 {% endif %}
+</div></div>
 {% endblock %}

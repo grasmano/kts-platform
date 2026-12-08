@@ -1,3 +1,4 @@
+{% from "_forms.html" import labelled %}
 {% macro origin_fields(origins, today) %}
 <div class="col-md-2">
   <select class="form-select form-select-sm" name="origin" aria-label="{{ t('supply_planner.ui.origin') }}">
@@ -17,9 +18,6 @@
   <p class="mb-0">{{ t("supply_planner.ui.freshness.title") }}: {% for row in freshness %}{{ t(row.title_key) }} {{ (row.last_success_at | dt) if row.last_success_at else "—" }}{% if row.stale %} <span class="badge text-bg-warning">{{ t("ui.integrations.stale") }}</span>{% endif %}{% if not loop.last %}; {% endif %}{% else %}{{ t("supply_planner.ui.freshness.none") }}{% endfor %}</p>
 </section>
 {% endmacro %}
-{#- A field with its label above it (owner, UAT of Gate 5: placeholders alone left a filled field
-    unnamed). The label wraps the control, so no id is needed to tie them. -#}
-{% macro labelled(label, cls="col-md-3") %}<label class="{{ cls }}"><span class="form-label d-block">{{ label }}</span>{{ caller() }}</label>{% endmacro %}
 {#- The origin of a value (D-61), who in KTS confirmed it and when, and the reason of the change:
     labelled, for the forms of the Tabler look. -#}
 {% macro origin_block(origins, today) %}

@@ -4,7 +4,8 @@
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.integrations"), "/admin/settings/integrations"), (t("ui.admin.errors"), none)] %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.errors") }}</h1>
-<table class="table table-sm">
+<div class="card"><div class="table-responsive">
+<table class="table table-vcenter card-table">
   <thead><tr><th>{{ t("ui.errors.finished") }}</th><th>{{ t("ui.errors.job") }}</th><th>{{ t("ui.errors.code") }}</th><th>{{ t("ui.errors.step") }}</th><th>{{ t("ui.errors.meaning") }}</th><th>{{ t("ui.errors.attempts") }}</th></tr></thead>
   <tbody>
     {% for job in jobs %}
@@ -14,4 +15,5 @@
     {% endfor %}
   </tbody>
 </table>
+</div></div>
 {% endblock %}

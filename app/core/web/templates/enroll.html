@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% block content %}
-<div class="auth-card">
+<div class="auth-card mx-auto"><div class="card card-md"><div class="card-body">
   <h1 class="content__title">{{ t("ui.enroll.title") }}</h1>
   {{ messages(error=error) }}
   <p>{{ t("ui.enroll.intro") }}</p>
@@ -15,5 +15,5 @@
     </div>
     <button type="submit" class="btn btn-primary">{{ t("ui.enroll.confirm") }}</button>
   </form>
-</div>
+</div></div></div>
 {% endblock %}

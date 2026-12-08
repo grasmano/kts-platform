@@ -5,7 +5,8 @@
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.users") }}</h1>
 <a class="btn btn-primary mb-3" href="/admin/users/new">{{ t("ui.admin.new_user") }}</a>
-<table class="table table-sm">
+<div class="card"><div class="table-responsive">
+<table class="table table-vcenter card-table">
   <thead><tr><th>{{ t("ui.auth.login") }}</th><th>{{ t("ui.admin.name") }}</th><th>{{ t("ui.admin.status") }}</th><th>{{ t("ui.admin.second_factor") }}</th><th>{{ t("ui.admin.last_login") }}</th><th>{{ t("ui.admin.last_failure") }}</th><th>{{ t("ui.admin.roles") }}</th></tr></thead>
   <tbody>
     {% for user in users %}
@@ -21,4 +22,5 @@
     {% endfor %}
   </tbody>
 </table>
+</div></div>
 {% endblock %}

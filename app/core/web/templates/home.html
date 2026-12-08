@@ -9,18 +9,19 @@
 </div>
 {% endif %}
 <p class="muted">{{ t("ui.home.intro") }}</p>
-<h2 class="h5 mt-4">{{ t("ui.home.modules") }}</h2>
+<h2 class="h3 mt-4">{{ t("ui.home.modules") }}</h2>
 <div class="row g-3">
   {% for module in modules %}
   <div class="col-md-6 col-xl-4">
-    <div class="module-card">
-      {% if module.available %}
-      <a class="h6 d-block" href="{{ module.path }}">{{ t(module.title_key) }}</a>
-      {% else %}
-      <span class="h6 d-block">{{ t(module.title_key) }}</span>
-      <span class="module-card__status">{{ t("ui.module.planned") }}</span>
-      {% endif %}
+    {% if module.available %}
+    <a class="card card-link card-link-pop h-100" href="{{ module.path }}">
+      <div class="card-body"><h3 class="card-title mb-0">{{ t(module.title_key) }}</h3></div>
+    </a>
+    {% else %}
+    <div class="card h-100">
+      <div class="card-body"><h3 class="card-title">{{ t(module.title_key) }}</h3><span class="muted">{{ t("ui.module.planned") }}</span></div>
     </div>
+    {% endif %}
   </div>
   {% endfor %}
 </div>

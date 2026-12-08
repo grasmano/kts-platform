@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="auth-card">
+<div class="auth-card mx-auto"><div class="card card-md"><div class="card-body">
   <h1 class="content__title">{{ t("ui.codes.title") }}</h1>
   <p>{{ t("ui.codes.intro") }}</p>
   <ul class="recovery-codes">
     {% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}
   </ul>
   <a class="btn btn-primary" href="/account">{{ t("ui.codes.done") }}</a>
-</div>
+</div></div></div>
 {% endblock %}

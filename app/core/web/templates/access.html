@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% block content %}
-<div class="auth-card">
+<div class="auth-card mx-auto"><div class="card card-md"><div class="card-body">
   {% if invalid %}
   <h1 class="content__title">{{ t("ui.access.invalid_title") }}</h1>
   <p>{{ t("ui.access.invalid") }}</p>
@@ -30,5 +30,5 @@
     <button type="submit" class="btn btn-primary">{{ t("ui.auth.continue") }}</button>
   </form>
   {% endif %}
-</div>
+</div></div></div>
 {% endblock %}
