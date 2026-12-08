@@ -98,7 +98,7 @@
 
 <section class="mb-5" aria-labelledby="factories-title">
   <h2 class="h4" id="factories-title">{{ t("supply_planner.ui.factories") }}</h2>
-  {% if not manufacturers %}<p class="muted">{{ t("supply_planner.ui.manufacturers_first") }}</p>{% endif %}
+  {% if not manufacturers %}<p class="muted">{{ t("supply_planner.ui.manufacturers_first") }} <a href="/supply-planner/admin/reference">{{ t("supply_planner.ui.reference.title") }}</a></p>{% endif %}
   {% for f in factories %}
   {% set cal = calendars.get(f.factory_id) %}
   <div class="border rounded p-2 mb-3">
@@ -201,7 +201,8 @@
   <h3 class="h6">{{ t("supply_planner.ui.add_route") }}</h3>
   {{ route_form() }}
   {% else %}
-  <p class="muted">{{ t("supply_planner.ui.routes_need") }}</p>
+  {# Factories and ports are set up above on this page; the warehouse comes from the catalogue. #}
+  <p class="muted">{{ t("supply_planner.ui.routes_need") }}{% if not warehouses %} <a href="/catalog/reference">{{ t("catalog.ui.reference.title") }}</a>{% endif %}</p>
   {% endif %}
   {% if route_history %}
   <details><summary>{{ t("supply_planner.ui.history") }}</summary>

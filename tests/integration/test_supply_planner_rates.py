@@ -216,3 +216,18 @@ def test_the_screen_needs_financials_and_the_administrator(
         assert [r.amount for r in rates.current_rates(db)] == [Decimal("3000.50")]
         current = rates.holding_rate(db)
     assert current is not None and current.percent_a_year == Decimal(8)
+
+
+def test_without_routes_or_containers_the_screen_links_where_to_set_them_up(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    """Owner, UAT of Gate 5: "a rate needs a route and a container type" named what is missing,
+    but not where to set it up."""
+    sign_in(
+        client,
+        make_person(engine, app, "buyer", ("supply_planner.admin", "supply_planner.financials")),
+    )
+    page = client.get(PAGE).text
+    assert "Для ставки нужны маршрут и тип контейнера." in page
+    assert 'href="/supply-planner/admin/reference"' in page
+    assert 'href="/supply-planner/admin/logistics"' in page
