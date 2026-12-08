@@ -6,7 +6,7 @@
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.table.title") }}</h1>
 
-<section class="mb-3" aria-label="{{ t('supply_planner.ui.table.state') }}">
+<section class="card mb-3" aria-label="{{ t('supply_planner.ui.table.state') }}"><div class="card-body">
   {% if run %}
   <p class="mb-1">{{ t("supply_planner.ui.table.calculated", at=(run.finished_at | dt)) }} · {{ t("supply_planner.ui.table.data_at", at=(run.data_time | dt) if run.data_time else "—") }}</p>
   {% else %}
@@ -20,35 +20,31 @@
   <details class="mt-2"><summary>{{ t("supply_planner.ui.freshness.title") }}</summary>
     <ul class="small mb-0">{% for row in freshness %}<li>{{ t(row.title_key) }}: {{ row.last_success_at | dt }}{% if row.stale %} <span class="badge text-bg-warning">{{ t("ui.integrations.stale") }}</span>{% endif %}</li>{% endfor %}</ul>
   </details>
-</section>
+</div></section>
 
-<form method="get" class="row g-2 mb-3" aria-label="{{ t('supply_planner.ui.table.filters') }}">
-  <div class="col-md-3">
-    <select class="form-select form-select-sm" name="manufacturer" aria-label="{{ t('supply_planner.ui.manufacturer') }}">
+<div class="card mb-3"><div class="card-body">
+<form method="get" class="row g-3 align-items-end" aria-label="{{ t('supply_planner.ui.table.filters') }}">
+  <label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.manufacturer') }}</span><select class="form-select" name="manufacturer" aria-label="{{ t('supply_planner.ui.manufacturer') }}">
       <option value="0">{{ t("supply_planner.ui.table.all_manufacturers") }}</option>
       {% for m in manufacturers %}<option value="{{ m.manufacturer_id }}"{% if m.manufacturer_id == manufacturer %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="col-md-2">
-    <select class="form-select form-select-sm" name="sort" aria-label="{{ t('supply_planner.ui.table.sort') }}">
+    </select></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.table.sort') }}</span><select class="form-select" name="sort" aria-label="{{ t('supply_planner.ui.table.sort') }}">
       {% for s in sorts %}<option value="{{ s }}"{% if s == sort %} selected{% endif %}>{{ t("supply_planner.ui.table.sort." ~ s) }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="col-md-2">
-    <select class="form-select form-select-sm" name="flagged" aria-label="{{ t('supply_planner.ui.table.flag_filter') }}">
+    </select></label>
+  <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.table.flag_filter') }}</span><select class="form-select" name="flagged" aria-label="{{ t('supply_planner.ui.table.flag_filter') }}">
       <option value="">{{ t("supply_planner.ui.table.any_flag") }}</option>
       {% for f in ("risk", "missed_deadline", "assumption", "incomplete", "possible_double_count", "ambiguous_shipment", "allocation_conflict", "eta_passed", "late_receipt", "stale") %}<option value="{{ f }}"{% if f == flagged %} selected{% endif %}>{{ t("supply_planner.ui.flag." ~ f) }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="col-md-1"><button class="btn btn-sm btn-secondary" type="submit">{{ t("supply_planner.ui.table.apply") }}</button></div>
+    </select></label>
+  <div class="col-md-2"><button class="btn btn-primary" type="submit">{{ t("supply_planner.ui.table.apply") }}</button></div>
 </form>
+</div></div>
 {% set query = "manufacturer=" ~ manufacturer ~ "&sort=" ~ sort ~ "&flagged=" ~ flagged ~ "&limit=" ~ limit %}
 {% macro pager() %}{% if pages > 1 %}<nav class="small mb-2" aria-label="{{ t('supply_planner.ui.table.pages') }}">{{ t("supply_planner.ui.table.page_of", page=page, pages=pages, total=total) }}{% if page > 1 %} · <a href="?{{ query }}&page={{ page - 1 }}">{{ t("supply_planner.ui.table.previous") }}</a>{% endif %}{% if page < pages %} · <a href="?{{ query }}&page={{ page + 1 }}">{{ t("supply_planner.ui.table.next") }}</a>{% endif %}</nav>{% endif %}{% endmacro %}
 
 {% if rows %}
 {{ pager() }}
-<div class="table-responsive">
-<table class="table table-sm align-middle">
+<div class="card"><div class="table-responsive">
+<table class="table table-sm table-vcenter card-table">
   <thead><tr>
     <th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.warehouse") }}</th>
     <th>{{ t("supply_planner.ui.table.physical") }}</th><th>{{ t("supply_planner.ui.table.reserved") }}</th><th>{{ t("supply_planner.ui.table.available") }}</th>
@@ -81,7 +77,7 @@
   {% endfor %}
   </tbody>
 </table>
-</div>
+</div></div>
 {{ pager() }}
 {% elif run %}
 <p class="muted">{{ t("supply_planner.ui.table.empty") }}</p>

@@ -5,7 +5,7 @@
 {% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.nav.orders"), "/supply-planner/orders"), (order.number, none)] %}
 {% set base = "/supply-planner/orders/" ~ order.id %}
 {% macro hidden() %}{{ csrf() }}<input type="hidden" name="submission" value="{{ new_token() }}"><input type="hidden" name="version" value="{{ order.version.id }}">{% endmacro %}
-{% macro reason(required=True) %}<div class="col-md-3"><input class="form-control form-control-sm" name="reason" required minlength="3" maxlength="256" placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div>{% endmacro %}
+{% macro reason(required=True) %}<label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.reason') }}</span><input class="form-control" name="reason" required minlength="3" maxlength="256" aria-label="{{ t('supply_planner.ui.reason') }}"></label>{% endmacro %}
 {% macro go(key, kind="primary") %}<div class="col-md-2"><button class="btn btn-sm btn-{{ kind }}" type="submit">{{ t(key) }}</button></div>{% endmacro %}
 {% macro why(r) %}{% set head = r.split(":")[0] %}{{ t("supply_planner.ui.order.reason." ~ head) }}{% if ":" in r %} ({% if head == "assumption" %}{{ t("supply_planner.ui.rule." ~ r.split(":")[1]) }}{% else %}{{ t("supply_planner.ui.missing." ~ r.split(":")[1]) }}{% if r.split(":") | length > 2 %}: {{ t("supply_planner.ui.stage." ~ r.split(":")[2] ~ "_days") }}{% endif %}{% endif %}){% endif %}{% endmacro %}
 {% macro code(p) %}{{ products[p].code or ("#" ~ products[p].external_id) if p in products else "#" ~ p }}{% endmacro %}
@@ -23,8 +23,9 @@
 </div>
 {% endif %}
 
-<section class="mb-4" aria-labelledby="order-summary">
-  <h2 class="h5" id="order-summary">{{ t("supply_planner.ui.order.summary") }}</h2>
+<section class="card mb-4" aria-labelledby="order-summary">
+  <div class="card-header"><h2 class="card-title" id="order-summary">{{ t("supply_planner.ui.order.summary") }}</h2></div>
+  <div class="card-body">
   <dl class="row small">
     <dt class="col-md-3">{{ t("supply_planner.ui.order.factory") }}</dt><dd class="col-md-9">{{ factories.get(order.factory_id, order.factory_id) }}</dd>
     <dt class="col-md-3">{{ t("supply_planner.ui.order.warehouse") }}</dt><dd class="col-md-9">{{ warehouses.get(order.warehouse_id, order.warehouse_id) }}</dd>
@@ -33,10 +34,12 @@
     <dt class="col-md-3">{{ t("supply_planner.ui.order.container") }}</dt><dd class="col-md-9">{% if order.state.container_type and order.state.container_type in containers %}{{ containers[order.state.container_type].name }} × {{ order.state.containers or "—" }}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}</dd>
     <dt class="col-md-3">ETA</dt><dd class="col-md-9">{{ order.state.eta | day or t("supply_planner.ui.flag.no_eta") }}</dd>
   </dl>
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="order-lines">
-  <h2 class="h5" id="order-lines">{{ t("supply_planner.ui.order.lines") }}</h2>
+<section class="card mb-4" aria-labelledby="order-lines">
+  <div class="card-header"><h2 class="card-title" id="order-lines">{{ t("supply_planner.ui.order.lines") }}</h2></div>
+  <div class="card-body">
   <div class="table-responsive"><table class="table table-sm small">
     <thead><tr><th>SKU</th><th>{{ t("supply_planner.ui.order.quantity") }}</th><th>{{ t("supply_planner.ui.order.needed") }}</th><th>{{ t("supply_planner.ui.order.rounding") }}</th><th>{{ t("supply_planner.ui.table.unavoidable") }}</th><th>PO</th><th>{{ t("supply_planner.ui.order.origin") }}</th>{% if readiness %}<th>{{ t("supply_planner.ui.order.ready") }}</th>{% endif %}{% if cost %}<th>{{ t("supply_planner.ui.order.goods") }}</th><th>{{ t("supply_planner.ui.order.freight") }}</th>{% endif %}</tr></thead>
     <tbody>{% for line in order.state.lines %}<tr>
@@ -47,53 +50,57 @@
       {% if cost %}{% for c in cost.lines if c.product == line.product %}<td>{{ c.goods | plain if c.goods is not none else t("supply_planner.ui.no_data") }} {{ c.currency or "" }}</td><td>{{ c.freight | plain if c.freight is not none else t("supply_planner.ui.no_data") }}</td>{% endfor %}{% endif %}
     </tr>
     {% if can_edit and order.state.status == "draft" %}<tr><td colspan="9">
-      <form method="post" action="{{ base }}/lines" class="row g-1 d-inline-flex">{{ hidden() }}<input type="hidden" name="product_id" value="{{ line.product }}"><div class="col-md-2"><input class="form-control form-control-sm" name="quantity" required value="{{ line.quantity | plain }}" aria-label="{{ t('supply_planner.ui.order.quantity') }}"></div>{{ reason() }}{{ go("supply_planner.ui.order.edit") }}</form>
-      <form method="post" action="{{ base }}/lines/remove" class="row g-1 d-inline-flex">{{ hidden() }}<input type="hidden" name="product_id" value="{{ line.product }}">{{ reason() }}{{ go("supply_planner.ui.order.remove", "outline-danger") }}</form>
+      <form method="post" action="{{ base }}/lines" class="row g-3 align-items-end d-inline-flex">{{ hidden() }}<input type="hidden" name="product_id" value="{{ line.product }}"><label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.order.quantity') }}</span><input class="form-control" name="quantity" required value="{{ line.quantity | plain }}" aria-label="{{ t('supply_planner.ui.order.quantity') }}"></label>{{ reason() }}{{ go("supply_planner.ui.order.edit") }}</form>
+      <form method="post" action="{{ base }}/lines/remove" class="row g-3 align-items-end d-inline-flex">{{ hidden() }}<input type="hidden" name="product_id" value="{{ line.product }}">{{ reason() }}{{ go("supply_planner.ui.order.remove", "outline-danger") }}</form>
     </td></tr>{% endif %}
     {% if can_edit and order.state.status in ("approved", "ordered") %}<tr><td colspan="9">
       {% for r in candidates.get(line.product, []) %}<span class="me-2">{{ t("supply_planner.ui.order.po_hint") }}: {{ r.document_id }}/{{ r.stable_row_id }} — {{ r.amount | plain }} ({{ r.delivery_date | day or "—" }})</span>{% endfor %}
-      <form method="post" action="{{ base }}/po-link" class="row g-1">{{ hidden() }}<input type="hidden" name="product_id" value="{{ line.product }}"><div class="col-md-2"><input class="form-control form-control-sm" name="document_id" value="{{ line.po_line[0] if line.po_line else '' }}" placeholder="{{ t('supply_planner.ui.card.document') }}" aria-label="{{ t('supply_planner.ui.card.document') }}"></div><div class="col-md-2"><input class="form-control form-control-sm" name="stable_row_id" value="{{ line.po_line[1] if line.po_line else '' }}" placeholder="{{ t('supply_planner.ui.card.row') }}" aria-label="{{ t('supply_planner.ui.card.row') }}"></div>{{ reason() }}{{ go("supply_planner.ui.order.link") }}</form>
+      <form method="post" action="{{ base }}/po-link" class="row g-3 align-items-end">{{ hidden() }}<input type="hidden" name="product_id" value="{{ line.product }}"><label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.card.document') }}</span><input class="form-control" name="document_id" value="{{ line.po_line[0] if line.po_line else '' }}" aria-label="{{ t('supply_planner.ui.card.document') }}"></label><label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.card.row') }}</span><input class="form-control" name="stable_row_id" value="{{ line.po_line[1] if line.po_line else '' }}" aria-label="{{ t('supply_planner.ui.card.row') }}"></label>{{ reason() }}{{ go("supply_planner.ui.order.link") }}</form>
     </td></tr>{% endif %}
     {% endfor %}</tbody>
   </table></div>
   {% if can_edit and order.state.status == "draft" %}
-  <form method="post" action="{{ base }}/lines/add" class="row g-2">{{ hidden() }}
-    <div class="col-md-2"><input class="form-control form-control-sm" name="code" required placeholder="SKU" aria-label="SKU"></div>
-    <div class="col-md-2"><input class="form-control form-control-sm" name="quantity" required placeholder="{{ t('supply_planner.ui.order.quantity') }}" aria-label="{{ t('supply_planner.ui.order.quantity') }}"></div>
+  <form method="post" action="{{ base }}/lines/add" class="row g-3 align-items-end">{{ hidden() }}
+    <label class="col-md-2"><span class="form-label d-block">SKU</span><input class="form-control" name="code" required aria-label="SKU"></label>
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.order.quantity') }}</span><input class="form-control" name="quantity" required aria-label="{{ t('supply_planner.ui.order.quantity') }}"></label>
     {{ reason() }}{{ go("supply_planner.ui.order.add") }}
   </form>
   {% endif %}
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="order-containers">
-  <h2 class="h5" id="order-containers">{{ t("supply_planner.ui.order.containers") }}</h2>
+<section class="card mb-4" aria-labelledby="order-containers">
+  <div class="card-header"><h2 class="card-title" id="order-containers">{{ t("supply_planner.ui.order.containers") }}</h2></div>
+  <div class="card-body">
   {% if layout %}
   {% if order.state.boxes %}<p class="small muted">{{ t("supply_planner.ui.order.frozen") }}</p>{% endif %}
   <ol class="small">{% for c in layout.containers %}<li>{% for p in c.parts %}{{ code(p.product) }} {{ p.quantity | plain }}{% if not loop.last %}, {% endif %}{% endfor %} — {{ t("supply_planner.ui.order.fill", volume=c.volume_pct | round(1), weight=c.weight_pct | round(1)) }}; {{ t("supply_planner.ui.order.left", volume=c.volume_left | round(3), weight=c.weight_left | round(1)) }}
     {% if order.state.boxes %}{% set box = order.state.boxes[loop.index0] %} · ETA {{ (box.eta or order.state.eta) | day or "—" }}{% if box.eta %} ({{ t("supply_planner.ui.order.own_eta") }}){% endif %}
-    {% if can_edit and order.state.status in ("approved", "ordered", "shipped") %}<form method="post" action="{{ base }}/containers/eta" class="row g-1 mt-1">{{ hidden() }}<input type="hidden" name="position" value="{{ loop.index }}"><div class="col-md-2"><input class="form-control form-control-sm" type="date" name="eta" value="{{ box.eta or '' }}" aria-label="ETA"></div>{{ reason() }}{{ go("supply_planner.ui.order.container_eta") }}</form>{% endif %}{% endif %}</li>{% endfor %}</ol>
+    {% if can_edit and order.state.status in ("approved", "ordered", "shipped") %}<form method="post" action="{{ base }}/containers/eta" class="row g-3 align-items-end mt-1">{{ hidden() }}<input type="hidden" name="position" value="{{ loop.index }}"><label class="col-md-2"><span class="form-label d-block">ETA</span><input class="form-control" type="date" name="eta" value="{{ box.eta or '' }}" aria-label="ETA"></label>{{ reason() }}{{ go("supply_planner.ui.order.container_eta") }}</form>{% endif %}{% endif %}</li>{% endfor %}</ol>
   {% if layout.no_data %}<p class="small text-warning">{{ t("supply_planner.ui.order.no_package") }}: {% for p in layout.no_data %}{{ code(p) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
   {% if layout.too_big %}<p class="small text-danger">{{ t("supply_planner.ui.order.reason.too_big") }}: {% for p in layout.too_big %}{{ code(p) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
   {% if layout.overflow %}
   <div class="alert alert-warning small" role="alert">{{ t("supply_planner.ui.order.overflow") }}: {% for p in layout.overflow %}{{ code(p.product) }} {{ p.quantity | plain }}{% if not loop.last %}, {% endif %}{% endfor %}
     {% if can_edit and order.state.status == "draft" %}
-    <form method="post" action="{{ base }}/containers/add" class="row g-1 mt-1">{{ hidden() }}{{ reason() }}{{ go("supply_planner.ui.order.add_container") }}</form>
-    <form method="post" action="{{ base }}/overflow/move" class="row g-1 mt-1">{{ hidden() }}{{ reason() }}{{ go("supply_planner.ui.order.move_overflow", "outline-primary") }}</form>
+    <form method="post" action="{{ base }}/containers/add" class="row g-3 align-items-end mt-1">{{ hidden() }}{{ reason() }}{{ go("supply_planner.ui.order.add_container") }}</form>
+    <form method="post" action="{{ base }}/overflow/move" class="row g-3 align-items-end mt-1">{{ hidden() }}{{ reason() }}{{ go("supply_planner.ui.order.move_overflow", "outline-primary") }}</form>
     {% endif %}
   </div>
   {% endif %}
   {% else %}<p class="small muted">{{ t("supply_planner.ui.order.reason.no_container") }}</p>{% endif %}
   {% if can_edit and order.state.status == "draft" %}
-  <form method="post" action="{{ base }}/container" class="row g-2">{{ hidden() }}
-    <div class="col-md-3"><select class="form-select form-select-sm" name="container_type_id" aria-label="{{ t('supply_planner.ui.order.container') }}">{% for c in containers.values() if c.active %}<option value="{{ c.container_type_id }}"{% if c.container_type_id == order.state.container_type %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+  <form method="post" action="{{ base }}/container" class="row g-3 align-items-end">{{ hidden() }}
+    <label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.order.container') }}</span><select class="form-select" name="container_type_id" aria-label="{{ t('supply_planner.ui.order.container') }}">{% for c in containers.values() if c.active %}<option value="{{ c.container_type_id }}"{% if c.container_type_id == order.state.container_type %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
     {{ reason() }}{{ go("supply_planner.ui.order.change_container") }}
   </form>
   {% endif %}
+  </div>
 </section>
 
 {% if cost %}
-<section class="mb-4" aria-labelledby="order-cost">
-  <h2 class="h5" id="order-cost">{{ t("supply_planner.ui.order.cost") }}</h2>
+<section class="card mb-4" aria-labelledby="order-cost">
+  <div class="card-header"><h2 class="card-title" id="order-cost">{{ t("supply_planner.ui.order.cost") }}</h2></div>
+  <div class="card-body">
   <dl class="row small">
     <dt class="col-md-3">{{ t("supply_planner.ui.order.shipment_day") }}</dt><dd class="col-md-9">{{ cost.shipment_day | day or t("supply_planner.ui.no_data") }}</dd>
     <dt class="col-md-3">{{ t("supply_planner.ui.order.freight") }}</dt><dd class="col-md-9">{% if cost.freight.total is not none %}{{ cost.freight.total | plain }} {{ cost.freight.currency }} ({% for a in cost.freight.per_container %}{{ a | plain }}{% if not loop.last %} + {% endif %}{% endfor %}){% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}{% for m in cost.freight.missing %} · {{ t("supply_planner.ui.order.missing." ~ m) }}{% endfor %}</dd>
@@ -101,43 +108,50 @@
     {% if cost.incomplete %}<dt class="col-md-3"></dt><dd class="col-md-9 text-warning">{% for m in cost.incomplete %}{{ t("supply_planner.ui.order.missing." ~ m) }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
     <dt class="col-md-3">{{ t("supply_planner.ui.order.share") }}</dt><dd class="col-md-9">{{ (cost.share | round(1)) ~ " %" if cost.share is not none else t("supply_planner.ui.no_data") }}</dd>
   </dl>
+  </div>
 </section>
 {% endif %}
 
 {% if deviations %}
-<section class="mb-4" aria-labelledby="order-deviations">
-  <h2 class="h5" id="order-deviations">{{ t("supply_planner.ui.order.deviations") }}</h2>
+<section class="card mb-4" aria-labelledby="order-deviations">
+  <div class="card-header"><h2 class="card-title" id="order-deviations">{{ t("supply_planner.ui.order.deviations") }}</h2></div>
+  <div class="card-body">
   <ul class="small">{% for d in deviations %}<li>{{ code(d.product_id) }}: {{ t("supply_planner.ui.order.deviation", ordered=d.ordered | plain, now=d.recommended_now | plain, difference=d.difference | plain) }}
-    {% if can_edit and order.state.status == "draft" %}<form method="post" action="{{ base }}/suggestion" class="row g-1">{{ hidden() }}<input type="hidden" name="product_id" value="{{ d.product_id }}">{{ reason() }}{{ go("supply_planner.ui.order.apply") }}</form>{% endif %}</li>{% endfor %}</ul>
+    {% if can_edit and order.state.status == "draft" %}<form method="post" action="{{ base }}/suggestion" class="row g-3 align-items-end">{{ hidden() }}<input type="hidden" name="product_id" value="{{ d.product_id }}">{{ reason() }}{{ go("supply_planner.ui.order.apply") }}</form>{% endif %}</li>{% endfor %}</ul>
+  </div>
 </section>
 {% endif %}
 
 {% if can_edit %}
-<section class="mb-4" aria-labelledby="order-actions">
-  <h2 class="h5" id="order-actions">{{ t("supply_planner.ui.order.actions") }}</h2>
+<section class="card mb-4" aria-labelledby="order-actions">
+  <div class="card-header"><h2 class="card-title" id="order-actions">{{ t("supply_planner.ui.order.actions") }}</h2></div>
+  <div class="card-body">
   {% if order.state.status == "draft" and can_approve %}
   {% macro checked() %}{% if constraints %}<div class="col-md-3 form-check ms-2"><input type="hidden" name="constraints_seen" value="{{ constraints }}"><input class="form-check-input" type="checkbox" name="constraints_checked" value="true" id="constraints-{{ caller() }}"><label class="form-check-label small" for="constraints-{{ caller() }}">{{ t("supply_planner.ui.order.constraints_checked") }}</label></div>{% endif %}{% endmacro %}
   {% if constraints %}<p class="small text-warning">{{ t("supply_planner.ui.order.constraints") }}: {{ constraints }}</p>{% endif %}
-  <form method="post" action="{{ base }}/approve" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}all{% endcall %}{{ go("supply_planner.ui.order.approve") }}</form>
-  {% if readiness and readiness.blocked %}<form method="post" action="{{ base }}/approve-ready" class="row g-2 mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}ready{% endcall %}{{ go("supply_planner.ui.order.approve_ready", "outline-primary") }}</form>{% endif %}
+  <form method="post" action="{{ base }}/approve" class="row g-3 align-items-end mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}all{% endcall %}{{ go("supply_planner.ui.order.approve") }}</form>
+  {% if readiness and readiness.blocked %}<form method="post" action="{{ base }}/approve-ready" class="row g-3 align-items-end mb-2">{{ hidden() }}{{ reason() }}{% call checked() %}ready{% endcall %}{{ go("supply_planner.ui.order.approve_ready", "outline-primary") }}</form>{% endif %}
   {% endif %}
   {% if moves %}
-  <form method="post" action="{{ base }}/status" class="row g-2 mb-2">{{ hidden() }}
-    <div class="col-md-2"><select class="form-select form-select-sm" name="status" aria-label="{{ t('supply_planner.ui.order.status') }}">{% for m in moves %}<option value="{{ m }}">{{ t("supply_planner.ui.order.move." ~ m) }}</option>{% endfor %}</select></div>
+  <form method="post" action="{{ base }}/status" class="row g-3 align-items-end mb-2">{{ hidden() }}
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.order.status') }}</span><select class="form-select" name="status" aria-label="{{ t('supply_planner.ui.order.status') }}">{% for m in moves %}<option value="{{ m }}">{{ t("supply_planner.ui.order.move." ~ m) }}</option>{% endfor %}</select></label>
     {{ reason() }}{{ go("supply_planner.ui.order.move") }}
   </form>
   {% endif %}
   {% if order.state.status not in ("received", "cancelled") %}
-  <form method="post" action="{{ base }}/eta" class="row g-2 mb-2">{{ hidden() }}
-    <div class="col-md-2"><input class="form-control form-control-sm" type="date" name="eta" required value="{{ order.state.eta or '' }}" aria-label="ETA"></div>
+  <form method="post" action="{{ base }}/eta" class="row g-3 align-items-end mb-2">{{ hidden() }}
+    <label class="col-md-2"><span class="form-label d-block">ETA</span><input class="form-control" type="date" name="eta" required value="{{ order.state.eta or '' }}" aria-label="ETA"></label>
     {{ reason() }}{{ go("supply_planner.ui.order.eta") }}
   </form>
   {% endif %}
+  </div>
 </section>
 {% endif %}
 
-<section class="mb-4" aria-labelledby="order-history">
-  <h2 class="h5" id="order-history">{{ t("supply_planner.ui.order.history") }}</h2>
+<section class="card mb-4" aria-labelledby="order-history">
+  <div class="card-header"><h2 class="card-title" id="order-history">{{ t("supply_planner.ui.order.history") }}</h2></div>
+  <div class="card-body">
   <ul class="small">{% for v in history %}<li>{{ v.valid_from | dt }} · {{ v.created_by_login }} · {{ t("supply_planner.ui.order.action." ~ v.action) }} · {{ t("supply_planner.ui.order.status." ~ v.status) }} · ETA {{ v.eta | day or "—" }}{% if box_etas.get(v.id) %} · {{ t("supply_planner.ui.order.containers") }}: {% for e in box_etas[v.id] %}{{ loop.index }} — {{ (e or v.eta) | day or "—" }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %} — {{ v.reason }}</li>{% endfor %}</ul>
+  </div>
 </section>
 {% endblock %}

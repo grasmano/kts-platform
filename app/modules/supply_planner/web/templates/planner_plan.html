@@ -4,8 +4,8 @@
 {% set active = "/supply-planner/plans" %}
 {% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.nav.plans"), "/supply-planner/plans"), (product.code or ("#" ~ product.external_id) ~ " · " ~ warehouse.name, none)] %}
 {% set base = "/supply-planner/plans/" ~ product.id ~ "/" ~ warehouse.id %}
-{% macro qty(name, label) %}<div class="col-md-1"><input class="form-control form-control-sm" name="{{ name }}" inputmode="decimal" required placeholder="{{ label }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
-{% macro day(name, label, value="") %}<div class="col-md-2"><input class="form-control form-control-sm" type="date" name="{{ name }}" required value="{{ value }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
+{% macro qty(name, label) %}<label class="col-md-1"><span class="form-label d-block">{{ label }}</span><input class="form-control" name="{{ name }}" inputmode="decimal" required aria-label="{{ label }}" title="{{ label }}"></label>{% endmacro %}
+{% macro day(name, label, value="") %}<label class="col-md-2"><span class="form-label d-block">{{ label }}</span><input class="form-control" type="date" name="{{ name }}" required value="{{ value }}" aria-label="{{ label }}" title="{{ label }}"></label>{% endmacro %}
 {% block content %}
 <p><a href="/supply-planner/plans">← {{ t("supply_planner.ui.plans.title") }}</a></p>
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }} · {{ warehouse.name }}</h1>
@@ -13,49 +13,53 @@
 {{ messages(error=error, notice=notice) }}
 <p>{{ t("supply_planner.ui.plan.total", total=total | plain) }}{% if current %} · {{ t("supply_planner.ui.plan.tool." ~ current.tool) }} {{ stamp(current) }}{% endif %}</p>
 
-<section class="mb-4" aria-labelledby="plan-weeks">
-  <h2 class="h5" id="plan-weeks">{{ t("supply_planner.ui.plan.weeks") }}</h2>
+<section class="card mb-4" aria-labelledby="plan-weeks">
+  <div class="card-header"><h2 class="card-title" id="plan-weeks">{{ t("supply_planner.ui.plan.weeks") }}</h2></div>
+  <div class="card-body">
   <div class="row row-cols-2 row-cols-md-6 g-1 small">
     {% for week, quantity in weeks %}<div class="col"><span class="muted">{{ week.isocalendar()[0] }}-W{{ "%02d" % week.isocalendar()[1] }}</span> {{ quantity | plain }}</div>{% endfor %}
   </div>
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="plan-tools">
-  <h2 class="h5" id="plan-tools">{{ t("supply_planner.ui.plan.tools") }}</h2>
+<section class="card mb-4" aria-labelledby="plan-tools">
+  <div class="card-header"><h2 class="card-title" id="plan-tools">{{ t("supply_planner.ui.plan.tools") }}</h2></div>
+  <div class="card-body">
   <h3 class="h6">{{ t("supply_planner.ui.plan.tool.even") }}</h3>
-  <form method="post" action="{{ base }}/even" class="row g-2 mb-3">{{ csrf() }}
+  <form method="post" action="{{ base }}/even" class="row g-3 align-items-end mb-3">{{ csrf() }}
     {{ qty("total", t("supply_planner.ui.plan.annual_total")) }}{{ day("first_day", t("supply_planner.ui.plan.first_day"), first_week) }}
-    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
   <h3 class="h6">{{ t("supply_planner.ui.plan.tool.months") }}</h3>
-  <form method="post" action="{{ base }}/months" class="row g-2 mb-3">{{ csrf() }}
+  <form method="post" action="{{ base }}/months" class="row g-3 align-items-end mb-3">{{ csrf() }}
     {{ qty("total", t("supply_planner.ui.plan.annual_total")) }}{{ day("first_day", t("supply_planner.ui.plan.first_day"), first_week) }}
     {% for m in months %}{{ qty("m" ~ m, t("supply_planner.ui.month." ~ m) ~ ", %") }}{% endfor %}
-    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
   <h3 class="h6">{{ t("supply_planner.ui.plan.tool.analog") }}</h3>
-  <form method="post" action="{{ base }}/analog" class="row g-2 mb-3">{{ csrf() }}
-    <div class="col-md-3"><select class="form-select form-select-sm" name="source_product_id" required aria-label="{{ t('supply_planner.ui.analog') }}">{% for p in analogs %}<option value="{{ p.id }}">{{ p.code or p.external_id }} {{ p.name }}</option>{% endfor %}</select></div>
-    <div class="col-md-2"><select class="form-select form-select-sm" name="source" aria-label="{{ t('supply_planner.ui.plan.source') }}"><option value="plan">{{ t("supply_planner.ui.plan.source.plan") }}</option><option value="history">{{ t("supply_planner.ui.plan.source.history") }}</option></select></div>
+  <form method="post" action="{{ base }}/analog" class="row g-3 align-items-end mb-3">{{ csrf() }}
+    <label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.analog') }}</span><select class="form-select" name="source_product_id" required aria-label="{{ t('supply_planner.ui.analog') }}">{% for p in analogs %}<option value="{{ p.id }}">{{ p.code or p.external_id }} {{ p.name }}</option>{% endfor %}</select></label>
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.plan.source') }}</span><select class="form-select" name="source" aria-label="{{ t('supply_planner.ui.plan.source') }}"><option value="plan">{{ t("supply_planner.ui.plan.source.plan") }}</option><option value="history">{{ t("supply_planner.ui.plan.source.history") }}</option></select></label>
     {{ qty("coefficient", t("supply_planner.ui.analog_coefficient")) }}
-    <div class="col-md-1"><input class="form-control form-control-sm" name="shift_weeks" inputmode="numeric" value="0" aria-label="{{ t('supply_planner.ui.plan.shift_weeks') }}" title="{{ t('supply_planner.ui.plan.shift_weeks') }}"></div>
-    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.plan.shift_weeks') }}</span><input class="form-control" name="shift_weeks" inputmode="numeric" value="0" aria-label="{{ t('supply_planner.ui.plan.shift_weeks') }}" title="{{ t('supply_planner.ui.plan.shift_weeks') }}"></label>
+    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
   <h3 class="h6">{{ t("supply_planner.ui.plan.tool.range") }}</h3>
-  <form method="post" action="{{ base }}/range" class="row g-2 mb-3">{{ csrf() }}
+  <form method="post" action="{{ base }}/range" class="row g-3 align-items-end mb-3">{{ csrf() }}
     {{ day("first_day", t("supply_planner.ui.plan.first_day")) }}{{ day("last_day", t("supply_planner.ui.plan.last_day")) }}{{ qty("quantity", t("supply_planner.ui.plan.week_quantity")) }}
-    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
   <h3 class="h6">{{ t("supply_planner.ui.plan.tool.start") }}</h3>
-  <form method="post" action="{{ base }}/start" class="row g-2 mb-3">{{ csrf() }}
+  <form method="post" action="{{ base }}/start" class="row g-3 align-items-end mb-3">{{ csrf() }}
     {{ day("start_day", t("supply_planner.ui.sales_start")) }}
-    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+    {{ origin_fields(origins, today) }}<div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
   </form>
+  </div>
 </section>
 
 {% if versions %}
 <details><summary>{{ t("supply_planner.ui.history") }}</summary>
-  <table class="table table-sm">
+  <table class="table table-sm table-vcenter">
     <thead><tr><th>{{ t("supply_planner.ui.plan.tool") }}</th><th>{{ t("supply_planner.ui.origin") }}</th><th>{{ t("supply_planner.ui.reason") }}</th><th>{{ t("supply_planner.ui.valid_from") }}</th><th>{{ t("supply_planner.ui.valid_to") }}</th><th>{{ t("supply_planner.ui.author") }}</th></tr></thead>
     <tbody>{% for v in versions %}<tr><td>{{ t("supply_planner.ui.plan.tool." ~ v.tool) }}</td><td>{{ t("supply_planner.ui.origin." ~ v.origin) }}</td><td>{{ v.reason }}</td><td>{{ v.valid_from | dt }}</td><td>{% if v.valid_to %}{{ v.valid_to | dt }}{% endif %}</td><td>{{ v.created_by_login }}</td></tr>{% endfor %}</tbody>
   </table>

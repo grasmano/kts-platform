@@ -4,8 +4,8 @@
 {% set active = "/supply-planner/" %}
 {% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (product.code or ("#" ~ product.external_id) ~ " · " ~ warehouse.name, none)] %}
 {% set base = "/supply-planner/sku/" ~ product.id ~ "/" ~ warehouse.id %}
-{% macro field(name, label, type="text", value="") %}<div class="col-md-2"><input class="form-control form-control-sm" name="{{ name }}" type="{{ type }}" required value="{{ value }}" placeholder="{{ label }}" aria-label="{{ label }}" title="{{ label }}"></div>{% endmacro %}
-{% macro save() %}{{ origin_fields(origins, today) }}<input type="hidden" name="submission" value="{{ new_token() }}"><div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>{% endmacro %}
+{% macro field(name, label, type="text", value="") %}<label class="col-md-2"><span class="form-label d-block">{{ label }}</span><input class="form-control" name="{{ name }}" type="{{ type }}" required value="{{ value }}" aria-label="{{ label }}" title="{{ label }}"></label>{% endmacro %}
+{% macro save() %}{{ origin_fields(origins, today) }}<input type="hidden" name="submission" value="{{ new_token() }}"><div class="col-md-1"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>{% endmacro %}
 {% macro source(s) %}{% if s %}{{ t("supply_planner.ui.origin." ~ s.origin) }} · v{{ s.version }}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}{% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }} · {{ warehouse.name }}</h1>
@@ -13,8 +13,9 @@
 {{ messages(error=error, notice=notice) }}
 
 {% if r %}
-<section class="mb-4" aria-labelledby="card-summary">
-  <h2 class="h5" id="card-summary">{{ t("supply_planner.ui.card.summary") }}</h2>
+<section class="card mb-4" aria-labelledby="card-summary">
+  <div class="card-header"><h2 class="card-title" id="card-summary">{{ t("supply_planner.ui.card.summary") }}</h2></div>
+  <div class="card-body">
   <p>{% for f in current.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error', 'allocation_conflict') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}</p>
   <dl class="row small">
     <dt class="col-md-3">{{ t("supply_planner.ui.card.components") }}</dt>
@@ -32,109 +33,125 @@
   </dl>
   <h3 class="h6">{{ t("supply_planner.ui.card.steps") }}</h3>
   <ol class="small">{% for step in r.steps %}<li>{{ t("supply_planner.ui.step." ~ step.code) }}{% for k, v in step.items() if k != "code" %} · {{ k }} = {{ v | day }}{% endfor %}</li>{% endfor %}</ol>
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="card-weeks">
-  <h2 class="h5" id="card-weeks">{{ t("supply_planner.ui.card.projection") }}</h2>
+<section class="card mb-4" aria-labelledby="card-weeks">
+  <div class="card-header"><h2 class="card-title" id="card-weeks">{{ t("supply_planner.ui.card.projection") }}</h2></div>
+  <div class="card-body">
   <p class="small muted">{{ t("supply_planner.ui.card.week_components") }}</p>
   <div class="table-responsive"><table class="table table-sm small">
     <thead><tr><th>{{ t("supply_planner.ui.card.week") }}</th><th>P</th><th>S</th><th>G</th><th>F</th><th>E</th><th>R</th><th>J</th><th>{{ t("supply_planner.ui.reserve") }}</th><th>X</th></tr></thead>
     <tbody>{% for w in r.weeks %}<tr{% if w.balance and w.balance.startswith("-") %} class="table-danger"{% endif %}><td>{{ w.week | day }}</td><td>{{ w.plan }}</td><td>{{ w.seasonality }}</td><td>{{ w.growth }}</td><td>{{ w.forecast }}{% if w.base is defined and w.base != w.forecast %} <span class="muted">({{ w.base }})</span>{% endif %}</td><td>{{ w.need }}</td><td>{{ w.receipt }}</td><td>{{ w.balance if w.balance is not none else "—" }}</td><td>{{ w.reserve }}</td><td>{{ w.lost if w.lost is not none else "—" }}</td></tr>{% endfor %}</tbody>
   </table></div>
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="card-incoming">
-  <h2 class="h5" id="card-incoming">{{ t("supply_planner.ui.card.incoming") }}</h2>
+<section class="card mb-4" aria-labelledby="card-incoming">
+  <div class="card-header"><h2 class="card-title" id="card-incoming">{{ t("supply_planner.ui.card.incoming") }}</h2></div>
+  <div class="card-body">
   <ul class="small">{% for i in r.incoming or [] %}<li>{{ i.eta | day or t("supply_planner.ui.flag.no_eta") }}: {{ i.quantity }} ({{ t("supply_planner.ui.card.source." ~ i.source) }}{% if i.ref %} {{ i.ref[0] }}/{{ i.ref[1] }}{% endif %}){% if i.eta_passed %} <span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.eta_passed") }}</span>{% endif %}</li>{% else %}<li class="muted">—</li>{% endfor %}</ul>
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="card-history">
-  <h2 class="h5" id="card-history">{{ t("supply_planner.ui.card.history") }}</h2>
+<section class="card mb-4" aria-labelledby="card-history">
+  <div class="card-header"><h2 class="card-title" id="card-history">{{ t("supply_planner.ui.card.history") }}</h2></div>
+  <div class="card-body">
   <ul class="small list-inline">{% for h in history %}<li class="list-inline-item">{{ h.week | day }}: {{ h.regular }}{% if h.one_off != "0" %} (+{{ h.one_off }}){% endif %}{% if h.availability == "without" %} <span class="badge text-bg-secondary">{{ t("supply_planner.ui.card.without") }}</span>{% endif %}</li>{% endfor %}</ul>
   {% if can_edit %}<p class="small"><a href="/supply-planner/plans/{{ product.id }}/{{ warehouse.id }}">{{ t("supply_planner.ui.nav.plans") }}</a></p>{% endif %}
+  </div>
 </section>
 {% else %}
 <p class="muted">{{ t("supply_planner.ui.card.no_result") }}</p>
 {% endif %}
 
 {% if manual_warehouse %}
-<section class="mb-4" aria-labelledby="card-stock">
-  <h2 class="h5" id="card-stock">{{ t("supply_planner.ui.card.stock") }}</h2>
+<section class="card mb-4" aria-labelledby="card-stock">
+  <div class="card-header"><h2 class="card-title" id="card-stock">{{ t("supply_planner.ui.card.stock") }}</h2></div>
+  <div class="card-body">
   <p class="small">{% if stock %}{{ stock.counted_on | day }}: {{ stock.physical | plain }} / {{ t("supply_planner.ui.table.reserved") }} {{ stock.reserved | plain }} {{ stamp(stock) }}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}</p>
   {% if can_edit %}
-  <form method="post" action="{{ base }}/stock" class="row g-2">{{ csrf() }}
+  <form method="post" action="{{ base }}/stock" class="row g-3 align-items-end">{{ csrf() }}
     {{ field("counted_on", t("supply_planner.ui.card.counted_on"), "date") }}{{ field("physical", t("supply_planner.ui.table.physical")) }}{{ field("reserved", t("supply_planner.ui.table.reserved"), value="0") }}{{ save() }}
   </form>
   {% endif %}
+  </div>
 </section>
 {% endif %}
 
-<section class="mb-4" aria-labelledby="card-overrides">
-  <h2 class="h5" id="card-overrides">{{ t("supply_planner.ui.card.overrides") }}</h2>
+<section class="card mb-4" aria-labelledby="card-overrides">
+  <div class="card-header"><h2 class="card-title" id="card-overrides">{{ t("supply_planner.ui.card.overrides") }}</h2></div>
+  <div class="card-body">
   <ul class="small">{% for o in overrides %}<li>{{ o.first_week | day }} — {{ o.last_week | day }}: {{ t("supply_planner.ui.card.kind." ~ o.kind) }} {{ o.amount | plain }}{% if not o.active %} <span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %} {{ stamp(o) }}
-    {% if can_edit and o.active %}<form method="post" action="{{ base }}/overrides/off" class="row g-1 mt-1">{{ csrf() }}<input type="hidden" name="override_id" value="{{ o.override_id }}">{{ save() }}</form>{% endif %}</li>{% else %}<li class="muted">—</li>{% endfor %}</ul>
+    {% if can_edit and o.active %}<form method="post" action="{{ base }}/overrides/off" class="row g-3 align-items-end mt-1">{{ csrf() }}<input type="hidden" name="override_id" value="{{ o.override_id }}">{{ save() }}</form>{% endif %}</li>{% else %}<li class="muted">—</li>{% endfor %}</ul>
   {% if can_edit %}
-  <form method="post" action="{{ base }}/overrides" class="row g-2">{{ csrf() }}
+  <form method="post" action="{{ base }}/overrides" class="row g-3 align-items-end">{{ csrf() }}
     {{ field("first_day", t("supply_planner.ui.plan.first_day"), "date") }}{{ field("last_day", t("supply_planner.ui.plan.last_day"), "date") }}
-    <div class="col-md-2"><select class="form-select form-select-sm" name="kind" aria-label="{{ t('supply_planner.ui.card.kind') }}">{% for k in ("value", "units", "percent") %}<option value="{{ k }}">{{ t("supply_planner.ui.card.kind." ~ k) }}</option>{% endfor %}</select></div>
+    <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.card.kind') }}</span><select class="form-select" name="kind" aria-label="{{ t('supply_planner.ui.card.kind') }}">{% for k in ("value", "units", "percent") %}<option value="{{ k }}">{{ t("supply_planner.ui.card.kind." ~ k) }}</option>{% endfor %}</select></label>
     {{ field("amount", t("supply_planner.ui.card.amount")) }}{{ save() }}
   </form>
   {% endif %}
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="card-needs">
-  <h2 class="h5" id="card-needs">{{ t("supply_planner.ui.card.needs") }}</h2>
+<section class="card mb-4" aria-labelledby="card-needs">
+  <div class="card-header"><h2 class="card-title" id="card-needs">{{ t("supply_planner.ui.card.needs") }}</h2></div>
+  <div class="card-body">
   <ul class="small">{% for n in needs %}<li>#{{ n.confirmed_need_id }} {{ n.week | day }}: {{ n.quantity | plain }} — {{ n.source }}{% if not n.active %} <span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %} {{ stamp(n) }}
     <ul>{% for l in links if l.confirmed_need_id == n.confirmed_need_id %}<li>{{ t("supply_planner.ui.card.link") }} {{ l.document_id }}/{{ l.stable_row_id }}: {{ l.quantity | plain }} ({{ t("supply_planner.ui.card.sale") if l.is_sale else t("supply_planner.ui.card.reserve") }})</li>{% endfor %}</ul>
     {% if can_edit %}
-    <form method="post" action="{{ base }}/needs/edit" class="row g-1 mt-1">{{ csrf() }}<input type="hidden" name="need_id" value="{{ n.confirmed_need_id }}">
+    <form method="post" action="{{ base }}/needs/edit" class="row g-3 align-items-end mt-1">{{ csrf() }}<input type="hidden" name="need_id" value="{{ n.confirmed_need_id }}">
       {{ field("day", t("supply_planner.ui.card.need_week"), "date", n.week) }}{{ field("quantity", t("supply_planner.ui.card.amount"), value=(n.quantity | plain)) }}{{ field("source", t("supply_planner.ui.card.source"), value=n.source) }}
       <div class="col-md-1 form-check ms-2"><input class="form-check-input" type="checkbox" name="active" value="true" id="need-active-{{ n.confirmed_need_id }}"{% if n.active %} checked{% endif %}><label class="form-check-label" for="need-active-{{ n.confirmed_need_id }}">{{ t("supply_planner.ui.active") }}</label></div>
       {{ save() }}
     </form>
     {% endif %}</li>{% else %}<li class="muted">—</li>{% endfor %}</ul>
   {% if can_edit %}
-  <form method="post" action="{{ base }}/needs" class="row g-2 mb-2">{{ csrf() }}
+  <form method="post" action="{{ base }}/needs" class="row g-3 align-items-end mb-2">{{ csrf() }}
     {{ field("day", t("supply_planner.ui.card.need_week"), "date") }}{{ field("quantity", t("supply_planner.ui.card.amount")) }}{{ field("source", t("supply_planner.ui.card.source")) }}{{ save() }}
   </form>
   {% if needs %}
-  <form method="post" action="{{ base }}/links" class="row g-2">{{ csrf() }}
-    <div class="col-md-1"><select class="form-select form-select-sm" name="need_id" aria-label="{{ t('supply_planner.ui.card.needs') }}">{% for n in needs if n.active %}<option value="{{ n.confirmed_need_id }}">#{{ n.confirmed_need_id }}</option>{% endfor %}</select></div>
+  <form method="post" action="{{ base }}/links" class="row g-3 align-items-end">{{ csrf() }}
+    <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.card.needs') }}</span><select class="form-select" name="need_id" aria-label="{{ t('supply_planner.ui.card.needs') }}">{% for n in needs if n.active %}<option value="{{ n.confirmed_need_id }}">#{{ n.confirmed_need_id }}</option>{% endfor %}</select></label>
     {{ field("document_id", t("supply_planner.ui.card.document")) }}{{ field("stable_row_id", t("supply_planner.ui.card.row")) }}{{ field("quantity", t("supply_planner.ui.card.amount")) }}{{ save() }}
   </form>
   {% endif %}
   {% endif %}
+  </div>
 </section>
 
 {% if can_edit and ambiguous %}
-<section class="mb-4" aria-labelledby="card-ambiguous">
-  <h2 class="h5" id="card-ambiguous">{{ t("supply_planner.ui.card.ambiguous") }}</h2>
+<section class="card mb-4" aria-labelledby="card-ambiguous">
+  <div class="card-header"><h2 class="card-title" id="card-ambiguous">{{ t("supply_planner.ui.card.ambiguous") }}</h2></div>
+  <div class="card-body">
   <p class="small muted">{{ t("supply_planner.ui.card.ambiguous_help") }}</p>
   {% for a in ambiguous %}
   <div class="small mb-2">{{ t("supply_planner.ui.card.shipment") }} {{ a.ref[0] }}/{{ a.ref[1] }}: {{ a.quantity | plain }} · {{ t("supply_planner.ui.card.draft") }}: {% for ref, q in a.draft %}{{ ref[0] }}/{{ ref[1] }}={{ q | plain }}{% if not loop.last %}; {% endif %}{% else %}—{% endfor %} · {{ t("supply_planner.ui.card.candidates") }}: {% for ref in a.candidates %}{{ ref[0] }}/{{ ref[1] }}{% if not loop.last %}, {% endif %}{% endfor %}{% if a.manual %} · {{ t("supply_planner.ui.card.manual") }}: {% for ref, q in a.manual %}{{ ref[0] }}/{{ ref[1] }}={{ q | plain }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}
     {% if a.conflict %}<div class="text-danger" role="alert"><span class="badge text-bg-danger me-1">{{ t("supply_planner.ui.flag.allocation_conflict") }}</span>{{ t("supply_planner.ui.card.conflict") }}</div>{% endif %}
-    <form method="post" action="{{ base }}/allocations" class="row g-1 mt-1">{{ csrf() }}<input type="hidden" name="document_id" value="{{ a.ref[0] }}"><input type="hidden" name="stable_row_id" value="{{ a.ref[1] }}">
-      <div class="col-md-3"><input class="form-control form-control-sm" name="parts" required maxlength="1000" placeholder="{{ t('supply_planner.ui.card.parts') }}" aria-label="{{ t('supply_planner.ui.card.parts') }}" title="{{ t('supply_planner.ui.card.parts') }}"></div>
+    <form method="post" action="{{ base }}/allocations" class="row g-3 align-items-end mt-1">{{ csrf() }}<input type="hidden" name="document_id" value="{{ a.ref[0] }}"><input type="hidden" name="stable_row_id" value="{{ a.ref[1] }}">
+      <label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.card.parts') }}</span><input class="form-control" name="parts" required maxlength="1000" aria-label="{{ t('supply_planner.ui.card.parts') }}" title="{{ t('supply_planner.ui.card.parts') }}"></label>
       {{ save() }}
     </form>
     {% if a.manual %}
-    <form method="post" action="{{ base }}/allocations/off" class="row g-1 mt-1">{{ csrf() }}<input type="hidden" name="document_id" value="{{ a.ref[0] }}"><input type="hidden" name="stable_row_id" value="{{ a.ref[1] }}">
+    <form method="post" action="{{ base }}/allocations/off" class="row g-3 align-items-end mt-1">{{ csrf() }}<input type="hidden" name="document_id" value="{{ a.ref[0] }}"><input type="hidden" name="stable_row_id" value="{{ a.ref[1] }}">
       {{ origin_fields(origins, today) }}<input type="hidden" name="submission" value="{{ new_token() }}"><div class="col-md-2"><button class="btn btn-sm btn-outline-danger" type="submit">{{ t("supply_planner.ui.card.remove_allocation") }}</button></div>
     </form>
     {% endif %}
   </div>
   {% endfor %}
+  </div>
 </section>
 {% endif %}
 
 {% if can_edit %}
-<section class="mb-4" aria-labelledby="card-marks">
-  <h2 class="h5" id="card-marks">{{ t("supply_planner.ui.card.marks") }}</h2>
+<section class="card mb-4" aria-labelledby="card-marks">
+  <div class="card-header"><h2 class="card-title" id="card-marks">{{ t("supply_planner.ui.card.marks") }}</h2></div>
+  <div class="card-body">
   <ul class="small">{% for o in outages %}<li>{{ t("supply_planner.ui.card.without") }}: {{ o.period_start | day }} — {{ o.period_end | day }} {{ stamp(o) }}</li>{% endfor %}</ul>
-  <form method="post" action="{{ base }}/outages" class="row g-2 mb-2">{{ csrf() }}
+  <form method="post" action="{{ base }}/outages" class="row g-3 align-items-end mb-2">{{ csrf() }}
     {{ field("start", t("supply_planner.ui.closure_from"), "date") }}{{ field("end", t("supply_planner.ui.closure_to"), "date") }}{{ save() }}
   </form>
-  <form method="post" action="{{ base }}/one-off" class="row g-2 mb-2">{{ csrf() }}
+  <form method="post" action="{{ base }}/one-off" class="row g-3 align-items-end mb-2">{{ csrf() }}
     {{ field("document_id", t("supply_planner.ui.card.document")) }}{{ field("stable_row_id", t("supply_planner.ui.card.row")) }}
     <div class="col-md-1 form-check ms-2"><input class="form-check-input" type="checkbox" name="one_off" value="true" id="one-off" checked><label class="form-check-label" for="one-off">{{ t("supply_planner.ui.card.one_off") }}</label></div>
     {{ save() }}
@@ -142,10 +159,11 @@
   {% if manual_warehouse %}
   <h3 class="h6">{{ t("supply_planner.ui.card.inbounds") }}</h3>
   <ul class="small">{% for i in inbounds %}<li>{{ i.day | day }}: {{ i.quantity | plain }} {{ stamp(i) }}</li>{% endfor %}</ul>
-  <form method="post" action="{{ base }}/inbounds" class="row g-2">{{ csrf() }}
+  <form method="post" action="{{ base }}/inbounds" class="row g-3 align-items-end">{{ csrf() }}
     {{ field("day", t("supply_planner.ui.card.inbound_day"), "date") }}{{ field("quantity", t("supply_planner.ui.card.amount")) }}{{ save() }}
   </form>
   {% endif %}
+  </div>
 </section>
 {% endif %}
 {% endblock %}

@@ -11,7 +11,7 @@
 <h1 class="content__title">{{ t("supply_planner.ui.variant.title", number=order.number) }}</h1>
 {{ data_state(freshness) }}
 <p class="small muted">{{ t("supply_planner.ui.variant.help") }}</p>
-<div class="table-responsive"><table class="table table-sm small">
+<div class="card"><div class="table-responsive"><table class="table table-sm table-vcenter card-table">
   <thead><tr>
     <th>{{ t("supply_planner.ui.variant.kind") }}</th><th>ETA</th><th>{{ t("supply_planner.ui.variant.arrival") }}</th><th>{{ t("supply_planner.ui.order.containers") }}</th>
     <th>{{ t("supply_planner.ui.variant.first_shortage") }}</th><th>{{ t("supply_planner.ui.variant.shortage") }}</th><th>{{ t("supply_planner.ui.variant.surplus") }}</th>
@@ -30,5 +30,5 @@
     {% if financials %}<td>{% if v.cost.freight.total is not none %}{{ v.cost.freight.total | plain }} {{ v.cost.freight.currency }}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}</td><td>{{ money(v.per_unit) }}</td><td>{{ money(v.totals.capital_weeks) }}</td><td>{{ money(v.totals.holding_cost) }}</td>{% endif %}
     <td>{% if can_edit and not v.missing %}<form method="post" action="{{ base }}/variants/apply" class="d-flex gap-1">{{ csrf() }}<input type="hidden" name="submission" value="{{ new_token() }}"><input type="hidden" name="version" value="{{ order.version.id }}"><input type="hidden" name="kind" value="{{ v.kind }}"><input type="hidden" name="param" value="{{ v.param or 0 }}"><input class="form-control form-control-sm" name="reason" required minlength="3" maxlength="256" placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"><button class="btn btn-sm btn-outline-primary" type="submit">{{ t("supply_planner.ui.order.apply") }}</button></form>{% endif %}</td>
   </tr>{% endfor %}</tbody>
-</table></div>
+</table></div></div>
 {% endblock %}

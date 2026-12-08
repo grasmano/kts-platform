@@ -118,7 +118,7 @@
       <tbody>
         {% for c in closures[f.factory_id] %}
         <tr><td>{{ c.start | day }}</td><td>{{ c.end | day }}</td><td>{{ t("supply_planner.ui.yes") if c.yearly else t("supply_planner.ui.no") }}</td><td>{{ c.note or "" }}</td>
-          <td><form method="post" action="/supply-planner/admin/factories/calendar/closures/remove" class="row g-3 align-items-end">{{ csrf() }}<input type="hidden" name="factory_id" value="{{ f.factory_id }}"><input type="hidden" name="position" value="{{ loop.index0 }}"><input type="hidden" name="origin" value="manual"><label class="col-8"><span class="form-label d-block">{{ t('supply_planner.ui.reason') }}</span><input class="form-control" name="reason" minlength="3" maxlength="256" required aria-label="{{ t('supply_planner.ui.reason') }}"></label><div class="col-4"><button class="btn btn-sm btn-outline-danger" type="submit">{{ t("supply_planner.ui.remove") }}</button></div></form></td></tr>
+          <td><form method="post" action="/supply-planner/admin/factories/calendar/closures/remove" class="row g-1">{{ csrf() }}<input type="hidden" name="factory_id" value="{{ f.factory_id }}"><input type="hidden" name="position" value="{{ loop.index0 }}"><input type="hidden" name="origin" value="manual"><div class="col-8"><input class="form-control form-control-sm" name="reason" minlength="3" maxlength="256" required placeholder="{{ t('supply_planner.ui.reason') }}" aria-label="{{ t('supply_planner.ui.reason') }}"></div><div class="col-4"><button class="btn btn-sm btn-outline-danger" type="submit">{{ t("supply_planner.ui.remove") }}</button></div></form></td></tr>
         {% else %}
         <tr><td colspan="5" class="muted">{{ t("supply_planner.ui.no_closures") }}</td></tr>
         {% endfor %}

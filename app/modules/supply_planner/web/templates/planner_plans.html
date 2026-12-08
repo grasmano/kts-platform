@@ -11,15 +11,16 @@
 {% if result %}
 <p>{{ t("supply_planner.ui.plans_counts", rows=result.rows, plans=result.plans, saved=result.saved, unchanged=result.unchanged) }}</p>
 {% if result.errors %}
-<table class="table table-sm"><thead><tr><th>{{ t("supply_planner.ui.import_row") }}</th><th>{{ t("supply_planner.ui.import_problem") }}</th></tr></thead>
+<table class="table table-sm table-vcenter"><thead><tr><th>{{ t("supply_planner.ui.import_row") }}</th><th>{{ t("supply_planner.ui.import_problem") }}</th></tr></thead>
   <tbody>{% for number, problem in result.errors[:200] %}<tr><td>{{ number }}</td><td>{{ t("supply_planner.ui.import." ~ problem) }}</td></tr>{% endfor %}</tbody></table>
 {% endif %}
 {% endif %}
 
-<section class="mb-4" aria-labelledby="plans-list">
-  <h2 class="h5" id="plans-list">{{ t("supply_planner.ui.plans.list") }}</h2>
+<section class="card mb-4" aria-labelledby="plans-list">
+  <div class="card-header"><h2 class="card-title" id="plans-list">{{ t("supply_planner.ui.plans.list") }}</h2></div>
+  <div class="card-body">
   {% if products and warehouses %}
-  <table class="table table-sm">
+  <table class="table table-sm table-vcenter">
     <thead><tr><th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.dq.name") }}</th>{% for w in warehouses %}<th>{{ w.name }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for p in products %}
@@ -33,16 +34,19 @@
   {% else %}
   <p class="muted">{{ t("supply_planner.ui.plans.none") }}</p>
   {% endif %}
+  </div>
 </section>
 
-<section class="mb-4" aria-labelledby="plans-import">
-  <h2 class="h5" id="plans-import">{{ t("supply_planner.ui.plans.import") }}</h2>
+<section class="card mb-4" aria-labelledby="plans-import">
+  <div class="card-header"><h2 class="card-title" id="plans-import">{{ t("supply_planner.ui.plans.import") }}</h2></div>
+  <div class="card-body">
   <p class="muted">{{ t("supply_planner.ui.plans.import_intro") }}</p>
-  <form method="post" action="/supply-planner/plans/import" enctype="multipart/form-data" class="row g-2">
+  <form method="post" action="/supply-planner/plans/import" enctype="multipart/form-data" class="row g-3 align-items-end">
     {{ csrf() }}
-    <div class="col-md-3"><input class="form-control form-control-sm" type="file" name="workbook" accept=".xlsx" required aria-label="{{ t('supply_planner.ui.plans.import') }}"></div>
+    <label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.plans.import') }}</span><input class="form-control" type="file" name="workbook" accept=".xlsx" required aria-label="{{ t('supply_planner.ui.plans.import') }}"></label>
     {{ origin_fields(origins, today) }}
     <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("supply_planner.ui.import_button") }}</button></div>
   </form>
+  </div>
 </section>
 {% endblock %}
