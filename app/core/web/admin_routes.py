@@ -548,6 +548,10 @@ def settings_view(
     current = next((view for view in sections if view.section.key == section_key), None)
     if current is None:
         raise Forbidden(settings_store.section_permission(section), auth.actor(request))
+    if status_code == 200 and not current.items and len(current.links) == 1:
+        # Nothing to change here and one screen to go to: that screen, without a page between
+        # (owner, UAT of Gate 5).
+        return pages.redirect(current.links[0].path)
     return pages.render(
         request,
         "admin_settings.html",

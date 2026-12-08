@@ -56,13 +56,12 @@ def test_a_module_administrator_reaches_the_module_section_only(
     sign_in(client, person)
     home = client.get("/").text
     assert 'href="/admin/settings"' in home
+    # The module's section, its only one, holds one page: the settings open on that page.
     page = client.get("/admin/settings")
-    assert page.status_code == 200
-    assert 'id="section-logistics_audit"' in page.text
-    assert 'href="/logistics-audit/settings"' in page.text
-    assert 'id="section-platform"' not in page.text
+    assert page.status_code == 200 and str(page.url).endswith("/logistics-audit/settings")
+    assert 'href="/admin/settings/logistics_audit"' in page.text  # the side menu
+    assert 'href="/admin/settings/platform"' not in page.text
     assert "core.default_language" not in page.text
-    assert client.get("/admin/settings/logistics_audit").status_code == 200
     # Another section's page is refused by the server, not just left out of the menu.
     assert client.get("/admin/settings/platform").status_code == 403
     # A change of a platform setting is refused by the server, not just hidden.
@@ -191,5 +190,7 @@ def test_a_journal_reader_alone_reaches_the_journal_through_the_settings(
 ) -> None:
     sign_in(client, make_person(engine, app, "auditor", ("core.auditor",)))
     assert 'href="/admin/settings"' in client.get("/").text
-    page = client.get("/admin/settings/security").text
-    assert 'href="/admin/audit"' in page and 'href="/admin/users"' not in page
+    # The journal is the reader's one screen of the section: the section opens it directly.
+    opened = client.get("/admin/settings/security", follow_redirects=False)
+    assert opened.status_code == 303 and opened.headers["location"] == "/admin/audit"
+    assert client.get("/admin/settings").status_code == 200

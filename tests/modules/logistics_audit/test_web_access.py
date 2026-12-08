@@ -162,8 +162,10 @@ def test_the_settings_page_is_in_the_platform_settings_for_operators(
     assert page.status_code == 200
     side = page.text[page.text.index('<nav class="card side-menu"') :]
     assert 'active" href="/admin/settings/logistics_audit" aria-current="page"' in side
-    section = operator.get("/admin/settings/logistics_audit").text
-    assert 'href="/logistics-audit/settings"' in section
+    # The section holds this one page only: it opens the page itself (owner, UAT of Gate 5).
+    section = operator.get("/admin/settings/logistics_audit", follow_redirects=False)
+    assert section.status_code == 303
+    assert section.headers["location"] == "/logistics-audit/settings"
     viewer = people["viewer"]
     assert viewer.get("/logistics-audit/settings").status_code == 403
     assert 'href="/admin/settings"' not in viewer.get("/logistics-audit/").text
