@@ -1,72 +1,133 @@
 <!doctype html>
+{%- from "_icons.html" import icon %}
+{#- The shell (owner, UAT of Gate 5; Tabler 1.8.2 over Bootstrap 5.3): the main sections, the
+    languages, the theme, the settings and the user on top; the screens of the current section in
+    a side menu on the left. The layout lives here only: a top-only or side-only menu is a change
+    of this file. A page names its place with `active` (a module key or path, or
+    "/admin/settings") and, in the settings, `section` (the settings section's key). -#}
+{%- set signed_in = auth and auth.state == "active" %}
+{%- set found = namespace(module=none) %}
+{%- for module in modules if module.available and (active == module.key or (active and active.startswith(module.path))) %}{% set found.module = module %}{% endfor %}
+{%- set module_here = found.module %}
+{%- set side_settings = signed_in and active == "/admin/settings" and settings_menu %}
+{%- set side_module = signed_in and module_here and module_menus.get(module_here.key) %}
 <html lang="{{ lang }}" data-theme="light" data-bs-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ t("app.title") }}{% endblock %}</title>
   <script src="/static/js/theme-init.js"></script>
-  <link rel="stylesheet" href="/static/vendor/bootstrap/css/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/tabler/css/tabler.min.css">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/app.css">
   {% block head %}{% endblock %}
 </head>
 <body data-ui-text='{{ ui_text | tojson }}'>
-  <header class="header navbar sticky-top">
-    <div class="d-flex align-items-center gap-3 flex-wrap">
-      <a class="header__title navbar-brand" href="/">{{ t("app.title") }}</a>
-      {% if auth and auth.state == "active" %}
-      <nav class="nav nav-underline" aria-label="{{ t('ui.nav.label') }}">
-        <a class="nav-link{% if active == 'home' %} active{% endif %}" href="/"{% if active == 'home' %} aria-current="page"{% endif %}>{{ t("ui.nav.home") }}</a>
-        {% for module in modules %}
-        {% if module.available %}
-        <a class="nav-link{% if active == module.key %} active{% endif %}" href="{{ module.path }}"{% if active == module.key %} aria-current="page"{% endif %}>{{ t(module.title_key) }}</a>
-        {% else %}
-        <span class="nav-link" aria-disabled="true" title="{{ t('ui.module.planned') }}">{{ t(module.title_key) }}</span>
-        {% endif %}
-        {% endfor %}
-        {% for path, key in admin_links %}
-        <a class="nav-link{% if active == path %} active{% endif %}" href="{{ path }}"{% if active == path %} aria-current="page"{% endif %}>{{ t(key) }}</a>
-        {% endfor %}
-      </nav>
+<div class="page">
+  <header class="navbar navbar-expand-md sticky-top d-print-none shell-header">
+    <div class="container-fluid">
+      {% if signed_in %}
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#shell-menu" aria-controls="shell-menu" aria-expanded="false" aria-label="{{ t('ui.nav.label') }}"><span class="navbar-toggler-icon"></span></button>
       {% endif %}
-    </div>
-    <div class="d-flex align-items-center gap-3">
-      <span id="backend-status" class="backend-status" role="status" aria-live="polite">
-        <span class="backend-status__dot" aria-hidden="true"></span>
-        <span class="backend-status__text">{{ t("ui.backend.checking") }}</span>
-      </span>
-      <div class="btn-group btn-group-sm" role="group" aria-label="{{ t('ui.language.label') }}">
-        {% for code in languages %}
-        <button type="button" class="btn btn-outline-secondary{% if code == lang %} active{% endif %}"
-                data-lang="{{ code }}"{% if code == lang %} aria-current="true"{% endif %}>{{ code | upper }}</button>
+      <a class="navbar-brand pe-0 pe-md-3 shell-brand" href="/">{{ t("app.title") }}</a>
+      <div class="navbar-nav flex-row order-md-last align-items-center gap-2">
+        <span id="backend-status" class="backend-status d-none d-lg-inline-flex" role="status" aria-live="polite">
+          <span class="backend-status__dot" aria-hidden="true"></span>
+          <span class="backend-status__text">{{ t("ui.backend.checking") }}</span>
+        </span>
+        <div class="btn-group btn-group-sm" role="group" aria-label="{{ t('ui.language.label') }}">
+          {% for code in languages %}
+          <button type="button" class="btn{% if code == lang %} btn-primary active{% else %} btn-outline-secondary{% endif %}"
+                  data-lang="{{ code }}"{% if code == lang %} aria-current="true"{% endif %}>{{ code | upper }}</button>
+          {% endfor %}
+        </div>
+        <button type="button" id="theme-toggle" class="btn btn-sm btn-outline-secondary">{{ t("ui.theme.dark") }}</button>
+        {% if signed_in %}
+        {% for path, key in admin_links %}
+        <a class="btn btn-sm{% if active == path %} btn-primary{% else %} btn-outline-secondary{% endif %}" href="{{ path }}"{% if active == path %} aria-current="page"{% endif %}>{{ icon("settings") }}<span class="d-none d-xl-inline ms-1">{{ t(key) }}</span><span class="visually-hidden d-xl-none">{{ t(key) }}</span></a>
         {% endfor %}
+        <div class="nav-item dropdown">
+          <a href="/account" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="{{ auth.display_name }}" aria-expanded="false">
+            <span class="avatar avatar-sm" aria-hidden="true">{{ icon("user") }}</span>
+            <span class="d-none d-xl-block ps-2 text-reset">{{ auth.display_name }}</span>
+          </a>
+          <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+            <a class="dropdown-item" href="/account">{{ icon("user") }}<span class="ms-2">{{ t("ui.account.title") }}</span></a>
+            <div class="dropdown-divider"></div>
+            <form method="post" action="/logout">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="dropdown-item">{{ icon("logout") }}<span class="ms-2">{{ t("ui.auth.logout") }}</span></button>
+            </form>
+          </div>
+        </div>
+        {% endif %}
       </div>
-      <button type="button" id="theme-toggle" class="btn btn-sm btn-outline-secondary">{{ t("ui.theme.dark") }}</button>
-      {% if auth and auth.state == "active" %}
-      <a class="btn btn-sm btn-outline-secondary" href="/account">{{ auth.display_name }}</a>
-      <form method="post" action="/logout" class="d-inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="btn btn-sm btn-outline-secondary">{{ t("ui.auth.logout") }}</button>
-      </form>
+      {% if signed_in %}
+      <div class="collapse navbar-collapse" id="shell-menu">
+        <nav class="navbar-nav shell-menu" aria-label="{{ t('ui.nav.label') }}">
+          <a class="nav-link{% if active == 'home' %} active{% endif %}" href="/"{% if active == 'home' %} aria-current="page"{% endif %}><span class="nav-link-icon">{{ icon("home") }}</span><span class="nav-link-title">{{ t("ui.nav.home") }}</span></a>
+          {% for module in modules %}
+          {% if module.available %}
+          {% set here = module_here and module_here.key == module.key %}
+          <a class="nav-link{% if here %} active{% endif %}" href="{{ module.path }}"{% if here %} aria-current="page"{% endif %}><span class="nav-link-title">{{ t(module.title_key) }}</span></a>
+          {% else %}
+          <span class="nav-link" aria-disabled="true" title="{{ t('ui.module.planned') }}"><span class="nav-link-title">{{ t(module.title_key) }}</span></span>
+          {% endif %}
+          {% endfor %}
+        </nav>
+      </div>
       {% endif %}
     </div>
   </header>
-  <main class="content container-fluid">
-    {% if crumbs %}
-    {# Where the page is: home, then each level above it (owner, 04.12.2026). #}
-    <nav aria-label="{{ t('ui.crumbs.label') }}">
-      <ol class="breadcrumb">
-        <li class="breadcrumb-item"><a href="/">{{ t("ui.nav.home") }}</a></li>
-        {% for label, href in crumbs %}
-        {% if loop.last %}<li class="breadcrumb-item active" aria-current="page">{{ label }}</li>
-        {% elif href %}<li class="breadcrumb-item"><a href="{{ href }}">{{ label }}</a></li>
-        {% else %}<li class="breadcrumb-item">{{ label }}</li>{% endif %}
-        {% endfor %}
-      </ol>
-    </nav>
-    {% endif %}
-    {% block content %}{% endblock %}
-  </main>
+  <div class="page-wrapper">
+    <div class="page-body">
+      <div class="container-fluid">
+        {% if crumbs %}
+        {# Where the page is: home, then each level above it (owner, 04.12.2026). #}
+        <nav aria-label="{{ t('ui.crumbs.label') }}" class="mb-3">
+          <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="/">{{ t("ui.nav.home") }}</a></li>
+            {% for label, href in crumbs %}
+            {% if loop.last %}<li class="breadcrumb-item active" aria-current="page">{{ label }}</li>
+            {% elif href %}<li class="breadcrumb-item"><a href="{{ href }}">{{ label }}</a></li>
+            {% else %}<li class="breadcrumb-item">{{ label }}</li>{% endif %}
+            {% endfor %}
+          </ol>
+        </nav>
+        {% endif %}
+        <div class="{{ 'row g-4' if side_settings or side_module else '' }}">
+          {% if side_settings or side_module %}
+          <aside class="col-12 col-md-3 col-xxl-2">
+            <nav class="card side-menu" aria-label="{{ t('ui.settings.sections') if side_settings else t(module_here.title_key) }}">
+              <div class="list-group list-group-flush">
+                {% if side_settings %}
+                {% for key, title_key in settings_menu %}
+                {% set here = section is defined and section == key %}
+                <a class="list-group-item list-group-item-action{% if here %} active{% endif %}" href="/admin/settings/{{ key }}"{% if here %} aria-current="page"{% endif %}>{{ t(title_key) }}</a>
+                {% endfor %}
+                {% else %}
+                {% for path, key in side_module %}
+                {% set here = request.url.path == path or (path != module_here.path and request.url.path.startswith(path.rstrip('/') ~ '/')) %}
+                <a class="list-group-item list-group-item-action{% if here %} active{% endif %}" href="{{ path }}"{% if here %} aria-current="page"{% endif %}>{{ t(key) }}</a>
+                {% endfor %}
+                {% endif %}
+              </div>
+            </nav>
+          </aside>
+          <div class="col-12 col-md-9 col-xxl-10">
+          {% endif %}
+          <main class="content">
+            {% block content %}{% endblock %}
+          </main>
+          {% if side_settings or side_module %}
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
   <script src="/static/js/app.js"></script>
   <script src="/static/js/forms.js"></script>
   {% block scripts %}{% endblock %}

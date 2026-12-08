@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set active = "/admin/settings" %}
+{% set section = "security" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.security"), "/admin/settings/security"), (t("ui.admin.users"), "/admin/users"), (user.display_name, "/admin/users/" ~ user.id), (t("ui.admin.link_title." ~ kind), none)] %}
 {% block content %}
 <h1 class="content__title">{{ t("ui.admin.link_title." ~ kind) }}</h1>

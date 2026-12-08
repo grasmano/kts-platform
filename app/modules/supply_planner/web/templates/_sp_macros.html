@@ -17,3 +17,24 @@
   <p class="mb-0">{{ t("supply_planner.ui.freshness.title") }}: {% for row in freshness %}{{ t(row.title_key) }} {{ (row.last_success_at | dt) if row.last_success_at else "—" }}{% if row.stale %} <span class="badge text-bg-warning">{{ t("ui.integrations.stale") }}</span>{% endif %}{% if not loop.last %}; {% endif %}{% else %}{{ t("supply_planner.ui.freshness.none") }}{% endfor %}</p>
 </section>
 {% endmacro %}
+{#- A field with its label above it (owner, UAT of Gate 5: placeholders alone left a filled field
+    unnamed). The label wraps the control, so no id is needed to tie them. -#}
+{% macro labelled(label, cls="col-md-3") %}<label class="{{ cls }}"><span class="form-label d-block">{{ label }}</span>{{ caller() }}</label>{% endmacro %}
+{#- The origin of a value (D-61), who in KTS confirmed it and when, and the reason of the change:
+    labelled, for the forms of the Tabler look. -#}
+{% macro origin_block(origins, today) %}
+{% call labelled(t("supply_planner.ui.origin"), "col-md-4") %}
+  <select class="form-select" name="origin">
+    {% for o in origins %}<option value="{{ o }}">{{ t('supply_planner.ui.origin.' ~ o) }}</option>{% endfor %}
+  </select>
+{% endcall %}
+{% call labelled(t("supply_planner.ui.confirmed_by"), "col-md-5") %}
+  <input class="form-control" name="confirmed_by" maxlength="128">
+{% endcall %}
+{% call labelled(t("supply_planner.ui.confirmed_on"), "col-md-3") %}
+  <input class="form-control" type="date" name="confirmed_on" max="{{ today }}">
+{% endcall %}
+{% call labelled(t("supply_planner.ui.reason"), "col-12") %}
+  <input class="form-control" name="reason" minlength="3" maxlength="256" required>
+{% endcall %}
+{% endmacro %}

@@ -114,6 +114,13 @@ def context(request: Request, **extra: Any) -> dict[str, Any]:
         "auth": auth,
         "permissions": permissions,
         "admin_links": admin_links(permissions),
+        # Side menus (owner, UAT of Gate 5): the settings' sections, each module's own screens.
+        "settings_menu": settings_store.visible_section_titles(permissions),
+        "module_menus": {
+            module.key: module.side_menu(permissions)
+            for module in modules
+            if module.side_menu is not None and auth and auth.state == "active"
+        },
         "show_admin": bool(ADMIN_AREA & permissions),
         "csrf_token": csrf,
         "ui_text": {key: template(key, language) for key in SCRIPT_TEXT_KEYS},

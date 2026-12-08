@@ -3,7 +3,6 @@
 {% set active = "/supply-planner/" %}
 {% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (t("supply_planner.ui.card.missing"), none)] %}
 {% block content %}
-<nav class="mb-3">{% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}</nav>
 <h1 class="content__title">{{ t("supply_planner.ui.card.missing") }}</h1>
 {{ data_state(freshness) }}
 {% endblock %}

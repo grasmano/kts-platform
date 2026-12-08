@@ -68,7 +68,8 @@ def test_page_has_no_inline_script_or_handlers(client: TestClient) -> None:
     # data for scripts goes through data-* attributes.
     html = client.get("/login").text
     scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, flags=re.S)
-    assert len(scripts) == 3  # theme-init.js, app.js, forms.js
+    # theme-init.js, Bootstrap's own bundle (menus of the Tabler shell), app.js, forms.js
+    assert len(scripts) == 4
     for attrs, body in scripts:
         assert "src=" in attrs and not body.strip()
     assert not re.search(r"\son[a-z]+=", html)
@@ -123,10 +124,12 @@ def test_static_assets_are_served(client: TestClient) -> None:
         "/static/js/forms.js",
         "/static/js/theme-init.js",
         "/static/css/tokens.css",
-        "/static/vendor/bootstrap/css/bootstrap.min.css",
+        "/static/vendor/tabler/css/tabler.min.css",
+        "/static/vendor/bootstrap/js/bootstrap.bundle.min.js",
     ):
         assert client.get(path).status_code == 200, path
     assert (STATIC_DIR / "vendor" / "bootstrap" / "LICENSE").is_file()
+    assert (STATIC_DIR / "vendor" / "tabler" / "LICENSE").is_file()
 
 
 def test_healthz_reports_only_status(client: TestClient) -> None:

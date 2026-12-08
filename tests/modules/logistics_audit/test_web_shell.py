@@ -33,9 +33,10 @@ def ui_text(page: str) -> dict[str, str]:
 def test_page_needs_no_internet(client: TestClient) -> None:
     page = client.get("/logistics-audit/").text
     assert re.findall(r'(?:src|href)="(?:https?:)?//', page) == []
-    for asset in ("css/bootstrap.min.css", "js/bootstrap.bundle.min.js"):
-        assert f"/static/vendor/bootstrap/{asset}" in page
-        assert client.get(f"/static/vendor/bootstrap/{asset}").status_code == 200
+    # The shell's look (Tabler over Bootstrap 5.3) and Bootstrap's script, once, from the shell.
+    for asset in ("tabler/css/tabler.min.css", "bootstrap/js/bootstrap.bundle.min.js"):
+        assert page.count(f"/static/vendor/{asset}") == 1
+        assert client.get(f"/static/vendor/{asset}").status_code == 200
 
 
 def test_bootstrap_keeps_its_own_licence() -> None:

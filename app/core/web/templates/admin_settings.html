@@ -1,43 +1,47 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
+{% set section = current.section.key %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t(current.section.title_key), none)] %}
 {% block content %}
-<h1 class="content__title">{{ t("ui.admin.settings") }}</h1>
+<h1 class="content__title">{{ t(current.section.title_key) }}</h1>
 {{ messages(error=error) }}
-{% if sections | length > 1 %}
-<nav class="nav nav-pills mb-4" aria-label="{{ t('ui.settings.sections') }}">
-  {% for view in sections %}{% set here = view.section.key == current.section.key %}<a class="nav-link{{ ' active' if here }}"{% if here %} aria-current="page"{% endif %} href="/admin/settings/{{ view.section.key }}">{{ t(view.section.title_key) }}</a>{% endfor %}
-</nav>
-{% endif %}
 {% set view = current %}
 <section id="section-{{ view.section.key }}">
   {% if view.links %}
-  <ul class="list-unstyled mb-4">
-    {% for link in view.links %}<li><a href="{{ link.path }}">{{ t(link.title_key) }}</a></li>{% endfor %}
-  </ul>
+  <div class="card mb-4">
+    <div class="list-group list-group-flush">
+      {% for link in view.links %}<a class="list-group-item list-group-item-action" href="{{ link.path }}">{{ t(link.title_key) }}</a>{% endfor %}
+    </div>
+  </div>
   {% endif %}
   {% for item, value, versions in view.items %}
-  <div class="mb-4" id="setting-{{ item.key }}">
-    <h2 class="h6">{{ t(item.title_key) }}</h2>
-    <form method="post" action="/admin/settings/{{ item.key }}" class="row g-2 mb-2">
-      {{ csrf() }}
-      <div class="col-md-3">
-        {% if item.choices %}
-        <select class="form-select" name="value" aria-label="{{ t(item.title_key) }}">{% for c in item.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
-        {% elif item.integer %}
-        <input class="form-control" name="value" inputmode="numeric" maxlength="12" value="{{ value }}" aria-label="{{ t(item.title_key) }}">
-        {% else %}
-        <input class="form-control" name="value" maxlength="256" value="{{ value }}" aria-label="{{ t(item.title_key) }}">
-        {% endif %}
-      </div>
-      <div class="col-md-5"><input class="form-control" name="comment" maxlength="256" placeholder="{{ t('ui.settings.comment') }}" aria-label="{{ t('ui.settings.comment') }}"></div>
-      <div class="col-md-4"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
-    </form>
-    <table class="table table-sm">
-      <thead><tr><th>{{ t("ui.settings.value") }}</th><th>{{ t("ui.settings.valid_from") }}</th><th>{{ t("ui.settings.author") }}</th><th>{{ t("ui.settings.comment") }}</th></tr></thead>
-      <tbody>{% for v in versions %}<tr><td>{{ v.value }}</td><td>{{ v.valid_from | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.comment or "" }}</td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("ui.settings.default", value=item.default) }}</td></tr>{% endfor %}</tbody>
-    </table>
+  <div class="card mb-4" id="setting-{{ item.key }}">
+    <div class="card-header"><h2 class="card-title">{{ t(item.title_key) }}</h2></div>
+    <div class="card-body">
+      <form method="post" action="/admin/settings/{{ item.key }}" class="row g-3 align-items-end">
+        {{ csrf() }}
+        <label class="col-md-3"><span class="form-label d-block">{{ t("ui.settings.value") }}</span>
+          {% if item.choices %}
+          <select class="form-select" name="value">{% for c in item.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+          {% elif item.integer %}
+          <input class="form-control" name="value" inputmode="numeric" maxlength="12" value="{{ value }}">
+          {% else %}
+          <input class="form-control" name="value" maxlength="256" value="{{ value }}">
+          {% endif %}
+        </label>
+        <label class="col-md-6"><span class="form-label d-block">{{ t("ui.settings.comment") }}</span>
+          <input class="form-control" name="comment" maxlength="256">
+        </label>
+        <div class="col-md-3"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+      </form>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm card-table">
+        <thead><tr><th>{{ t("ui.settings.value") }}</th><th>{{ t("ui.settings.valid_from") }}</th><th>{{ t("ui.settings.author") }}</th><th>{{ t("ui.settings.comment") }}</th></tr></thead>
+        <tbody>{% for v in versions %}<tr><td>{{ v.value }}</td><td>{{ v.valid_from | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.comment or "" }}</td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("ui.settings.default", value=item.default) }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
   </div>
   {% endfor %}
   {% if not view.items and not view.links %}

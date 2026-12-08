@@ -8,7 +8,6 @@
 {% macro save() %}{{ origin_fields(origins, today) }}<input type="hidden" name="submission" value="{{ new_token() }}"><div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>{% endmacro %}
 {% macro source(s) %}{% if s %}{{ t("supply_planner.ui.origin." ~ s.origin) }} · v{{ s.version }}{% else %}{{ t("supply_planner.ui.no_data") }}{% endif %}{% endmacro %}
 {% block content %}
-<nav class="mb-3">{% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}</nav>
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }} · {{ warehouse.name }}</h1>
 {{ data_state(freshness, calculated_at) }}
 {{ messages(error=error, notice=notice) }}

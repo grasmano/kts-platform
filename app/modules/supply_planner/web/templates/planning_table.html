@@ -3,14 +3,8 @@
 {% set active = "/supply-planner/" %}
 {% set crumbs = [(t("ui.module.supply_planner"), none)] %}
 {% macro num(value) %}{{ value | plain if value is not none else "—" }}{% endmacro %}
-{% macro sp_nav() %}
-<nav class="mb-3" aria-label="{{ t('ui.module.supply_planner') }}">
-  {% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}
-</nav>
-{% endmacro %}
 {% block content %}
 <h1 class="content__title">{{ t("supply_planner.ui.table.title") }}</h1>
-{{ sp_nav() }}
 
 <section class="mb-3" aria-label="{{ t('supply_planner.ui.table.state') }}">
   {% if run %}

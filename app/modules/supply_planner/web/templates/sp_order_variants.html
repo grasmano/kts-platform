@@ -7,7 +7,7 @@
 {% macro week(index) %}{% if index is not none %}{{ t("supply_planner.ui.variant.week", n=index) }}{% else %}—{% endif %}{% endmacro %}
 {% macro money(value) %}{{ value | round(2) if value is not none else t("supply_planner.ui.no_data") }}{% endmacro %}
 {% block content %}
-<nav class="mb-3">{% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}<a class="me-3" href="{{ base }}">{{ order.number }}</a></nav>
+
 <h1 class="content__title">{{ t("supply_planner.ui.variant.title", number=order.number) }}</h1>
 {{ data_state(freshness) }}
 <p class="small muted">{{ t("supply_planner.ui.variant.help") }}</p>

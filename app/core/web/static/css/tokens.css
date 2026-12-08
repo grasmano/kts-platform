@@ -1,30 +1,30 @@
 /*
- * Design tokens, ported from kts-logistics-auditor. Templates use only these variables, never
- * literal colours, so the dark theme is a single override block. The light theme is the default
- * and follows the customer's public site: light background, dark text, minimal decoration,
- * plain buttons with clear borders.
+ * Design tokens. The look comes from Tabler (owner, UAT of Gate 5; docs/THIRD_PARTY.md): these
+ * names, which our templates and Logistics Audit's styles use, now follow Tabler's variables, so
+ * both themes and a later change of colours stay in one place. Tabler switches its variables
+ * with data-bs-theme (theme-init.js, app.js), so the dark theme needs no block of its own here.
+ *
+ * Colours of the platform: change --tblr-primary (and its -rgb twin) below.
  */
 :root {
-  color-scheme: light;
-
-  --color-bg: #ffffff;
-  --color-surface: #f6f6f4;
-  --color-text: #1a1a1a;
-  --color-text-muted: #5c5c5c;
-  --color-border: #1a1a1a;
-  --color-border-subtle: #d9d9d6;
-  --color-accent: #1a1a1a;
+  --color-bg: var(--tblr-body-bg);
+  --color-surface: var(--tblr-bg-surface);
+  --color-text: var(--tblr-body-color);
+  --color-text-muted: var(--tblr-secondary);
+  --color-border: var(--tblr-border-color-dark, var(--tblr-border-color));
+  --color-border-subtle: var(--tblr-border-color);
+  --color-accent: var(--tblr-primary);
   --color-accent-contrast: #ffffff;
 
-  --color-status-ok: #2e7d32;
-  --color-status-warning: #945800;
-  --color-status-error: #c62828;
+  --color-status-ok: var(--tblr-success);
+  --color-status-warning: var(--tblr-warning);
+  --color-status-error: var(--tblr-danger);
 
-  --font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-size-base: 16px;
-  --font-size-small: 14px;
-  --font-size-title: 24px;
-  --line-height: 1.5;
+  --font-family: var(--tblr-font-sans-serif);
+  --font-size-base: 0.875rem;
+  --font-size-small: 0.8125rem;
+  --font-size-title: 1.25rem;
+  --line-height: 1.4285714286;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -32,64 +32,13 @@
   --space-4: 24px;
   --space-5: 40px;
 
-  --radius: 0;
+  --radius: var(--tblr-border-radius);
   --border-width: 1px;
-}
-
-/*
- * The dark theme (owner, 30.09.2026: the first one was too gloomy): a cool graphite rather than
- * near-black, blocks a half-tone lighter than the page so they stand apart, soft grey-blue
- * borders instead of white ones, gentler status colours. The layout does not change.
- */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --color-bg: #1b1f26;
-  --color-surface: #252b34;
-  --color-text: #e8eaed;
-  --color-text-muted: #a9b2bf;
-  --color-border: #8a95a5;
-  --color-border-subtle: #39414d;
-  --color-accent: #d4dce8;
-  --color-accent-contrast: #1b1f26;
-
-  --color-status-ok: #6fcf97;
-  --color-status-warning: #f2c46d;
-  --color-status-error: #f28b82;
-}
-
-body {
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-text);
-  font-family: var(--font-family);
-  font-size: var(--font-size-base);
-  line-height: var(--line-height);
-}
-
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
-  border-bottom: var(--border-width) solid var(--color-border-subtle);
-  /* The header sticks to the top: without its own background the page scrolled under it showed
-     through the menu (owner, 04.12.2026). */
-  background: var(--color-bg);
-}
-
-.header__title {
-  font-size: var(--font-size-base);
-  font-weight: 600;
-}
-
-.content {
-  padding: var(--space-5) var(--space-4);
-  /* The whole width of the window: settings rows hold up to six fields (owner, 04.12.2026). */
 }
 
 .content__title {
   font-size: var(--font-size-title);
+  font-weight: var(--tblr-font-weight-bold, 600);
   margin: 0 0 var(--space-3);
 }
 

@@ -1,34 +1,49 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import data_state, origin_fields, stamp with context %}
+{% from "_sp_macros.html" import data_state, labelled, origin_block, stamp with context %}
 {% set active = "/admin/settings" %}
+{% set section = "supply_planner" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.module.supply_planner"), "/admin/settings/supply_planner"), (t("supply_planner.ui.rates.title"), none)] %}
+{#- Prototype of the Tabler look (owner, UAT of Gate 5): each part of the screen a card, the rates
+    a table with an edit form under each row, every field labelled above it. -#}
 {% macro rate_form(r=None) %}
 {% set key = r.freight_rate_id if r else 'new' %}
-<form method="post" action="/supply-planner/admin/rates/freight" class="row g-2 mb-2">
+<form method="post" action="/supply-planner/admin/rates/freight" class="row g-3">
   {{ csrf() }}
   <input type="hidden" name="freight_rate_id" value="{{ r.freight_rate_id if r else 0 }}">
-  <div class="col-md-2">
-    <select class="form-select form-select-sm" name="route_id" required aria-label="{{ t('supply_planner.ui.route_name') }}">
+  {% call labelled(t("supply_planner.ui.field.route"), "col-md-4") %}
+    <select class="form-select" name="route_id" required>
       {% for x in routes %}<option value="{{ x.route_id }}"{% if r and r.route_id == x.route_id %} selected{% endif %}>{{ x.name }}</option>{% endfor %}
     </select>
-  </div>
-  <div class="col-md-1">
-    <select class="form-select form-select-sm" name="container_type_id" required aria-label="{{ t('supply_planner.ui.container_name') }}">
+  {% endcall %}
+  {% call labelled(t("supply_planner.ui.field.container"), "col-md-3") %}
+    <select class="form-select" name="container_type_id" required>
       {% for c in containers %}<option value="{{ c.container_type_id }}"{% if r and r.container_type_id == c.container_type_id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
     </select>
+  {% endcall %}
+  {% call labelled(t("supply_planner.ui.period_start"), "col-md-2") %}
+    <input class="form-control" type="date" name="period_start" required value="{{ r.period_start if r else '' }}">
+  {% endcall %}
+  {% call labelled(t("supply_planner.ui.field.period_end"), "col-md-2") %}
+    <input class="form-control" type="date" name="period_end" value="{{ r.period_end if r and r.period_end else '' }}" title="{{ t('supply_planner.ui.field.period_end_hint') }}">
+  {% endcall %}
+  {% call labelled(t("supply_planner.ui.rate_amount"), "col-md-2") %}
+    <input class="form-control" name="amount" inputmode="decimal" required value="{{ r.amount | plain if r else '' }}">
+  {% endcall %}
+  {% call labelled(t("supply_planner.ui.currency"), "col-md-1") %}
+    <input class="form-control" name="currency" maxlength="3" required value="{{ r.currency if r else 'EUR' }}">
+  {% endcall %}
+  {% call labelled(t("supply_planner.ui.rate_includes"), "col-md-6") %}
+    <input class="form-control" name="includes" maxlength="256" value="{{ (r.includes or '') if r else '' }}">
+  {% endcall %}
+  <div class="col-md-3 d-flex align-items-end">
+    <label class="form-check mb-2">
+      <input class="form-check-input" type="checkbox" name="active" value="true"{% if not r or r.active %} checked{% endif %}>
+      <span class="form-check-label">{{ t("supply_planner.ui.active") }}</span>
+    </label>
   </div>
-  <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="period_start" required value="{{ r.period_start if r else '' }}" aria-label="{{ t('supply_planner.ui.period_start') }}" title="{{ t('supply_planner.ui.period_start') }}"></div>
-  <div class="col-md-1"><input class="form-control form-control-sm" type="date" name="period_end" value="{{ r.period_end if r and r.period_end else '' }}" aria-label="{{ t('supply_planner.ui.period_end') }}" title="{{ t('supply_planner.ui.period_end') }}"></div>
-  <div class="col-md-1"><input class="form-control form-control-sm" name="amount" inputmode="decimal" required value="{{ r.amount | plain if r else '' }}" placeholder="{{ t('supply_planner.ui.rate_amount') }}" aria-label="{{ t('supply_planner.ui.rate_amount') }}"></div>
-  <div class="col-md-1"><input class="form-control form-control-sm" name="currency" maxlength="3" required value="{{ r.currency if r else 'EUR' }}" aria-label="{{ t('supply_planner.ui.currency') }}"></div>
-  <div class="col-md-2"><input class="form-control form-control-sm" name="includes" maxlength="256" value="{{ (r.includes or '') if r else '' }}" placeholder="{{ t('supply_planner.ui.rate_includes') }}" aria-label="{{ t('supply_planner.ui.rate_includes') }}"></div>
-  <div class="col-md-1 form-check ms-2">
-    <input class="form-check-input" type="checkbox" name="active" value="true" id="rate-active-{{ key }}"{% if not r or r.active %} checked{% endif %}>
-    <label class="form-check-label" for="rate-active-{{ key }}">{{ t("supply_planner.ui.active") }}</label>
-  </div>
-  {{ origin_fields(origins, today) }}
-  <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+  {{ origin_block(origins, today) }}
+  <div class="col-12"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
 </form>
 {% endmacro %}
 {% block content %}
@@ -38,56 +53,85 @@
 <p class="muted">{{ t("supply_planner.ui.rates.intro") }}</p>
 {% if pending %}<div class="alert alert-info" role="status">{{ t("supply_planner.ui.recalc_pending", count=pending | length) }}</div>{% endif %}
 
-<section class="mb-5" aria-labelledby="freight-title">
-  <h2 class="h4" id="freight-title">{{ t("supply_planner.ui.freight_rates") }}</h2>
-  {% for r in rates %}
-  <div class="border rounded p-2 mb-2">
-    <p class="mb-1"><strong>{{ route_names.get(r.route_id, "#" ~ r.route_id) }} · {{ container_names.get(r.container_type_id, "#" ~ r.container_type_id) }}</strong>:
-      {{ r.amount | plain }} {{ r.currency }}, {{ r.period_start | day }} — {{ r.period_end | day or t("supply_planner.ui.open_end") }}
-      {% if not r.active %}<span class="badge text-bg-secondary">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}
-      {{ stamp(r) }}</p>
-    {{ rate_form(r) }}
+<section class="card mb-4" aria-labelledby="freight-title">
+  <div class="card-header"><h2 class="card-title" id="freight-title">{{ t("supply_planner.ui.freight_rates") }}</h2></div>
+  {% if rates %}
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>{{ t("supply_planner.ui.field.route") }}</th><th>{{ t("supply_planner.ui.field.container") }}</th><th>{{ t("supply_planner.ui.rate_amount") }}</th><th>{{ t("supply_planner.ui.field.period") }}</th><th>{{ t("supply_planner.ui.field.state") }}</th><th>{{ t("supply_planner.ui.field.last_change") }}</th><th></th></tr></thead>
+      <tbody>
+        {% for r in rates %}
+        <tr>
+          <td>{{ route_names.get(r.route_id, "#" ~ r.route_id) }}</td>
+          <td>{{ container_names.get(r.container_type_id, "#" ~ r.container_type_id) }}</td>
+          <td class="text-nowrap">{{ r.amount | plain }} {{ r.currency }}</td>
+          <td class="text-nowrap">{{ r.period_start | day }} — {{ r.period_end | day or t("supply_planner.ui.open_end") }}</td>
+          <td>{% if r.active %}<span class="badge bg-success-lt">{{ t("supply_planner.ui.active") }}</span>{% else %}<span class="badge bg-secondary-lt">{{ t("supply_planner.ui.inactive") }}</span>{% endif %}</td>
+          <td class="small">{{ stamp(r) }}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#rate-edit-{{ r.freight_rate_id }}" aria-expanded="false" aria-controls="rate-edit-{{ r.freight_rate_id }}">{{ t("supply_planner.ui.field.edit") }}</button></td>
+        </tr>
+        <tr class="collapse" id="rate-edit-{{ r.freight_rate_id }}"><td colspan="7" class="bg-body-tertiary">{{ rate_form(r) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
   {% else %}
-  <p class="muted">{{ t("supply_planner.ui.no_rates") }}</p>
-  {% endfor %}
-  {% if routes and containers %}
-  <h3 class="h6">{{ t("supply_planner.ui.add_rate") }}</h3>
-  {{ rate_form() }}
-  {% else %}
-  {# Where to set up what is missing (owner, UAT of Gate 5: the message named it, but not where). #}
-  <p class="muted mb-1">{{ t("supply_planner.ui.rates_need") }}</p>
-  <ul class="mb-0">
-    {% if not containers %}<li><a href="/supply-planner/admin/reference">{{ t("supply_planner.ui.reference.title") }}</a></li>{% endif %}
-    {% if not routes %}<li><a href="/supply-planner/admin/logistics">{{ t("supply_planner.ui.logistics.title") }}</a></li>{% endif %}
-  </ul>
+  <div class="card-body"><p class="muted mb-0">{{ t("supply_planner.ui.no_rates") }}</p></div>
   {% endif %}
+  <div class="card-body border-top">
+    {% if routes and containers %}
+    <h3 class="h4 mb-3">{{ t("supply_planner.ui.add_rate") }}</h3>
+    {{ rate_form() }}
+    {% else %}
+    {# Where to set up what is missing (owner, UAT of Gate 5: the message named it, but not where). #}
+    <p class="muted mb-1">{{ t("supply_planner.ui.rates_need") }}</p>
+    <ul class="mb-0">
+      {% if not containers %}<li><a href="/supply-planner/admin/reference">{{ t("supply_planner.ui.reference.title") }}</a></li>{% endif %}
+      {% if not routes %}<li><a href="/supply-planner/admin/logistics">{{ t("supply_planner.ui.logistics.title") }}</a></li>{% endif %}
+    </ul>
+    {% endif %}
+  </div>
 </section>
 
-<section class="mb-5" aria-labelledby="holding-title">
-  <h2 class="h4" id="holding-title">{{ t("supply_planner.ui.holding_rate") }}</h2>
-  <p class="muted">{{ t("supply_planner.ui.holding_rate.intro") }}</p>
-  {% if holding %}<p>{{ holding.percent_a_year | plain }} % {{ stamp(holding) }}{% if holding.origin != "confirmed" %} <span class="badge text-bg-warning">{{ t("supply_planner.ui.assumption_q36") }}</span>{% endif %}</p>{% else %}<p><span class="badge text-bg-warning">{{ t("supply_planner.ui.no_data") }}</span></p>{% endif %}
-  <form method="post" action="/supply-planner/admin/rates/holding" class="row g-2">
-    {{ csrf() }}
-    <div class="col-md-1"><input class="form-control form-control-sm" name="percent_a_year" inputmode="decimal" required value="{{ holding.percent_a_year | plain if holding else '' }}" aria-label="{{ t('supply_planner.ui.holding_rate') }}"></div>
-    {{ origin_fields(origins, today) }}
-    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
-  </form>
-</section>
-
-<section class="mb-5" aria-labelledby="exchange-title">
-  <h2 class="h4" id="exchange-title">{{ t("supply_planner.ui.exchange_rates") }}</h2>
-  <p class="muted">{{ t("supply_planner.ui.exchange_rates.intro") }}</p>
-  <table class="table table-sm">
-    <tbody>{% for currency, v in exchange.items() %}<tr><td>1 {{ currency }} = {{ v.eur_per_unit | plain }} EUR</td><td>{{ stamp(v) }}</td></tr>{% else %}<tr><td class="muted">{{ t("supply_planner.ui.no_exchange_rates") }}</td></tr>{% endfor %}</tbody>
-  </table>
-  <form method="post" action="/supply-planner/admin/rates/exchange" class="row g-2">
-    {{ csrf() }}
-    <div class="col-md-1"><input class="form-control form-control-sm" name="currency" maxlength="3" required placeholder="CNY" aria-label="{{ t('supply_planner.ui.currency') }}"></div>
-    <div class="col-md-1"><input class="form-control form-control-sm" name="eur_per_unit" inputmode="decimal" required placeholder="0.13" aria-label="{{ t('supply_planner.ui.eur_per_unit') }}"></div>
-    {{ origin_fields(origins, today) }}
-    <div class="col-md-1"><button class="btn btn-sm btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
-  </form>
-</section>
+<div class="row g-4">
+  <div class="col-xl-6">
+    <section class="card h-100" aria-labelledby="holding-title">
+      <div class="card-header"><h2 class="card-title" id="holding-title">{{ t("supply_planner.ui.holding_rate") }}</h2></div>
+      <div class="card-body">
+        <p class="muted">{{ t("supply_planner.ui.holding_rate.intro") }}</p>
+        {% if holding %}<p class="mb-3"><strong>{{ holding.percent_a_year | plain }} %</strong> {{ stamp(holding) }}{% if holding.origin != "confirmed" %} <span class="badge bg-warning-lt">{{ t("supply_planner.ui.assumption_q36") }}</span>{% endif %}</p>{% else %}<p class="mb-3"><span class="badge bg-warning-lt">{{ t("supply_planner.ui.no_data") }}</span></p>{% endif %}
+        <form method="post" action="/supply-planner/admin/rates/holding" class="row g-3">
+          {{ csrf() }}
+          {% call labelled(t("supply_planner.ui.holding_rate"), "col-md-4") %}
+            <input class="form-control" name="percent_a_year" inputmode="decimal" required value="{{ holding.percent_a_year | plain if holding else '' }}">
+          {% endcall %}
+          {{ origin_block(origins, today) }}
+          <div class="col-12"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+        </form>
+      </div>
+    </section>
+  </div>
+  <div class="col-xl-6">
+    <section class="card h-100" aria-labelledby="exchange-title">
+      <div class="card-header"><h2 class="card-title" id="exchange-title">{{ t("supply_planner.ui.exchange_rates") }}</h2></div>
+      <div class="card-body">
+        <p class="muted">{{ t("supply_planner.ui.exchange_rates.intro") }}</p>
+        <table class="table table-sm mb-3">
+          <tbody>{% for currency, v in exchange.items() %}<tr><td class="text-nowrap">1 {{ currency }} = {{ v.eur_per_unit | plain }} EUR</td><td class="small">{{ stamp(v) }}</td></tr>{% else %}<tr><td class="muted">{{ t("supply_planner.ui.no_exchange_rates") }}</td></tr>{% endfor %}</tbody>
+        </table>
+        <form method="post" action="/supply-planner/admin/rates/exchange" class="row g-3">
+          {{ csrf() }}
+          {% call labelled(t("supply_planner.ui.field.currency_code"), "col-md-4") %}
+            <input class="form-control" name="currency" maxlength="3" required placeholder="CNY">
+          {% endcall %}
+          {% call labelled(t("supply_planner.ui.eur_per_unit"), "col-md-4") %}
+            <input class="form-control" name="eur_per_unit" inputmode="decimal" required placeholder="0.13">
+          {% endcall %}
+          {{ origin_block(origins, today) }}
+          <div class="col-12"><button class="btn btn-primary" type="submit">{{ t("ui.admin.save") }}</button></div>
+        </form>
+      </div>
+    </section>
+  </div>
+</div>
 {% endblock %}

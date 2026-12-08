@@ -44,12 +44,17 @@ Planner = Annotated[AuthContext, Depends(require(SUPPLY_PLANNER_EDIT))]
 
 def navigation(auth: AuthContext) -> list[tuple[str, str]]:
     """The module's screens this user may open: (path, text key)."""
+    return side_menu(auth.permissions)
+
+
+def side_menu(permissions: frozenset[str]) -> list[tuple[str, str]]:
+    """The module's screens these permissions open, for the side menu of its pages."""
     links = [(TABLE_PATH, "supply_planner.ui.nav.table")]
     links.append((DATA_QUALITY_PATH, "supply_planner.ui.nav.data_quality"))
     links.append(("/supply-planner/orders", "supply_planner.ui.nav.orders"))
-    if auth.has(SUPPLY_PLANNER_EDIT):
+    if SUPPLY_PLANNER_EDIT in permissions:
         links.append(("/supply-planner/plans", "supply_planner.ui.nav.plans"))
-    if auth.has(SUPPLY_PLANNER_ADMIN):
+    if SUPPLY_PLANNER_ADMIN in permissions:
         links.append(("/supply-planner/admin/rules", "supply_planner.ui.nav.rules"))
         links.append(("/admin/settings/supply_planner", "supply_planner.ui.nav.settings"))
     return links

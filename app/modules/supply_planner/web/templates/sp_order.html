@@ -10,7 +10,7 @@
 {% macro why(r) %}{% set head = r.split(":")[0] %}{{ t("supply_planner.ui.order.reason." ~ head) }}{% if ":" in r %} ({% if head == "assumption" %}{{ t("supply_planner.ui.rule." ~ r.split(":")[1]) }}{% else %}{{ t("supply_planner.ui.missing." ~ r.split(":")[1]) }}{% if r.split(":") | length > 2 %}: {{ t("supply_planner.ui.stage." ~ r.split(":")[2] ~ "_days") }}{% endif %}{% endif %}){% endif %}{% endmacro %}
 {% macro code(p) %}{{ products[p].code or ("#" ~ products[p].external_id) if p in products else "#" ~ p }}{% endmacro %}
 {% block content %}
-<nav class="mb-3">{% for path, key in nav %}<a class="me-3" href="{{ path }}">{{ t(key) }}</a>{% endfor %}<a class="me-3" href="/supply-planner/orders">{{ t("supply_planner.ui.order.list") }}</a></nav>
+
 <h1 class="content__title">{{ order.number }} — {{ t("supply_planner.ui.order.status." ~ order.state.status) }}</h1>
 {% if order.state.status == "draft" %}<p><a class="btn btn-sm btn-outline-secondary" href="{{ base }}/variants">{{ t("supply_planner.ui.order.variants") }}</a></p>{% endif %}
 {% if order.state.status in ("approved", "ordered", "shipped", "received") %}<p><a class="btn btn-sm btn-outline-secondary" href="{{ base }}/export.xlsx">{{ t("supply_planner.ui.order.export") }}</a></p>{% endif %}

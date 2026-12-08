@@ -11,6 +11,14 @@
 | Bootstrap | 5.3.8 | MIT | перенесён из `kts-logistics-auditor` (`a6955ac`), официальная сборка getbootstrap.com | `app/core/web/static/vendor/bootstrap/css/bootstrap.min.css` | `d85327d99c7a3ee1f9b5d0500d1370acea3ad2db39c163c2f51f232baedbdede` |
 | Bootstrap | 5.3.8 | MIT | то же | `app/core/web/static/vendor/bootstrap/js/bootstrap.bundle.min.js` | `e4fd49181388c48ec5040bd3fe66f57c29c8e67fcd8502b3354b96ec7ab47cc7` |
 | Bootstrap | 5.3.8 | MIT | то же, текст лицензии | `app/core/web/static/vendor/bootstrap/LICENSE` | `4620c84ad5ce8602ff65640ed6b7c8b78ebb9e036584f0ebc1ccc88206a4bb51` |
+| Tabler | 1.8.2 | MIT | npm `@tabler/core@1.8.2`, `dist/css/tabler.min.css` без изменений; целостность пакета сверена с реестром (sha512-81QEqbxAVnUX…Zip0juA==) | `app/core/web/static/vendor/tabler/css/tabler.min.css` | `aaaf6f11efd416b738da380f6f2239ff51185c4fb9244318b6352f8192b9e023` |
+| Tabler | 1.8.2 | MIT | текст лицензии (в пакете npm файла нет; авторы — из заголовка файлов пакета) | `app/core/web/static/vendor/tabler/LICENSE` | `6666323b30fe3e4d9883ba54a3ab42dd21693d42ffc35b2815aa6049b4c47d88` |
+
+Tabler — оформление интерфейса поверх Bootstrap 5.3 (владелец, UAT Gate 5): стили темы заменяют
+`bootstrap.min.css`; JavaScript остаётся от Bootstrap (`bootstrap.bundle.min.js`), скрипт Tabler не
+используется. Иконки — несколько контуров Tabler Icons 3.56.0 (MIT, Paweł Kuna; npm
+`@tabler/icons@3.56.0`, целостность сверена с реестром), встроены в шаблон
+`app/core/web/templates/_icons.html`, отдельных файлов нет.
 
 Проверка версии на известные уязвимости — при каждом выпуске (§10). Chart.js добавляется сюда,
 только если выбран бонус BON-02 (D-03).

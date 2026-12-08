@@ -53,6 +53,8 @@ app = [
     "core/web/static/vendor/bootstrap/*",
     "core/web/static/vendor/bootstrap/css/*",
     "core/web/static/vendor/bootstrap/js/*",
+    "core/web/static/vendor/tabler/*",
+    "core/web/static/vendor/tabler/css/*",
 ]
 
 [tool.pytest.ini_options]

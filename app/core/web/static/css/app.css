@@ -105,3 +105,14 @@
 .flash__item {
   margin: 0;
 }
+
+/* The shell on Tabler (owner, UAT of Gate 5): the side menu of a section stays in view while a
+   long page scrolls under the sticky header. */
+.side-menu {
+  position: sticky;
+  top: 4.5rem;
+}
+
+.shell-brand {
+  font-weight: 600;
+}

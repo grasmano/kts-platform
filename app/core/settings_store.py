@@ -188,6 +188,17 @@ def visible_sections(db: Session, permissions: frozenset[str]) -> list[SectionVi
     return shown
 
 
+def visible_section_titles(permissions: frozenset[str]) -> list[tuple[str, str]]:
+    """(key, title key) of the sections the permissions may act in, in order, without reading
+    the database: the side menu of the settings pages."""
+    return [
+        (section.key, section.title_key)
+        for section in sorted(SECTIONS.values(), key=lambda s: (s.order, s.key))
+        if (section.permission is not None and section.permission in permissions)
+        or any(link.permission in permissions for link in section.links)
+    ]
+
+
 def section_permission(section: SettingsSection) -> str:
     """The permission a refusal of the section's page names: its own, else its first link's."""
     if section.permission:

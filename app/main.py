@@ -68,6 +68,7 @@ MODULES: tuple[ModuleEntry, ...] = (
         title_key="ui.module.supply_planner",
         path="/supply-planner/",
         available=True,
+        side_menu=supply_planner_planning.side_menu,
     ),
 )
 

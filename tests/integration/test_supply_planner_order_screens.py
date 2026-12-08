@@ -444,3 +444,21 @@ def test_an_empty_build_says_why_and_where_to_look(
     assert "Рекомендаций к заказу нет" in built.text
     assert "Посчитать полностью не удалось для 0 пар" in built.text
     assert 'href="/supply-planner/data-quality"' in built.text
+
+
+def test_the_module_screens_are_its_side_menu(
+    engine: Engine, app: FastAPI, client: TestClient
+) -> None:
+    """Owner, UAT of Gate 5: the main sections on top, the module's own screens on the left; the
+    screen open (an order's page too) is marked, and so is the module on top."""
+    sign_in(client, make_person(engine, app, "buyer", ("supply_planner.editor",)))
+    page = client.get("/supply-planner/orders").text
+    header = page[page.index("<header") : page.index("</header>")]
+    assert 'active" href="/supply-planner/" aria-current="page"' in header
+    side = page[page.index('<nav class="card side-menu"') :]
+    side = side[: side.index("</nav>")]
+    for path in ("/supply-planner/", "/supply-planner/data-quality", "/supply-planner/plans"):
+        assert f'href="{path}"' in side
+    assert 'active" href="/supply-planner/orders" aria-current="page"' in side
+    assert 'active" href="/supply-planner/" aria-current' not in side
+    assert "/supply-planner/admin/rules" not in side  # the module administrator's only

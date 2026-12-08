@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
 {% set active = "/admin/settings" %}
+{% set section = "integrations" %}
 {% set crumbs = [(t("ui.admin.settings"), "/admin/settings"), (t("ui.settings.section.integrations"), "/admin/settings/integrations"), (t(item.title_key), none)] %}
 {% macro reconfirm(prefix) %}
 <div class="row g-2 mb-2">

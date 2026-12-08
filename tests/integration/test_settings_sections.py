@@ -37,7 +37,11 @@ def test_each_person_sees_only_the_sections_they_may_act_in(
     assert 'href="/admin/settings/supply_planner"' not in page
     assert 'href="/admin/settings/logistics_audit"' not in page
     assert 'action="/admin/settings/core.default_language"' in page
-    assert 'aria-current="page" href="/admin/settings/platform"' in page
+    # The sections are the side menu of the settings pages (owner, UAT of Gate 5).
+    side = page[page.index('<nav class="card side-menu"') :]
+    side = side[: side.index("</nav>")]
+    assert 'active" href="/admin/settings/platform" aria-current="page"' in side
+    assert 'href="/admin/settings/security"' in side
     security = client.get("/admin/settings/security").text
     assert 'href="/admin/users"' in security and 'href="/admin/audit"' in security
     assert 'href="/admin/errors"' in client.get("/admin/settings/integrations").text
@@ -163,19 +167,21 @@ def test_users_journal_and_errors_live_in_the_settings_not_the_main_menu(
     settings in the menu and lead back through their section."""
     sign_in(client, make_person(engine, app, "admin", ("core.admin",)))
     home = client.get("/").text
-    menu = home[home.index('<nav class="nav nav-underline"') : home.index("</nav>")]
-    assert 'href="/admin/settings"' in menu
+    header = home[home.index("<header") : home.index("</header>")]
+    assert 'href="/admin/settings"' in header
     for page in ("/admin/users", "/admin/audit", "/admin/errors"):
-        assert f'href="{page}"' not in menu
+        assert f'href="{page}"' not in header
     for page, section in (
         ("/admin/users", "security"),
         ("/admin/audit", "security"),
         ("/admin/errors", "integrations"),
     ):
         text = client.get(page).text
-        menu = text[text.index('<nav class="nav nav-underline"') : text.index("</nav>")]
-        assert 'active" href="/admin/settings" aria-current="page"' in menu
-        assert f'href="/admin/settings/{section}"' in text
+        header = text[text.index("<header") : text.index("</header>")]
+        assert 'btn-primary" href="/admin/settings" aria-current="page"' in header
+        side = text[text.index('<nav class="card side-menu"') :]
+        side = side[: side.index("</nav>")]
+        assert f'active" href="/admin/settings/{section}" aria-current="page"' in side
     assert 'href="/admin/users"' in client.get("/admin/settings/security").text
     assert 'href="/admin/errors"' in client.get("/admin/settings/integrations").text
 
