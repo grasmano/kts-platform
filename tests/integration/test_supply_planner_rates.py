@@ -13,6 +13,7 @@ from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
 from app.catalog.models import Warehouse
+from app.core import settings_store
 from app.core.audit.journal import Actor
 from app.core.audit.models import AuditLog
 from app.core.origin import Origin
@@ -231,3 +232,25 @@ def test_without_routes_or_containers_the_screen_links_where_to_set_them_up(
     assert "Для ставки нужны маршрут и тип контейнера." in page
     assert 'href="/supply-planner/admin/reference"' in page
     assert 'href="/supply-planner/admin/logistics"' in page
+
+
+def test_the_default_container_type_is_chosen_by_name(
+    engine: Engine, world: dict[str, int], app: FastAPI, client: TestClient
+) -> None:
+    """Owner, UAT of Gate 5: the setting asked for a container type's number, which no screen
+    showed. It offers the active container types by name; another number is refused."""
+    sign_in(client, make_person(engine, app, "sp_admin", ("supply_planner.admin",)))
+    section = "/admin/settings/supply_planner"
+    page = client.get(section).text
+    form = page[page.index('action="/admin/settings/supply_planner.default_container_type"') :]
+    form = form[: form.index("</form>")]
+    assert '<option value="0" selected>не задано</option>' in form
+    assert f'<option value="{world["forty"]}">40HC</option>' in form
+    action = "/admin/settings/supply_planner.default_container_type"
+    wrong = post_form(client, section, action, {"value": str(world["forty"] + 999)})
+    assert wrong.status_code == 422
+    chosen = post_form(client, section, action, {"value": str(world["forty"]), "comment": "40HC"})
+    assert chosen.status_code == 200
+    assert f'<option value="{world["forty"]}" selected>40HC</option>' in chosen.text
+    with Session(engine) as db:
+        assert settings_store.current(db, "supply_planner.default_container_type") == world["forty"]

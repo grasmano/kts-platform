@@ -13,8 +13,8 @@ fixed by SECURITY_BASELINE and cannot be weakened from the interface.
 """
 
 import re
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
@@ -69,6 +69,10 @@ class SettingDefinition:
     maximum: int | None = None
     # A change makes the planning results out of date and queues a recalculation (D-62).
     recalculates: bool = False
+    # Values read from the database, as (value, name) pairs: the screen offers them in a list and
+    # a change takes one of them or the default (owner, UAT of Gate 5: a number nobody could see
+    # was asked for). The value is still stored as the definition says (integer or text).
+    options: Callable[[Session], list[tuple[str, str]]] | None = None
 
 
 WHOLE_NUMBER = re.compile(r"-?[0-9]{1,12}")
@@ -165,6 +169,8 @@ class SectionView:
     # Settings the person may change, each with its current value and recent versions.
     items: list[tuple[SettingDefinition, Any, Sequence[SettingVersion]]]
     links: list[SettingsLink]
+    # The offered values of the settings that read them from the database, by setting key.
+    options: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
 
 def visible_sections(db: Session, permissions: frozenset[str]) -> list[SectionView]:
@@ -184,7 +190,8 @@ def visible_sections(db: Session, permissions: frozenset[str]) -> list[SectionVi
             if can_change
             else []
         )
-        shown.append(SectionView(section=section, items=items, links=links))
+        options = {item.key: item.options(db) for item, _, _ in items if item.options is not None}
+        shown.append(SectionView(section=section, items=items, links=links, options=options))
     return shown
 
 
@@ -246,6 +253,9 @@ def history(db: Session, key: str, limit: int = 20) -> Sequence[SettingVersion]:
 def change(db: Session, actor: Actor, key: str, raw: str, comment: str | None) -> bool:
     item = definition(key)
     value = validate(item, raw)
+    if item.options is not None and str(value) != str(item.default):
+        if str(value) not in {option for option, _ in item.options(db)}:
+            raise InvalidSettingValue(item.key)
     before = current(db, key)
     if value == before:
         return False

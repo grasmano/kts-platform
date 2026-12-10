@@ -306,7 +306,10 @@ def compute(inputs: PairInputs) -> PairResult:
         )
         if result.quantity > 0:
             departure = cost_domain.departure_day(deadline, inputs.lead, inputs.calendar)
-            freight = None
+            # Without a route or a default container type no rate can be looked up: named as
+            # such, not as "no rate" (owner, UAT of Gate 5).
+            gap = "no_route" if inputs.route_id is None else "no_container"
+            freight = fr.FreightPerUnit(None, None, None, gap)
             if inputs.route_id is not None and inputs.container_type_id is not None:
                 freight = fr.freight_per_unit(
                     inputs.rates,

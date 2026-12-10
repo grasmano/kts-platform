@@ -32,7 +32,8 @@ class Rate:
 
 @dataclass(frozen=True)
 class FreightPerUnit:
-    """The result with its reason when there is none: "no_rate" or "no_volume"."""
+    """The result with its reason when there is none: "no_rate", "no_volume", or what was not
+    there to look a rate up with: "no_container" (no default container type), "no_route"."""
 
     amount: Decimal | None
     currency: str | None

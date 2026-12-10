@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf, messages with context %}
-{% from "_sp_macros.html" import origin_fields, stamp, data_state with context %}
+{% from "_sp_macros.html" import data_state, freight_gap, origin_fields, stamp with context %}
 {% set active = "/supply-planner/" %}
 {% set crumbs = [(t("ui.module.supply_planner"), "/supply-planner/"), (product.code or ("#" ~ product.external_id) ~ " · " ~ warehouse.name, none)] %}
 {% set base = "/supply-planner/sku/" ~ product.id ~ "/" ~ warehouse.id %}
@@ -29,7 +29,7 @@
     {% if r.assumptions %}<dt class="col-md-3">{{ t("supply_planner.ui.flag.assumption") }}</dt><dd class="col-md-9">{% for a in r.assumptions %}{{ t("supply_planner.ui.rule." ~ a) }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
     {% if r.manual_rules %}<dt class="col-md-3">{{ t("supply_planner.ui.rules.manual") }}</dt><dd class="col-md-9">{% for a in r.manual_rules %}{{ t("supply_planner.ui.rule." ~ a) }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
     {% if r.sources %}<dt class="col-md-3">{{ t("supply_planner.ui.card.sources") }}</dt><dd class="col-md-9">MOQ — {{ t("supply_planner.ui.card.from." ~ r.sources.moq["from"]) }} ({{ source(r.sources.moq.version) }}); {{ t("supply_planner.ui.card.multiple") }} — {{ t("supply_planner.ui.card.from." ~ r.sources.multiple["from"]) }} ({{ source(r.sources.multiple.version) }}); {{ t("supply_planner.ui.card.stock_from." ~ r.sources.stock.source) }}{% if r.sources.stock.counted_on %} ({{ r.sources.stock.counted_on | day }}){% endif %}</dd>{% endif %}
-    {% if financials and r.cost %}<dt class="col-md-3">{{ t("supply_planner.ui.table.cost") }}</dt><dd class="col-md-9">{% if r.cost.amount %}{{ r.cost.amount }} {{ r.cost.currency }}{% if r.cost.eur %} ({{ r.cost.eur }} EUR){% endif %}, {{ t("supply_planner.ui.price_source." ~ r.cost.price_source) }}{% else %}{{ t("supply_planner.ui.table.no_price") }}{% endif %}; {{ t("supply_planner.ui.table.freight_unit") }}: {{ (r.cost.freight_per_unit ~ " " ~ r.cost.freight_currency) if r.cost.freight_per_unit else t("supply_planner.ui.table.no_rate") }}; {{ t("supply_planner.ui.table.with_freight") }}: {{ (r.cost.with_freight ~ " " ~ r.cost.currency) if r.cost.with_freight else "—" }}</dd>{% endif %}
+    {% if financials and r.cost %}<dt class="col-md-3">{{ t("supply_planner.ui.table.cost") }}</dt><dd class="col-md-9">{% if r.cost.amount %}{{ r.cost.amount }} {{ r.cost.currency }}{% if r.cost.eur %} ({{ r.cost.eur }} EUR){% endif %}, {{ t("supply_planner.ui.price_source." ~ r.cost.price_source) }}{% else %}{{ t("supply_planner.ui.table.no_price") }}{% endif %}; {{ t("supply_planner.ui.table.freight_unit") }}: {{ (r.cost.freight_per_unit ~ " " ~ r.cost.freight_currency) if r.cost.freight_per_unit else freight_gap(r.cost) }}; {{ t("supply_planner.ui.table.with_freight") }}: {{ (r.cost.with_freight ~ " " ~ r.cost.currency) if r.cost.with_freight else "—" }}</dd>{% endif %}
   </dl>
   <h3 class="h6">{{ t("supply_planner.ui.card.steps") }}</h3>
   <ol class="small">{% for step in r.steps %}<li>{{ t("supply_planner.ui.step." ~ step.code) }}{% for k, v in step.items() if k != "code" %} · {{ k }} = {{ v | day }}{% endfor %}</li>{% endfor %}</ol>

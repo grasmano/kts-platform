@@ -57,7 +57,10 @@ def test_financials_see_the_cost_columns(
         make_person(engine, app, "buyer", ("supply_planner.viewer", "supply_planner.financials")),
     )
     page = client.get(TABLE).text
-    assert "Ориентировочно" in page and "нет цены" in page and "нет ставки" in page
+    assert "Ориентировочно" in page and "нет цены" in page
+    # Owner, UAT of Gate 5: without a default container type no rate is looked up; the table
+    # says so instead of "no rate".
+    assert "не выбран тип контейнера по умолчанию" in page and "нет ставки" not in page
 
 
 def test_filters_by_mark(

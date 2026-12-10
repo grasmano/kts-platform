@@ -603,6 +603,15 @@ def parse_decimal(text: str) -> Decimal | None:
 SETTING_PREFIX: Final = "supply_planner."
 
 
+def container_type_options(db: Session) -> list[tuple[str, str]]:
+    """The active container types, (number, name): the choice of the default one."""
+    return [
+        (str(c.container_type_id), c.name)
+        for c in reference.current_container_types(db)
+        if c.active
+    ]
+
+
 def setting_definitions() -> list[Any]:
     """Module settings; each change makes results out of date (``recalculates``, D-62). The
     defaults of ``N`` and of the order window are assumptions until the forecast quality report
@@ -638,12 +647,14 @@ def setting_definitions() -> list[Any]:
         ),
         SettingDefinition(
             # Freight per unit is read for this container type (D-68); 0 — not set, no data.
+            # Chosen from the active container types by name (owner, UAT of Gate 5).
             key=SETTING_PREFIX + "default_container_type",
             title_key="supply_planner.ui.setting.default_container_type",
             default=0,
             integer=True,
             minimum=0,
             maximum=1_000_000_000,
+            options=container_type_options,
             **common,
         ),
         SettingDefinition(

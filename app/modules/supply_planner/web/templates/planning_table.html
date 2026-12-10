@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_forms.html" import csrf with context %}
+{% from "_sp_macros.html" import freight_gap with context %}
 {% set active = "/supply-planner/" %}
 {% set crumbs = [(t("ui.module.supply_planner"), none)] %}
 {% macro num(value) %}{{ value | plain if value is not none else "—" }}{% endmacro %}
@@ -69,7 +70,7 @@
       {% if financials %}
       {% set c = r.cost %}
       <td>{% if c and c.amount %}{{ c.amount }} {{ c.currency }}{% if c.eur %}<br><span class="small">{{ c.eur }} EUR</span>{% endif %}<br><span class="small muted">{{ t("supply_planner.ui.price_source." ~ c.price_source) }}</span>{% elif c %}{{ t("supply_planner.ui.table.no_price") }}{% else %}—{% endif %}</td>
-      <td>{% if c and c.freight_per_unit %}{{ c.freight_per_unit }} {{ c.freight_currency }}{% elif c %}{{ t("supply_planner.ui.table.no_rate") }}{% else %}—{% endif %}</td>
+      <td>{% if c and c.freight_per_unit %}{{ c.freight_per_unit }} {{ c.freight_currency }}{% elif c %}{{ freight_gap(c) }}{% else %}—{% endif %}</td>
       <td>{% if c and c.with_freight %}{{ c.with_freight }} {{ c.currency }}{% else %}—{% endif %}</td>
       {% endif %}
       <td>{% for f in result.flags %}<span class="badge {{ 'text-bg-danger' if f in ('missed_deadline', 'risk', 'calc_error', 'allocation_conflict') else 'text-bg-warning' }} me-1">{{ t("supply_planner.ui.flag." ~ f) }}</span>{% endfor %}{% if "eta_moved" in result.changes %}<span class="badge text-bg-info">{{ t("supply_planner.ui.change.eta_moved") }}</span>{% endif %}</td>

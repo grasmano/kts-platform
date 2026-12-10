@@ -22,7 +22,12 @@
       <form method="post" action="/admin/settings/{{ item.key }}" class="row g-3 align-items-end">
         {{ csrf() }}
         <label class="col-md-3"><span class="form-label d-block">{{ t("ui.settings.value") }}</span>
-          {% if item.choices %}
+          {% if item.key in view.options %}
+          <select class="form-select" name="value">
+            <option value="{{ item.default }}"{% if value | string == item.default | string %} selected{% endif %}>{{ t("ui.settings.not_set") }}</option>
+            {% for option, name in view.options[item.key] %}<option value="{{ option }}"{% if option == value | string %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </select>
+          {% elif item.choices %}
           <select class="form-select" name="value">{% for c in item.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
           {% elif item.integer %}
           <input class="form-control" name="value" inputmode="numeric" maxlength="12" value="{{ value }}">
@@ -39,7 +44,7 @@
     <div class="table-responsive">
       <table class="table table-sm card-table">
         <thead><tr><th>{{ t("ui.settings.value") }}</th><th>{{ t("ui.settings.valid_from") }}</th><th>{{ t("ui.settings.author") }}</th><th>{{ t("ui.settings.comment") }}</th></tr></thead>
-        <tbody>{% for v in versions %}<tr><td>{{ v.value }}</td><td>{{ v.valid_from | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.comment or "" }}</td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("ui.settings.default", value=item.default) }}</td></tr>{% endfor %}</tbody>
+        <tbody>{% set names = dict(view.options.get(item.key, [])) %}{% for v in versions %}<tr><td>{{ names.get(v.value | string, v.value) if names else v.value }}</td><td>{{ v.valid_from | dt }}</td><td>{{ v.created_by_login }}</td><td>{{ v.comment or "" }}</td></tr>{% else %}<tr><td colspan="4" class="muted">{{ t("ui.settings.default", value=item.default) }}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
   </div>

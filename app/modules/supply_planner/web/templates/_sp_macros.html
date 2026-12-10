@@ -34,3 +34,6 @@
   <input class="form-control" name="reason" minlength="3" maxlength="256" required>
 {% endcall %}
 {% endmacro %}
+{#- Why a cost has no freight per unit: the reason of the calculation, not always "no rate"
+    (owner, UAT of Gate 5). -#}
+{% macro freight_gap(cost) %}{% set gaps = cost.missing or [] %}{% if "no_container" in gaps %}{{ t("supply_planner.ui.table.no_container") }}{% elif "no_route" in gaps %}{{ t("supply_planner.ui.table.no_route") }}{% elif "no_volume" in gaps %}{{ t("supply_planner.ui.table.no_volume") }}{% else %}{{ t("supply_planner.ui.table.no_rate") }}{% endif %}{% endmacro %}

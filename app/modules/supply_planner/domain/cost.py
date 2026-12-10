@@ -55,7 +55,8 @@ class Cost:
     freight_currency: str | None
     freight_total: Decimal | None
     with_freight: Decimal | None
-    missing: tuple[str, ...]  # "no_price", "no_rate", "no_volume", "no_eur_rate"
+    # "no_price", "no_rate", "no_volume", "no_container", "no_route", "no_eur_rate"
+    missing: tuple[str, ...]
 
 
 def estimate(
@@ -81,10 +82,12 @@ def estimate(
             missing.append("no_eur_rate")
     per_unit = freight.amount if freight is not None else None
     freight_currency = freight.currency if freight is not None else None
-    if freight is None or freight.missing == "no_rate":
+    if freight is None:
         missing.append("no_rate")
-    elif freight.missing == "no_volume":
-        missing.append("no_volume")
+    elif freight.missing is not None:
+        # "no_rate", "no_volume", "no_container", "no_route" (owner, UAT of Gate 5: a missing
+        # default container type was shown as "no rate").
+        missing.append(freight.missing)
     total = None if per_unit is None else per_unit * quantity
     combined = None
     if amount is not None and total is not None and freight_currency == currency:
