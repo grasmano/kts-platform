@@ -18,7 +18,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
 from sqlalchemy import text
@@ -34,6 +34,8 @@ from app.modules.supply_planner.services import composition, logistics, orders, 
 from app.modules.supply_planner.services import run as planning_run
 
 ZERO: Final = Decimal(0)
+# The places of an order line's numbers (SupplyOrderLine: StrictNumeric(18, 6)).
+LINE_PLACES: Final = Decimal("0.000001")
 LOCK_KEY: Final = int.from_bytes(
     hashlib.sha256(b"sp.orders.build").digest()[:8], "big", signed=True
 )
@@ -87,14 +89,22 @@ def _decimal(value: object) -> Decimal | None:
     return None if value is None else Decimal(str(value))
 
 
+def _stored(value: Decimal | None) -> Decimal | None:
+    """A number of the calculation to the six places an order line stores, half up (owner, UAT
+    of Gate 5: needed 24.111… could not be stored and the draft failed). Only the line's
+    reference values pass here — needed and the unavoidable deficit; the full value stays in the
+    result the line names (result_id), and the order quantity is stored as calculated."""
+    return None if value is None else value.quantize(LINE_PLACES, rounding=ROUND_HALF_UP)
+
+
 def _line(result: PlanningResult) -> domain.Line:
     found = result.result or {}
     return domain.Line(
         product=result.product_id,
         quantity=result.quantity,
-        needed=_decimal(found.get("needed")),
+        needed=_stored(_decimal(found.get("needed"))),
         recommended=result.quantity,
-        unavoidable=_decimal(found.get("unavoidable")) or ZERO,
+        unavoidable=_stored(_decimal(found.get("unavoidable"))) or ZERO,
         result_id=result.id,
     )
 

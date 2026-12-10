@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from app.catalog import service as catalog_service
@@ -174,6 +174,34 @@ def test_a_line_shows_the_recommendation_and_its_rounding(
     )
     assert order.state.route == route.route_id and order.state.status == domain.DRAFT
     assert order.state.eta == date(2027, 4, 23)
+
+
+def test_a_recommendation_with_endless_fractions_becomes_a_draft(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Owner, UAT of Gate 5: a real calculation gave needed 24.111… and an unavoidable deficit
+    1.666… (a week's forecast of 1/9 of a piece); the draft could not be stored (E1000). The
+    line keeps them to the six places it stores, half up; the order quantity is untouched."""
+    with Session(engine) as db:
+        run_id = run_with(
+            db, [(world["product"], world["main"], 50, date(2027, 3, 10), "24.111111111111111111")]
+        )
+        db.execute(
+            update(PlanningResult)
+            .where(PlanningResult.run_id == run_id)
+            .values(result={"needed": "24.1111115555555", "unavoidable": "1.6666666666666666"})
+        )
+        (order_id,) = drafts.build(db, ACTOR, "x").created
+        db.commit()
+    with Session(engine) as db:
+        order = orders.get(db, order_id)
+        assert order is not None
+        (line,) = order.state.lines
+    assert (line.quantity, line.needed, line.unavoidable) == (
+        D(50),
+        D("24.111112"),
+        D("1.666667"),
+    )
 
 
 def test_recommendations_without_factory_or_deadline_are_named(
