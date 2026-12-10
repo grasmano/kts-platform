@@ -8,6 +8,8 @@
 {% macro reason(required=True) %}<label class="col-md-3"><span class="form-label d-block">{{ t('supply_planner.ui.reason') }}</span><input class="form-control" name="reason" required minlength="3" maxlength="256" aria-label="{{ t('supply_planner.ui.reason') }}"></label>{% endmacro %}
 {% macro go(key, kind="primary") %}<div class="col-md-2"><button class="btn btn-sm btn-{{ kind }}" type="submit">{{ t(key) }}</button></div>{% endmacro %}
 {% macro why(r) %}{% set head = r.split(":")[0] %}{{ t("supply_planner.ui.order.reason." ~ head) }}{% if ":" in r %} ({% if head == "assumption" %}{{ t("supply_planner.ui.rule." ~ r.split(":")[1]) }}{% else %}{{ t("supply_planner.ui.missing." ~ r.split(":")[1]) }}{% if r.split(":") | length > 2 %}: {{ t("supply_planner.ui.stage." ~ r.split(":")[2] ~ "_days") }}{% endif %}{% endif %}){% endif %}{% endmacro %}
+{#- The reasons every blocked line has — once, with where they are fixed (owner, UAT of Gate 5). -#}
+{% macro shared_reasons(rd) %}<strong>{{ t("supply_planner.ui.order.shared", count=rd.blocked | length) }}:</strong> {% for r in rd.shared %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}.{% if "assumption:" in rd.shared | join(" ") %} <a href="/supply-planner/admin/rules">{{ t("supply_planner.ui.order.fix_rules") }}</a>{% endif %}{% if "incomplete:no_reserve" in rd.shared %} <a href="/admin/settings/supply_planner">{{ t("supply_planner.ui.order.fix_settings") }}</a>{% endif %}{% endmacro %}
 {% macro code(p) %}{{ products[p].code or ("#" ~ products[p].external_id) if p in products else "#" ~ p }}{% endmacro %}
 {% block content %}
 
@@ -17,9 +19,12 @@
 {{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
 {% if reasons %}
-<div class="alert alert-danger" role="alert">
+{#- A long list stays in place: only the heading above floats (data-no-float, forms.js). -#}
+<div class="alert alert-danger" role="alert" data-no-float>
   <ul class="mb-0 small">{% for r in reasons.order %}<li>{{ t("supply_planner.ui.order.reason." ~ r) }}</li>{% endfor %}
-  {% for p, rs in reasons.lines.items() if rs %}<li>{{ code(p) }}: {% for r in rs %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}</li>{% endfor %}</ul>
+  {% if reasons.blocked %}<li>{{ t("supply_planner.ui.order.blocked_lines", count=reasons.blocked | length, total=reasons.lines | length) }}</li>{% endif %}
+  {% if reasons.shared %}<li>{{ shared_reasons(reasons) }}</li>{% endif %}
+  {% for p in reasons.blocked %}{% set rs = reasons.own(p) %}{% if rs %}<li>{{ code(p) }}: {% for r in rs %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}</li>{% endif %}{% endfor %}</ul>
 </div>
 {% endif %}
 
@@ -40,13 +45,14 @@
 <section class="card mb-4" aria-labelledby="order-lines">
   <div class="card-header"><h2 class="card-title" id="order-lines">{{ t("supply_planner.ui.order.lines") }}</h2></div>
   <div class="card-body">
+  {% if readiness and readiness.shared %}<p class="small text-danger">{{ shared_reasons(readiness) }}</p>{% endif %}
   <div class="table-responsive"><table class="table table-sm small">
     <thead><tr><th>SKU</th><th>{{ t("supply_planner.ui.order.quantity") }}</th><th>{{ t("supply_planner.ui.order.needed") }}</th><th>{{ t("supply_planner.ui.order.rounding") }}</th><th>{{ t("supply_planner.ui.table.unavoidable") }}</th><th>PO</th><th>{{ t("supply_planner.ui.order.origin") }}</th>{% if readiness %}<th>{{ t("supply_planner.ui.order.ready") }}</th>{% endif %}{% if cost %}<th>{{ t("supply_planner.ui.order.goods") }}</th><th>{{ t("supply_planner.ui.order.freight") }}</th>{% endif %}</tr></thead>
     <tbody>{% for line in order.state.lines %}<tr>
       <td>{{ code(line.product) }}</td><td>{{ line.quantity | show }}</td><td>{{ line.needed | show if line.needed is not none else "—" }}</td><td>{{ line.rounding | show if line.rounding is not none else "—" }}</td><td>{{ line.unavoidable | show }}</td>
       <td>{% if line.po_line %}{{ line.po_line[0] }}/{{ line.po_line[1] }}{% else %}—{% endif %}</td>
       <td>{% set o = origins.get(line.product) %}{% if o %}MOQ {{ o.moq_value | show if o.moq_value is not none else "—" }} — {{ t("supply_planner.ui.order.class." ~ o.moq) }}; {{ t("supply_planner.ui.card.multiple") }} {{ o.multiple_value | show if o.multiple_value is not none else "—" }} — {{ t("supply_planner.ui.order.class." ~ o.multiple) }}; {{ t("supply_planner.ui.order.lead") }} — {{ t("supply_planner.ui.order.class." ~ o.lead_time) }}; {{ t("supply_planner.ui.order.package") }} — {{ t("supply_planner.ui.order.class." ~ o.package) }}{% for a in o.assumptions %}; <span class="badge text-bg-warning">{{ t("supply_planner.ui.flag.assumption") }}: {{ t("supply_planner.ui.rule." ~ a) }}</span>{% endfor %}{% endif %}</td>
-      {% if readiness %}<td>{% set rs = readiness.lines.get(line.product, ()) %}{% if rs %}<span class="badge text-bg-danger">{{ t("supply_planner.ui.order.blocked_line") }}</span> {% for r in rs %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}<span class="badge text-bg-success">{{ t("supply_planner.ui.order.ready") }}</span>{% endif %}</td>{% endif %}
+      {% if readiness %}<td>{% set rs = readiness.own(line.product) %}{% if readiness.lines.get(line.product) %}<span class="badge text-bg-danger">{{ t("supply_planner.ui.order.blocked_line") }}</span> {% if not rs %}<span class="muted">{{ t("supply_planner.ui.order.only_shared") }}</span>{% endif %}{% for r in rs %}{{ why(r) }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}<span class="badge text-bg-success">{{ t("supply_planner.ui.order.ready") }}</span>{% endif %}</td>{% endif %}
       {% if cost %}{% for c in cost.lines if c.product == line.product %}<td>{{ c.goods | show if c.goods is not none else t("supply_planner.ui.no_data") }} {{ c.currency or "" }}</td><td>{{ c.freight | show if c.freight is not none else t("supply_planner.ui.no_data") }}</td>{% endfor %}{% endif %}
     </tr>
     {% if can_edit and order.state.status == "draft" %}<tr><td colspan="9">

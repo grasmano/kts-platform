@@ -65,6 +65,9 @@
     var hidden = Array.prototype.filter.call(
       document.querySelectorAll("main .alert-success, main .alert-danger"),
       function (alert) {
+        // A long list (the reasons approval is refused) stays in its place: a copy would cover
+        // the page; its heading floats instead (owner, UAT of Gate 5).
+        if (alert.hasAttribute("data-no-float")) return false;
         return alert.getBoundingClientRect().bottom <= top;
       }
     );

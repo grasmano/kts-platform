@@ -238,6 +238,10 @@ const scenarios = {
     success.rect = { bottom: 40 }; // above the header's bottom (60): out of sight
     const visible = new Element("div", { class: "alert alert-danger" });
     visible.rect = { bottom: 300 };
+    // A long list out of sight that must not float (data-no-float).
+    const list = new Element("div", { class: "alert alert-danger", "data-no-float": "" });
+    list.textContent = "Reasons";
+    list.rect = { bottom: 30 };
     const cases = {
       samePage: [entry("/catalog/reference", "/catalog/warehouses/role", now), "/catalog/reference"],
       errorAtAction: [entry("/catalog/reference", "/catalog/warehouses/role", now), "/catalog/warehouses/role"],
@@ -246,7 +250,7 @@ const scenarios = {
     };
     for (const [name, [value, path]] of Object.entries(cases)) {
       const stored = { "kts.scroll": value };
-      const { scrolled, body, timers } = load({ stored, path, alerts: [success, visible] });
+      const { scrolled, body, timers } = load({ stored, path, alerts: [success, visible, list] });
       const flash = body.children.find((c) => c.classList.contains("flash"));
       results[name] = {
         scrolled,

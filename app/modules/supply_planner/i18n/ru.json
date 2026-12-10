@@ -769,5 +769,10 @@
   "ui.sku.effective": "В расчёте: завод {factory} ({factory_source}); объём {volume} м³ ({volume_source}); масса {weight} кг ({weight_source}).",
   "ui.sku.reserve_default": "Резерв не задан — действует умолчание модуля: {value} ({kind}).",
   "ui.source.default": "по умолчанию",
-  "ui.source.erply": "Erply"
+  "ui.source.erply": "Erply",
+  "ui.order.shared": "У всех заблокированных строк ({count})",
+  "ui.order.only_shared": "только общие причины — над таблицей",
+  "ui.order.fix_rules": "Исправить: «Бизнес-правила»",
+  "ui.order.fix_settings": "Исправить: настройки модуля (резерв по умолчанию)",
+  "ui.order.blocked_lines": "Заблокировано строк: {count} из {total}."
 }

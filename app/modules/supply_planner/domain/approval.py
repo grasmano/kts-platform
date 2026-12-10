@@ -69,6 +69,21 @@ class Readiness:
     def ready(self) -> bool:
         return not self.order and not self.blocked
 
+    @property
+    def shared(self) -> tuple[str, ...]:
+        """The reasons every blocked line has, in the order of the first one — shown once, not on
+        each line (owner, UAT of Gate 5: 41 lines repeating the same assumptions). With fewer
+        than two blocked lines there is nothing to share."""
+        blocked = [self.lines[p] for p in self.blocked]
+        if len(blocked) < 2:
+            return ()
+        return tuple(r for r in blocked[0] if all(r in other for other in blocked[1:]))
+
+    def own(self, product: int) -> tuple[str, ...]:
+        """A line's reasons beyond the shared ones."""
+        shared = self.shared
+        return tuple(r for r in self.lines.get(product, ()) if r not in shared)
+
 
 def line_reasons(facts: LineFacts) -> tuple[str, ...]:
     if not facts.has_result:

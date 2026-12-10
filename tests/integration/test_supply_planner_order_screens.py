@@ -4,6 +4,7 @@ default; a current full result of SKU-1 recommends 120 with the deadline on 10 M
 
 import secrets
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.catalog.models import Product
 from app.core import settings_store
 from app.core.audit.models import AuditLog
 from app.integrations.erply.models import PurchaseLine
@@ -198,6 +200,52 @@ def test_o10_a_blocked_order_lists_its_reasons_and_stays_a_draft(
     assert "Утверждение невозможно" in answer.text and "правило-допущение" in answer.text
     with Session(engine) as db:
         assert orders.get(db, order_id).state.status == domain.DRAFT  # type: ignore[union-attr]
+
+
+def test_reasons_every_blocked_line_shares_are_shown_once(
+    engine: Engine,
+    app: FastAPI,
+    client: TestClient,
+    factory: sessionmaker[Session],
+    world: dict[str, int],
+    order_id: int,
+) -> None:
+    """Owner, UAT of Gate 5: 41 lines repeated the same assumptions. A second product, with no
+    stock and no package, joins the draft: the assumptions both lines use are listed once, with
+    the way to the business rules; a line keeps only its own reasons; the long list does not
+    float over the page."""
+    with Session(engine) as db:
+        second = Product(
+            source_system="erply",
+            external_id=2,
+            name="Heater 2",
+            code="SKU-2",
+            brand_external_id=18,
+        )
+        db.add(second)
+        db.commit()
+        second_id = second.id
+    planning_run.run_all(factory, "test", NOW)
+    with Session(engine) as db:
+        order = orders.get(db, order_id)
+        result = planning_run.current_result(db, second_id, world["main"])
+        assert order is not None and result is not None
+        line = domain.Line(second_id, D(24), D(24), D(24), result_id=result.id)
+        state = replace(order.state, lines=(*order.state.lines, line))
+        orders.save(db, ACTOR, order_id, state, "edit", "second line")
+        db.commit()
+    sign_in(client, make_person(engine, app, "boss", ("supply_planner.approver",)))
+    base = page(client, order_id)
+    answer = post_form(client, base, f"{base}/approve", form(version=version_of(engine, order_id)))
+    assert answer.status_code == 422
+    text = answer.text
+    assert "Заблокировано строк: 2 из 2." in text
+    assert "У всех заблокированных строк (2):" in text
+    assert 'href="/supply-planner/admin/rules"' in text
+    assert "data-no-float" in text
+    # Once in the refusal, once above the lines — not on each line (it was 2 + 2).
+    assert text.count("правило-допущение (Типы документов спроса)") == 2
+    assert "SKU-2: " in text and "нет объёма или массы упаковки" in text
 
 
 def test_o06_the_eta_of_an_approved_order_moves_with_history_and_recalculates(

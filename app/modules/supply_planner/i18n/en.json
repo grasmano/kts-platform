@@ -769,5 +769,10 @@
   "ui.sku.effective": "In the calculation: factory {factory} ({factory_source}); volume {volume} m³ ({volume_source}); weight {weight} kg ({weight_source}).",
   "ui.sku.reserve_default": "No reserve set — the module's default applies: {value} ({kind}).",
   "ui.source.default": "default",
-  "ui.source.erply": "Erply"
+  "ui.source.erply": "Erply",
+  "ui.order.shared": "Every blocked line ({count})",
+  "ui.order.only_shared": "only the shared reasons — above the table",
+  "ui.order.fix_rules": "Fix: \"Business rules\"",
+  "ui.order.fix_settings": "Fix: the module's settings (default reserve)",
+  "ui.order.blocked_lines": "Blocked lines: {count} of {total}."
 }

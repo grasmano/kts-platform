@@ -3,7 +3,12 @@ line, the reasons of the order, and what ready means."""
 
 from dataclasses import replace
 
-from app.modules.supply_planner.domain.approval import LineFacts, line_reasons, readiness
+from app.modules.supply_planner.domain.approval import (
+    LineFacts,
+    Readiness,
+    line_reasons,
+    readiness,
+)
 
 READY = LineFacts(
     product=1,
@@ -83,3 +88,14 @@ def test_moq_multiple_incomplete_and_price_rules() -> None:
     assert readiness([READY], True, False, constraints_unchecked=True).order == (
         "constraints_unchecked",
     )
+
+
+def test_the_reasons_of_every_blocked_line_are_shared_once() -> None:
+    """Owner, UAT of Gate 5: what every blocked line has is shown once, in the order of the first
+    blocked line; a line keeps its own reasons; a ready line takes no part."""
+    found = Readiness({1: ("a", "b", "c"), 2: ("b", "a", "d"), 3: ()}, ())
+    assert found.shared == ("a", "b")
+    assert (found.own(1), found.own(2), found.own(3)) == (("c",), ("d",), ())
+    # One blocked line: nothing to share, the line keeps everything.
+    alone = Readiness({1: ("a", "b"), 3: ()}, ())
+    assert alone.shared == () and alone.own(1) == ("a", "b")
