@@ -9,12 +9,14 @@
 {% set view = current %}
 <section id="section-{{ view.section.key }}">
   {% if view.links %}
+  {% if view.items %}<h2 class="h3">{{ t("ui.settings.screens") }}</h2>{% endif %}
   <div class="card mb-4">
     <div class="list-group list-group-flush">
       {% for link in view.links %}<a class="list-group-item list-group-item-action" href="{{ link.path }}">{{ t(link.title_key) }}</a>{% endfor %}
     </div>
   </div>
   {% endif %}
+  {% if view.links and view.items %}<h2 class="h3">{{ t("ui.settings.values") }}</h2>{% endif %}
   {% for item, value, versions in view.items %}
   <div class="card mb-4" id="setting-{{ item.key }}">
     <div class="card-header"><h2 class="card-title">{{ t(item.title_key) }}</h2></div>

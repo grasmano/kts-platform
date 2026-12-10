@@ -158,6 +158,8 @@
   "ui.audit.next": "Дальше",
   "ui.settings.core.default_language": "Язык интерфейса по умолчанию",
   "ui.settings.value": "Значение",
+  "ui.settings.screens": "Экраны раздела",
+  "ui.settings.values": "Настройки раздела",
   "ui.settings.not_set": "не задано",
   "ui.settings.valid_from": "Действует с",
   "ui.settings.author": "Кто изменил",

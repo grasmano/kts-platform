@@ -158,6 +158,8 @@
   "ui.audit.next": "Next",
   "ui.settings.core.default_language": "Default interface language",
   "ui.settings.value": "Value",
+  "ui.settings.screens": "Screens of the section",
+  "ui.settings.values": "Settings of the section",
   "ui.settings.not_set": "not set",
   "ui.settings.valid_from": "Valid from",
   "ui.settings.author": "Changed by",

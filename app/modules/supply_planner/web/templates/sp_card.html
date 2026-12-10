@@ -148,9 +148,13 @@
   <div class="card-header"><h2 class="card-title" id="card-marks">{{ t("supply_planner.ui.card.marks") }}</h2></div>
   <div class="card-body">
   <ul class="small">{% for o in outages %}<li>{{ t("supply_planner.ui.card.without") }}: {{ o.period_start | day }} — {{ o.period_end | day }} {{ stamp(o) }}</li>{% endfor %}</ul>
+  <h3 class="h4 mt-2">{{ t("supply_planner.ui.card.outage_title") }}</h3>
+  <p class="muted">{{ t("supply_planner.ui.card.outage_hint") }}</p>
   <form method="post" action="{{ base }}/outages" class="row g-3 align-items-end mb-2">{{ csrf() }}
     {{ field("start", t("supply_planner.ui.closure_from"), "date") }}{{ field("end", t("supply_planner.ui.closure_to"), "date") }}{{ save() }}
   </form>
+  <h3 class="h4 mt-4">{{ t("supply_planner.ui.card.one_off_title") }}</h3>
+  <p class="muted">{{ t("supply_planner.ui.card.one_off_hint") }}</p>
   <form method="post" action="{{ base }}/one-off" class="row g-3 align-items-end mb-2">{{ csrf() }}
     {{ field("document_id", t("supply_planner.ui.card.document")) }}{{ field("stable_row_id", t("supply_planner.ui.card.row")) }}
     <div class="col-md-1 form-check ms-2"><input class="form-check-input" type="checkbox" name="one_off" value="true" id="one-off" checked><label class="form-check-label" for="one-off">{{ t("supply_planner.ui.card.one_off") }}</label></div>

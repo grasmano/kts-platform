@@ -242,6 +242,11 @@ def test_the_default_container_type_is_chosen_by_name(
     sign_in(client, make_person(engine, app, "sp_admin", ("supply_planner.admin",)))
     section = "/admin/settings/supply_planner"
     page = client.get(section).text
+    # The screens of the section first, then its settings, each part under its heading (owner,
+    # UAT of Gate 5: "the fourth card" was counted from the top of the screens' list).
+    screens, values = page.index("Экраны раздела"), page.index("Настройки раздела")
+    assert screens < page.index('href="/supply-planner/admin/rates"') < values
+    assert values < page.index('action="/admin/settings/supply_planner.default_container_type"')
     form = page[page.index('action="/admin/settings/supply_planner.default_container_type"') :]
     form = form[: form.index("</form>")]
     assert '<option value="0" selected>не задано</option>' in form

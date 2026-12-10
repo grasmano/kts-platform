@@ -53,6 +53,12 @@ def test_sp01_an_override_recalculates_the_pair_in_the_same_response(
     sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
     before = client.get(card)
     assert before.status_code == 200 and "168" in before.text and "12.04.2027" in before.text
+    # Owner, UAT of Gate 5: the marks are two named forms, and no field is labelled with an
+    # Erply field name.
+    marks = before.text[before.text.index('id="card-marks"') :]
+    assert "Товара не было в наличии" in marks and "Разовая продажа" in marks
+    assert '<span class="form-label d-block">Строка документа</span>' in marks
+    assert '<span class="form-label d-block">stableRowID</span>' not in marks
     # Every date of the summary is DD.MM.YYYY: earliest arrival, deadline, both ends of the
     # unavoidable period, the calculation steps (owner, 04.12.2026; review of Gate 5).
     summary = before.text[before.text.index('<dl class="row small">') :]
