@@ -74,6 +74,8 @@ SETTING_KEYS: Final = (
     "supply_planner.order_window_weeks",
     "supply_planner.default_container_type",
     "supply_planner.similar_reserve_pct",
+    "supply_planner.default_reserve_kind",
+    "supply_planner.default_reserve_value",
 )
 STALE_SETTINGS: Final = {
     "stock": "integrations.erply.stale_stock_minutes",
@@ -115,6 +117,7 @@ class Context:
     stock_limit: timedelta = timedelta(0)
     now: datetime | None = None
     sources: dict[str, Any] | None = None  # versions and classes shared by every pair
+    default_factories: dict[int, int] | None = None  # product id -> its default factory
 
     def stale_stock(self, warehouse: catalog_read.WarehouseFacts) -> bool:
         """The stock of one warehouse is stale past its own last full read (D-61, D-66): a
@@ -168,6 +171,7 @@ def context(db: Session, as_of: date, now: datetime | None = None) -> Context:
         stock_times=erply_read.warehouse_stock_times(db),
         stock_limit=timedelta(minutes=int(settings_store.current(db, STALE_SETTINGS["stock"]))),
         now=now,
+        default_factories=sku.default_factories(db),
         sources={
             "container": _source(container),
             "freight_rates": [_source(r) for r in active_rates],
@@ -230,13 +234,16 @@ def gather(
     physical, reserved, stock_source = _stock(db, product.id, warehouse)
     params = sku.current(db, product.id)
     in_warehouse = sku.current_in_warehouses(db, product.id).get(warehouse.id)
+    # The product's own values win; otherwise the defaults (owner 10.12.2026, D-73 slice 9).
+    found = sku.effective(params, product, (ctx.default_factories or {}).get(product.id))
+    reserve = sku.reserve_of(in_warehouse, sku.default_reserve(ctx.settings))
     factory = (
-        current_version(db, FactoryVersion, "factory_id", params.factory_id)
-        if params is not None and params.factory_id is not None
+        current_version(db, FactoryVersion, "factory_id", found.factory_id)
+        if found.factory_id is not None
         else None
     )
     order = sku.order_rule(params, factory)
-    route = supply.route_inputs(db, product.id, warehouse.id)
+    route = supply.route_inputs(db, product.id, warehouse.id, found.factory_id)
     own_price = (
         (params.purchase_price, params.currency)
         if params is not None and params.purchase_price is not None and params.currency
@@ -260,6 +267,9 @@ def gather(
         "sku": _source(params),
         "sku_warehouse": _source(in_warehouse),
         "factory": _source(factory),
+        "factory_from": found.factory_source,
+        "package": {"volume": found.volume_source, "weight": found.weight_source},
+        "reserve": {"from": reserve.source},
         "moq": {"from": order.moq_source, "version": chosen(order.moq_source)},
         "multiple": {"from": order.multiple_source, "version": chosen(order.multiple_source)},
         "stock": stock_source,
@@ -291,8 +301,8 @@ def gather(
         shipments=raw_needs.shipments,
         manual_allocations=raw_needs.manual,
         incoming=supply.incoming(db, product, warehouse, ctx.first_week, HORIZON, ctx.as_of),
-        reserve_kind=in_warehouse.reserve_kind if in_warehouse else None,
-        reserve_value=in_warehouse.reserve_value if in_warehouse else None,
+        reserve_kind=reserve.kind,
+        reserve_value=reserve.value,
         moq=order.moq,
         multiple=order.multiple,
         phase_out=params is not None and params.lifecycle == "phase_out",
@@ -309,7 +319,8 @@ def gather(
         rates=ctx.freight_rates,
         container_type_id=ctx.container_type_id,
         container_volume=ctx.container_volume,
-        package_volume=params.pack_volume_m3 if params is not None else None,
+        package_volume=found.volume,
+        package_assumed=found.package_assumed,
         stale=ctx.stale_for(warehouse),
         similar_tolerance=Decimal(int(ctx.settings["supply_planner.similar_reserve_pct"])) / 100,
     )

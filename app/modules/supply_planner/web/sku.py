@@ -128,6 +128,7 @@ def list_page(
         db=db,
         products=service.module_products(db),
         params=service.current_all(db),
+        effective=service.effective_all(db),
         factory_names={f.factory_id: f.name for f in factories},
         groups=[
             g
@@ -160,9 +161,10 @@ def product_page(
     if product is None:
         return list_page(request, db, 404, error="supply_planner.ui.not_found")
     row = service.current(db, product_id)
+    found = service.effective_of(db, product_id)
     factory = (
-        current_version(db, FactoryVersion, "factory_id", row.factory_id)
-        if row is not None and row.factory_id is not None
+        current_version(db, FactoryVersion, "factory_id", found.factory_id)
+        if found.factory_id is not None
         else None
     )
     return render(
@@ -173,6 +175,9 @@ def product_page(
         product=product,
         row=row,
         rule=service.order_rule(row, factory),
+        effective=found,
+        effective_factory=factory,
+        default_reserve=service.current_default_reserve(db),
         factories=logistics.current_factories(db),
         analogs=[p for p in products if p.id != product_id],
         warehouses=service.planning_warehouses(db),

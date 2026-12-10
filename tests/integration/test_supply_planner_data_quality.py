@@ -1,5 +1,7 @@
 """Data quality screen of WP5 (CAT-06, D-69). Expected issues are read off the synthetic products
-by hand: zero counts as no data, the price is checked for presence only."""
+by hand: zero counts as no data, the price is checked for presence only. The parameters are
+judged as the calculation uses them (owner 10.12.2026): the product's own, else the default —
+the only factory of its only manufacturer, the package from Erply (an assumption, Q-27)."""
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -17,7 +19,7 @@ from app.core.origin import Origin
 from app.core.security.secret_box import SecretBox
 from app.core.types import utc_now
 from app.integrations.erply.models import DatasetFreshness, SalesLine, StockState
-from app.modules.supply_planner.services import data_quality, reference
+from app.modules.supply_planner.services import data_quality, logistics, reference, sku
 from app.modules.supply_planner.web import data_quality as data_quality_web
 from tests.conftest import TEST_SECRET_KEYS
 from tests.integration.conftest import make_person, sign_in
@@ -75,6 +77,10 @@ def seeded(engine: Engine) -> None:
                     volume=None,
                     packages=None,
                 ),
+                # Nothing in Erply, but the package set for the product: no issue left.
+                product(
+                    8, 18, gross_weight=None, length=None, width=None, height=None, volume=None
+                ),
                 Warehouse(source_system="erply", external_id=1, name="Main"),
                 Warehouse(source_system="erply", external_id=2, name="Poland"),
                 SalesLine(
@@ -122,11 +128,21 @@ def seeded(engine: Engine) -> None:
             )
         )
         db.flush()
-        reference.save_manufacturer(
+        _, maker_one = reference.save_manufacturer(
             db,
             ACTOR,
             None,
             reference.ManufacturerValues("Maker One", True, (18,), ()),
+            MANUAL,
+            "Planning",
+        )
+        assert maker_one is not None
+        # Maker One has one active factory (with MOQ and a multiple), Maker Two none.
+        logistics.save_factory(
+            db,
+            ACTOR,
+            None,
+            logistics.FactoryValues(maker_one, "Plant", Decimal(50), Decimal(10), True),
             MANUAL,
             "Planning",
         )
@@ -138,22 +154,36 @@ def seeded(engine: Engine) -> None:
             MANUAL,
             "Planning",
         )
+        own = db.scalars(select(Product).where(Product.external_id == 8)).one()
+        sku.save(
+            db,
+            ACTOR,
+            own.id,
+            sku.SkuValues(None, None, None, Decimal("0.06"), Decimal(15), None, None, "active"),
+            MANUAL,
+            "Planning",
+        )
         db.commit()
 
 
 def test_the_report_names_each_missing_parameter(engine: Engine, seeded: None) -> None:
     with Session(engine) as db:
         found = data_quality.report(db)
-    assert found.products_checked == 6  # product 6 belongs to no manufacturer of the module
+    assert found.products_checked == 7  # product 6 belongs to no manufacturer of the module
     by_product = {item.product.external_id: item.issues for item in found.products}
+    erply = "package_from_product"  # Erply's dimensions or weight stand in (Q-27)
+    no_factory = ("no_factory", "no_moq", "no_multiple")
     assert by_product == {
-        2: ("no_weight",),
-        3: ("no_dimensions",),
-        # Without package data the product's own values stand in for the package: Q-27, an
-        # assumption, apart from the missing price (information only).
-        4: ("no_reorder_multiple", "package_from_product", "no_price"),
-        5: ("two_manufacturers",),
-        7: ("no_dimensions",),  # no "package = product dimensions": there are none
+        # Complete: the default factory gives MOQ and the multiple; the package is Erply's.
+        1: (erply,),
+        2: ("no_weight", erply),
+        3: ("no_dimensions", erply),
+        # Maker Two has no factory: no MOQ or multiple either; the price is information only.
+        4: (*no_factory, erply, "no_price"),
+        # Two manufacturers: no default factory is guessed.
+        5: (*no_factory, "two_manufacturers", erply),
+        7: ("no_dimensions", erply),  # the weight is Erply's
+        # 8: nothing in Erply, its own package and the default factory — not listed.
     }
     assert [w.name for w in found.warehouses_without_role] == ["Main", "Poland"]
     assert found.unclassified_types == [("INVWAYBILL", 1), ("ORDER", 1)]
@@ -200,10 +230,10 @@ def test_long_lists_are_paged_and_counts_stay_whole(
     sign_in(client, make_person(engine, app, "sp_admin", ("supply_planner.admin",)))
     first = client.get(PAGE).text
     second = client.get(f"{PAGE}?page=2").text
-    assert "P2" in first and "P3" in first and "P4" not in first
-    assert "P4" in second and "P5" in second and "P2" not in second
+    assert "P1" in first and "P2" in first and "P3" not in first
+    assert "P3" in second and "P4" in second and "P2" not in second
     for text in (first, second):
-        assert "С замечаниями: 5." in text  # the count is over every product
+        assert "С замечаниями: 6." in text  # the count is over every product
     assert "Исправить" in first  # the module administrator gets the links
     assert client.get(f"{PAGE}?page=0").status_code == 422
 

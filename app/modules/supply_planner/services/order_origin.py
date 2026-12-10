@@ -1,6 +1,7 @@
 """The origin class of what each order line rests on (D-61: visible "in the order line and the
 XLSX"; review WP7): MOQ, the multiple, the route's days and the package — each a manual setting,
-confirmed by KTS or no data — and the business rules of the line's calculation that are still
+confirmed by KTS or no data; the package also "erply" — taken from Erply, an assumption (Q-27,
+owner 10.12.2026) — and the business rules of the line's calculation that are still
 assumptions. Read as they are now, beside the line."""
 
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ class LineOrigin:
     moq: str  # "manual", "confirmed" or "no_data"
     multiple: str
     lead_time: str
-    package: str
+    package: str  # also "erply"
     assumptions: tuple[str, ...]  # rule codes of the line's calculation still assumptions
     moq_value: Decimal | None = None  # the values themselves (ORD-02)
     multiple_value: Decimal | None = None
@@ -46,6 +47,7 @@ def origins(db: Session, order: orders.Order) -> dict[int, LineOrigin]:
     for line in order.state.lines:
         row = sku.current(db, line.product)
         rule = sku.order_rule(row, factory)
+        package = sku.effective_of(db, line.product).package_class
 
         def of(source: str, row: SkuVersion | None = row) -> str:
             chosen = row if source == "product" else factory if source == "factory" else None
@@ -57,8 +59,12 @@ def origins(db: Session, order: orders.Order) -> dict[int, LineOrigin]:
             of(rule.moq_source) if rule.moq is not None else NO_DATA,
             of(rule.multiple_source) if rule.multiple is not None else NO_DATA,
             lead,
-            row.origin
-            if row is not None and row.pack_volume_m3 is not None and row.pack_weight_kg is not None
+            NO_DATA
+            if package == "none"
+            else "erply"
+            if package == "erply"
+            else row.origin
+            if row is not None
             else NO_DATA,
             tuple(rules.assumptions(states, used)),
             rule.moq,

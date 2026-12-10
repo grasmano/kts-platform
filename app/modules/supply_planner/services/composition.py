@@ -2,10 +2,11 @@
 ``domain.composition``, and the two explicit answers to an overflow — another container, or the
 rest moved to the draft of the next order window.
 
-A line's unit volume and weight are the product's package (Q-27: the package of one unit), its
-split step the effective multiple (product, else factory); its urgency the week of risk and the
-cover of the result it came from. Without a container type, or one without volume or payload,
-there is no layout: "no data", nothing substituted.
+A line's unit volume and weight are the product's package (Q-27: the package of one unit) — its
+own, else Erply's (``sku.effective``, owner 10.12.2026) — its split step the effective multiple
+(product, else factory); its urgency the week of risk and the cover of the result it came from.
+Without a container type, or one without volume or payload, there is no layout: "no data",
+nothing substituted.
 """
 
 from collections.abc import Sequence
@@ -41,14 +42,15 @@ def items_of(db: Session, factory_id: int, lines: Sequence[order_domain.Line]) -
     for line in lines:
         row = sku.current(db, line.product)
         rule = sku.order_rule(row, factory)
+        package = sku.effective_of(db, line.product)
         result = db.get(PlanningResult, line.result_id) if line.result_id is not None else None
         cover = (result.result or {}).get("cover_weeks") if result is not None else None
         found.append(
             domain.Item(
                 line.product,
                 line.quantity,
-                row.pack_volume_m3 if row is not None else None,
-                row.pack_weight_kg if row is not None else None,
+                package.volume,
+                package.weight,
                 rule.multiple,
                 result.risk_week if result is not None else None,
                 Decimal(str(cover)) if cover is not None else None,

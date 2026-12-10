@@ -158,7 +158,7 @@ def build(db: Session, actor: Actor, reason: str) -> Built:
     """Drafts for the groups of the current recommendations that have no order yet. Two builds at
     once go one after the other: never two drafts of one group."""
     db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_KEY})
-    factories = {p: row.factory_id for p, row in sku.current_all(db).items()}
+    factories = {p: found.factory_id for p, found in sku.effective_all(db).items()}
     existing = _open_orders(db)
     by_group: dict[Group, int] = {}
     in_draft: dict[tuple[int, int], int] = {}
@@ -218,7 +218,7 @@ def deviations(db: Session, order: orders.Order) -> list[Deviation]:
     needed on top of it. A received or cancelled order has none."""
     if order.state.status in (domain.RECEIVED, domain.CANCELLED):
         return []
-    factories = {p: row.factory_id for p, row in sku.current_all(db).items()}
+    factories = {p: found.factory_id for p, found in sku.effective_all(db).items()}
     now: dict[int, Decimal] = {}
     for result in recommendations(db):
         if result.warehouse_id != order.warehouse_id:

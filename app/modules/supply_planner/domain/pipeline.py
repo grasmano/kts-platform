@@ -73,6 +73,8 @@ class PairInputs:
     package_volume: Decimal | None
     stale: bool = False
     similar_tolerance: Decimal = nd.DEFAULT_SIMILAR_TOLERANCE
+    # The package rests on Erply's dimensions or weight: the rule Q-27 is used (D-49).
+    package_assumed: bool = False
 
 
 @dataclass(frozen=True)
@@ -215,6 +217,8 @@ def compute(inputs: PairInputs) -> PairResult:
         incomplete.append("no_stock")
     if inputs.package_volume is None:
         incomplete.append("no_package")  # SP07: whatever the quantity
+    if inputs.package_assumed:
+        rules.add("package_dimensions")
     opening = (
         planning_stock(inputs.physical, inputs.reserved, inputs.stock_basis)
         if inputs.physical is not None

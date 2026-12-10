@@ -94,11 +94,11 @@ def cost(
         else cast("composition_domain.Layout | None", laid)
     )
     rows = {line.product: sku.current(db, line.product) for line in order.state.lines}
+    # The unit volume as the layout takes it: the product's own, else Erply's (owner 10.12.2026).
+    packages = {product: sku.effective_of(db, product).volume for product in rows}
     unit = {
-        product: row.pack_volume_m3
-        if row is not None and row.pack_volume_m3 is not None and row.pack_volume_m3 > 0
-        else None
-        for product, row in rows.items()
+        product: volume if volume is not None and volume > 0 else None
+        for product, volume in packages.items()
     }
     # What each container carries, by the volume each part takes; a frozen container keeps the
     # volumes of its approval, and its own ETA gives its shipment day.

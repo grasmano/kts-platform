@@ -23,16 +23,16 @@
   <div class="card-body">
   {% if products %}
   <table class="table table-sm table-vcenter">
-    <thead><tr><th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.dq.name") }}</th><th>{{ t("supply_planner.ui.factory") }}</th><th>{{ t("supply_planner.ui.moq") }}</th><th>{{ t("supply_planner.ui.order_multiple") }}</th><th>{{ t("supply_planner.ui.pack_volume_m3") }}</th><th>{{ t("supply_planner.ui.lifecycle") }}</th></tr></thead>
+    <thead><tr><th>{{ t("supply_planner.ui.dq.code") }}</th><th>{{ t("supply_planner.ui.dq.name") }}</th><th>{{ t("supply_planner.ui.factory") }}</th><th>{{ t("supply_planner.ui.moq") }}</th><th>{{ t("supply_planner.ui.order_multiple") }}</th><th>{{ t("supply_planner.ui.pack_volume_m3") }}</th><th>{{ t("supply_planner.ui.pack_weight_kg") }}</th><th>{{ t("supply_planner.ui.lifecycle") }}</th></tr></thead>
     <tbody>
-      {% for p in products %}{% set r = params.get(p.id) %}
+      {% for p in products %}{% set r = params.get(p.id) %}{% set e = effective.get(p.id) %}
       <tr>
         <td><a href="/supply-planner/admin/skus/{{ p.id }}">{{ p.code or ("#" ~ p.external_id) }}</a></td>
         <td>{{ p.name }}</td>
-        <td>{% if r and r.factory_id %}{{ factory_names.get(r.factory_id, "#" ~ r.factory_id) }}{% else %}{{ no_data() }}{% endif %}</td>
+        <td>{% if e and e.factory_id %}{{ factory_names.get(e.factory_id, "#" ~ e.factory_id) }}{% if e.factory_source == "default" %} <span class="muted small">({{ t("supply_planner.ui.source.default") }})</span>{% endif %}{% else %}{{ no_data() }}{% endif %}</td>
         <td>{{ r.moq | plain if r and r.moq is not none else "—" }}</td>
         <td>{{ r.order_multiple | plain if r and r.order_multiple is not none else "—" }}</td>
-        <td>{{ r.pack_volume_m3 | plain if r and r.pack_volume_m3 is not none else "—" }}</td>
+        {% for value, source, places in ((e.volume, e.volume_source, 4), (e.weight, e.weight_source, 2)) if e %}<td>{% if value is not none %}{{ value | show(places) }}{% if source == "erply" %} <span class="badge text-bg-warning" title="{{ t('supply_planner.ui.card.package_from.erply') }}">{{ t("supply_planner.ui.source.erply") }}</span>{% endif %}{% else %}—{% endif %}</td>{% endfor %}
         <td>{{ t("supply_planner.ui.lifecycle." ~ (r.lifecycle if r else "active")) }}</td>
       </tr>
       {% endfor %}

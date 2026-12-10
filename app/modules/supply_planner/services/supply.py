@@ -13,7 +13,7 @@ SUP-09, SUP-12, D-17, D-52, D-62).
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -270,6 +270,9 @@ def save_stock(
     return outcome
 
 
+_LOOKUP: Final = object()
+
+
 @dataclass(frozen=True)
 class Arrival:
     day: date | None
@@ -277,17 +280,24 @@ class Arrival:
     missing: tuple[str, ...]  # what keeps a_min from being known
 
 
-def route_inputs(db: Session, product_id: int, warehouse_id: int) -> "RouteInputs":
+def route_inputs(
+    db: Session, product_id: int, warehouse_id: int, factory_id: int | object | None = _LOOKUP
+) -> "RouteInputs":
     """The default route of the product's factory to the warehouse, its stages and the factory's
-    calendar; what is missing is named (D-52, D-68)."""
-    row = sku.current(db, product_id)
-    if row is None or row.factory_id is None:
+    calendar; what is missing is named (D-52, D-68). ``factory_id`` — the product's effective
+    factory if the caller has it (a run reads the defaults once); otherwise looked up."""
+    factory = (
+        sku.effective_of(db, product_id).factory_id
+        if factory_id is _LOOKUP
+        else cast("int | None", factory_id)
+    )
+    if factory is None:
         return RouteInputs(None, None, None, ("no_factory",))
     route = next(
         (
             r
             for r in logistics.current_routes(db)
-            if r.factory_id == row.factory_id
+            if r.factory_id == factory
             and r.warehouse_id == warehouse_id
             and r.is_default
             and r.active
@@ -298,7 +308,7 @@ def route_inputs(db: Session, product_id: int, warehouse_id: int) -> "RouteInput
         return RouteInputs(None, None, None, ("no_route",))
     lead = logistics.lead_time_of(route)
     missing = tuple(f"no_days:{stage}" for stage in lead.missing())
-    stored = logistics.current_calendars(db).get(row.factory_id)
+    stored = logistics.current_calendars(db).get(factory)
     calendar = logistics.calendar_of(stored)
     if calendar is None:
         missing += ("no_calendar",)

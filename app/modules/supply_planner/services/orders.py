@@ -230,10 +230,8 @@ def _check_references(
         known = {p.id for p in sku.module_products(db)}
         if any(product not in known for product in new):
             raise InvalidValue("product")
-        if any(
-            (row := sku.current(db, product)) is None or row.factory_id != factory_id
-            for product in new
-        ):
+        # The product's own factory, else its default one (owner 10.12.2026).
+        if any(sku.effective_of(db, product).factory_id != factory_id for product in new):
             raise InvalidValue("other_factory")
 
 

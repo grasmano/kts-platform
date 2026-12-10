@@ -87,6 +87,7 @@ def world(engine: Engine) -> dict[str, int]:
             "main": main.id,
             "spain": spain.id,
             "plant": plant,
+            "maker": maker,
             "a": a,
             "b": b,
         }
@@ -163,6 +164,19 @@ def test_a_warehouse_without_erply_gets_manual_inbounds(
 def test_the_earliest_arrival_names_what_is_missing(engine: Engine, world: dict[str, int]) -> None:
     today = date(2027, 1, 4)
     with Session(engine) as db:
+        # The maker's only factory is the product's default one (owner 10.12.2026).
+        assert supply.earliest_arrival(db, world["product"], world["main"], today).missing == (
+            "no_route",
+        )
+        # A second active factory: no default is guessed.
+        logistics.save_factory(
+            db,
+            ACTOR,
+            None,
+            logistics.FactoryValues(world["maker"], "Plant 2", None, None, True),
+            MANUAL,
+            "x",
+        )
         assert supply.earliest_arrival(db, world["product"], world["main"], today).missing == (
             "no_factory",
         )

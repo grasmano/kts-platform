@@ -79,28 +79,39 @@ def products_of(db: Session, brand_ids: set[int], supplier_ids: set[int]) -> lis
         )
         .order_by(Product.code, Product.external_id)
     ).all()
-    return [
-        ProductFacts(
-            id=r.id,
-            external_id=r.external_id,
-            group_external_id=r.group_external_id,
-            code=r.code,
-            name=r.name,
-            brand_external_id=r.brand_external_id,
-            supplier_external_id=r.supplier_external_id,
-            gross_weight=r.gross_weight,
-            net_weight=r.net_weight,
-            length=r.length,
-            width=r.width,
-            height=r.height,
-            volume=r.volume,
-            has_purchase_price=r.purchase_price is not None and r.purchase_price > 0,
-            reorder_multiple=r.reorder_multiple,
-            has_packages=bool(r.packages),
-            missing=r.missing_since is not None,
-        )
-        for r in rows
-    ]
+    return [_facts(r) for r in rows]
+
+
+def products_by_id(db: Session, ids: set[int]) -> dict[int, ProductFacts]:
+    """Erply products by id: what one order or one card needs, without the whole catalogue."""
+    if not ids:
+        return {}
+    rows = db.scalars(
+        select(Product).where(Product.source_system == ERPLY, Product.id.in_(sorted(ids)))
+    ).all()
+    return {r.id: _facts(r) for r in rows}
+
+
+def _facts(r: Product) -> ProductFacts:
+    return ProductFacts(
+        id=r.id,
+        external_id=r.external_id,
+        group_external_id=r.group_external_id,
+        code=r.code,
+        name=r.name,
+        brand_external_id=r.brand_external_id,
+        supplier_external_id=r.supplier_external_id,
+        gross_weight=r.gross_weight,
+        net_weight=r.net_weight,
+        length=r.length,
+        width=r.width,
+        height=r.height,
+        volume=r.volume,
+        has_purchase_price=r.purchase_price is not None and r.purchase_price > 0,
+        reorder_multiple=r.reorder_multiple,
+        has_packages=bool(r.packages),
+        missing=r.missing_since is not None,
+    )
 
 
 @dataclass(frozen=True)

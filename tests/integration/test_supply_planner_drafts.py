@@ -208,6 +208,7 @@ def test_recommendations_without_factory_or_deadline_are_named(
     engine: Engine, world: dict[str, int]
 ) -> None:
     with Session(engine) as db:
+        second_factory(db)  # two factories of the maker: no default one
         loose = product(db, 7, None)
         run_with(
             db,
@@ -222,6 +223,27 @@ def test_recommendations_without_factory_or_deadline_are_named(
         (world["product"], "no_deadline"),
         (loose, "no_factory"),
     }
+
+
+def test_a_product_without_its_own_factory_takes_the_makers_only_one(
+    engine: Engine, world: dict[str, int]
+) -> None:
+    """Owner 10.12.2026: the maker has one active factory, so a product with none of its own goes
+    to that factory's draft, with the product that names it."""
+    with Session(engine) as db:
+        (plant,) = logistics.current_factories(db)
+        loose = product(db, 7, None)
+        run_with(
+            db,
+            [
+                (world["product"], world["main"], 120, date(2027, 3, 10), 100),
+                (loose, world["main"], 24, date(2027, 3, 10), 20),
+            ],
+        )
+        (order_id,) = drafts.build(db, ACTOR, "x").created
+        order = orders.get(db, order_id)
+    assert order is not None and order.factory_id == plant.factory_id
+    assert sorted(line.product for line in order.state.lines) == sorted([world["product"], loose])
 
 
 def test_an_existing_order_is_never_overwritten_and_the_change_is_a_suggestion(

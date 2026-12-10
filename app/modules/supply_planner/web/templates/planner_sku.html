@@ -16,6 +16,7 @@
   <div class="card-header"><h2 class="card-title" id="sku-params">{{ t("supply_planner.ui.sku.params") }}</h2></div>
   <div class="card-body">
   <p class="small muted">{{ t("supply_planner.ui.sku.rule", moq=rule.moq | plain if rule.moq is not none else "—", moq_source=t("supply_planner.ui.source." ~ rule.moq_source), multiple=rule.multiple | plain if rule.multiple is not none else "—", multiple_source=t("supply_planner.ui.source." ~ rule.multiple_source)) }}</p>
+  <p class="small muted">{{ t("supply_planner.ui.sku.effective", factory=effective_factory.name if effective_factory else "—", factory_source=t("supply_planner.ui.card.factory_from." ~ effective.factory_source), volume=effective.volume | show(4) if effective.volume is not none else "—", volume_source=t("supply_planner.ui.card.package_from." ~ effective.volume_source), weight=effective.weight | show if effective.weight is not none else "—", weight_source=t("supply_planner.ui.card.package_from." ~ effective.weight_source)) }}</p>
   <form method="post" action="/supply-planner/admin/skus/{{ product.id }}" class="row g-3 align-items-end">
     {{ csrf() }}
     <label class="col-md-2"><span class="form-label d-block">{{ t('supply_planner.ui.factory') }}</span><select class="form-select" name="factory_id" aria-label="{{ t('supply_planner.ui.factory') }}">
@@ -61,7 +62,7 @@
   {% for w in warehouses %}{% set v = in_warehouses.get(w.id) %}
   <div class="border rounded p-2 mb-2">
     <p class="mb-1"><strong>{{ w.name }}</strong> {% if v %}{{ stamp(v) }}{% endif %}
-      {% if not v or v.reserve_kind is none %}{{ no_data() }} {{ t("supply_planner.ui.reserve") }}{% endif %}</p>
+      {% if (not v or v.reserve_kind is none) and default_reserve %}<span class="small muted">{{ t("supply_planner.ui.sku.reserve_default", value=default_reserve[1] | show, kind=t("supply_planner.ui.reserve." ~ default_reserve[0])) }}</span>{% elif not v or v.reserve_kind is none %}{{ no_data() }} {{ t("supply_planner.ui.reserve") }}{% endif %}</p>
     <form method="post" action="/supply-planner/admin/skus/{{ product.id }}/warehouses/{{ w.id }}" class="row g-3 align-items-end">
       {{ csrf() }}
       <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.sales_start') }}</span><input class="form-control" type="date" name="sales_start" value="{{ v.sales_start if v and v.sales_start else '' }}" aria-label="{{ t('supply_planner.ui.sales_start') }}" title="{{ t('supply_planner.ui.sales_start') }}"></label>

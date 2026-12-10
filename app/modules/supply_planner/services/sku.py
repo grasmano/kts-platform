@@ -11,8 +11,12 @@
 - **Product binding to factories** from a workbook (D-62): every row checked first; one bad row and
   nothing is saved.
 
-``None`` is "no data" everywhere: nothing is substituted (SUP-02, D-11). Every change is a version
-with origin class, reason and author (D-61) and queues the recalculation it touches (D-62).
+``None`` is "no data" everywhere: nothing is invented (SUP-02, D-11). Defaults stand in only by
+named rules, and the source of each value is kept and shown (owner 10.12.2026, D-73 slice 9): the
+only active factory of the product's only manufacturer, the package from Erply (Q-27, an
+assumption), the minimum reserve of the module's settings; the product's own value always wins.
+Every change is a version with origin class, reason and author (D-61) and queues the
+recalculation it touches (D-62).
 """
 
 import io
@@ -192,6 +196,172 @@ def order_rule(row: SkuVersion | None, factory: FactoryVersion | None) -> Effect
         factory.default_multiple if factory is not None else None,
     )
     return EffectiveOrderRule(moq, moq_source, multiple, multiple_source)
+
+
+# --- defaults instead of typing hundreds of products (owner 10.12.2026; D-73, slice 9) --------
+
+MM3_PER_M3: Final = Decimal(1_000_000_000)
+
+
+@dataclass(frozen=True)
+class Effective:
+    """A product's factory and package as the calculation and the orders use them, each with
+    where it comes from. The product's own value always wins; otherwise a default — the only
+    active factory of the product's only manufacturer, the package from Erply (rule Q-27: the
+    dimensions are the box's, in mm, and the gross weight is the box's; an assumption until KTS
+    confirms it); otherwise no data."""
+
+    factory_id: int | None
+    factory_source: str  # "product", "default" or "none"
+    volume: Decimal | None  # m³ of one unit
+    volume_source: str  # "product", "erply" or "none"
+    weight: Decimal | None  # kg of one unit
+    weight_source: str
+
+    @property
+    def package_assumed(self) -> bool:
+        """The package rests on Erply's values: the rule Q-27 is used (D-49)."""
+        return "erply" in (self.volume_source, self.weight_source)
+
+    @property
+    def package_class(self) -> str:
+        """For an order line (D-61): "erply" — an assumption from Erply, "none" — no data in one
+        of the two, "product" — both the product's own."""
+        if "none" in (self.volume_source, self.weight_source):
+            return "none"
+        return "erply" if self.package_assumed else "product"
+
+
+def erply_package(
+    product: catalog_read.ProductFacts | None,
+) -> tuple[Decimal | None, Decimal | None]:
+    """(m³, kg) of one unit from Erply: length x width x height in mm, and the gross weight. Zero
+    or less is no data. Erply's own ``volume`` is not used: its unit is unknown — on the owner's
+    data it matches the dimensions in no unit (10.12.2026) — and every product with it has the
+    dimensions too."""
+    if product is None:
+        return None, None
+    sides = (product.length, product.width, product.height)
+    volume = None
+    if all(side is not None and side > 0 for side in sides):
+        volume = (product.length or 0) * (product.width or 0) * (product.height or 0) / MM3_PER_M3
+    weight = product.gross_weight
+    return volume, weight if weight is not None and weight > 0 else None
+
+
+def effective(
+    row: SkuVersion | None,
+    product: catalog_read.ProductFacts | None,
+    default_factory: int | None,
+) -> Effective:
+    erply_volume, erply_weight = erply_package(product)
+
+    def pick(own: Any, default: Any, source: str) -> tuple[Any, str]:
+        if own is not None:
+            return own, "product"
+        if default is not None:
+            return default, source
+        return None, "none"
+
+    factory, factory_source = pick(row.factory_id if row else None, default_factory, "default")
+    volume, volume_source = pick(row.pack_volume_m3 if row else None, erply_volume, "erply")
+    weight, weight_source = pick(row.pack_weight_kg if row else None, erply_weight, "erply")
+    return Effective(factory, factory_source, volume, volume_source, weight, weight_source)
+
+
+def _active_factories(db: Session) -> dict[int, list[int]]:
+    """Manufacturer id -> its active factories."""
+    found: dict[int, list[int]] = {}
+    for f in db.scalars(select(FactoryVersion).where(FactoryVersion.valid_to.is_(None))):
+        if f.active:
+            found.setdefault(f.manufacturer_id, []).append(f.factory_id)
+    return found
+
+
+def _only_factory(owners: set[int], factories: dict[int, list[int]]) -> int | None:
+    """The default factory: the product has one manufacturer, and it one active factory. Two
+    manufacturers or two factories — no default: never guessed."""
+    if len(owners) != 1:
+        return None
+    found = factories.get(next(iter(owners)), [])
+    return found[0] if len(found) == 1 else None
+
+
+def default_factories(db: Session) -> dict[int, int]:
+    """Product id -> its default factory, for every product of the module that has one."""
+    factories = _active_factories(db)
+    found: dict[int, int] = {}
+    for product_id, owners in owners_of(db).items():
+        factory = _only_factory(owners, factories)
+        if factory is not None:
+            found[product_id] = factory
+    return found
+
+
+def effective_of(db: Session, product_id: int) -> Effective:
+    """One product's effective parameters, read alone (an order line, a card)."""
+    product = catalog_read.products_by_id(db, {product_id}).get(product_id)
+    owners: set[int] = set()
+    if product is not None:
+        owners = {
+            m.manufacturer_id
+            for m in reference.current_manufacturers(db)
+            if m.in_module
+            and (
+                product.brand_external_id in m.brand_external_ids
+                or product.supplier_external_id in m.supplier_external_ids
+            )
+        }
+    default = _only_factory(owners, _active_factories(db))
+    return effective(current(db, product_id), product, default)
+
+
+def effective_all(db: Session) -> dict[int, Effective]:
+    """Product id -> effective parameters, for every product of the module (one reading)."""
+    rows = current_all(db)
+    defaults = default_factories(db)
+    return {p.id: effective(rows.get(p.id), p, defaults.get(p.id)) for p in module_products(db)}
+
+
+@dataclass(frozen=True)
+class EffectiveReserve:
+    kind: str | None
+    value: Decimal | None
+    source: str  # "product" (set for the product in the warehouse), "setting" or "none"
+
+
+def default_reserve(settings: dict[str, Any]) -> tuple[str, Decimal] | None:
+    """The module's default minimum reserve, from the settings read for a run; None — none."""
+    kind = str(settings.get(SETTING_PREFIX + "default_reserve_kind", "none"))
+    if kind not in RESERVE_KINDS:
+        return None
+    return kind, Decimal(int(settings.get(SETTING_PREFIX + "default_reserve_value", 0)))
+
+
+def current_default_reserve(db: Session) -> tuple[str, Decimal] | None:
+    """The default minimum reserve as set now (a screen; a run reads its settings once)."""
+    from app.core import settings_store
+
+    return default_reserve(
+        {
+            key: settings_store.current(db, key)
+            for key in (
+                SETTING_PREFIX + "default_reserve_kind",
+                SETTING_PREFIX + "default_reserve_value",
+            )
+        }
+    )
+
+
+def reserve_of(
+    row: SkuWarehouseVersion | None, default: tuple[str, Decimal] | None
+) -> EffectiveReserve:
+    """The product's own reserve in the warehouse wins; otherwise the module's default."""
+    if row is not None and row.reserve_kind is not None:
+        return EffectiveReserve(row.reserve_kind, row.reserve_value, "product")
+    if default is not None:
+        return EffectiveReserve(default[0], default[1], "setting")
+    return EffectiveReserve(None, None, "none")
 
 
 def values_of(row: SkuVersion | None) -> SkuValues:
@@ -665,6 +835,24 @@ def setting_definitions() -> list[Any]:
             integer=True,
             minimum=0,
             maximum=100,
+            **common,
+        ),
+        SettingDefinition(
+            # The minimum reserve of a product in a warehouse where none is set (owner
+            # 10.12.2026): "none" — no default, the calculation names the reserve as missing.
+            key=SETTING_PREFIX + "default_reserve_kind",
+            title_key="supply_planner.ui.setting.default_reserve_kind",
+            default="none",
+            choices=("none", *RESERVE_KINDS),
+            **common,
+        ),
+        SettingDefinition(
+            key=SETTING_PREFIX + "default_reserve_value",
+            title_key="supply_planner.ui.setting.default_reserve_value",
+            default=0,
+            integer=True,
+            minimum=0,
+            maximum=1_000_000,
             **common,
         ),
         SettingDefinition(
