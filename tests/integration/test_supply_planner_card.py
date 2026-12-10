@@ -53,6 +53,12 @@ def test_sp01_an_override_recalculates_the_pair_in_the_same_response(
     sign_in(client, make_person(engine, app, "planner", ("supply_planner.editor",)))
     before = client.get(card)
     assert before.status_code == 200 and "168" in before.text and "12.04.2027" in before.text
+    # Owner, UAT of Gate 5: numbers of the calculation are shown with at most two places (form
+    # fields keep the stored value: never rounded for a save).
+    shown = re.sub(r'value="[^"]*"', "", before.text)
+    # A number with three or more places, not a part of a date such as 02.12.2026.
+    long_number = re.compile(r"(?<![\d.])\d+\.\d{3,}(?![\d.])")
+    assert long_number.search(shown) is None, long_number.findall(shown)[:5]
     # Owner, UAT of Gate 5: the marks are two named forms, and no field is labelled with an
     # Erply field name.
     marks = before.text[before.text.index('id="card-marks"') :]

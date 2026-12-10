@@ -11,13 +11,13 @@
 <h1 class="content__title">{{ product.code or ("#" ~ product.external_id) }} — {{ product.name }} · {{ warehouse.name }}</h1>
 {{ data_state(freshness) }}
 {{ messages(error=error, notice=notice) }}
-<p>{{ t("supply_planner.ui.plan.total", total=total | plain) }}{% if current %} · {{ t("supply_planner.ui.plan.tool." ~ current.tool) }} {{ stamp(current) }}{% endif %}</p>
+<p>{{ t("supply_planner.ui.plan.total", total=total | show) }}{% if current %} · {{ t("supply_planner.ui.plan.tool." ~ current.tool) }} {{ stamp(current) }}{% endif %}</p>
 
 <section class="card mb-4" aria-labelledby="plan-weeks">
   <div class="card-header"><h2 class="card-title" id="plan-weeks">{{ t("supply_planner.ui.plan.weeks") }}</h2></div>
   <div class="card-body">
   <div class="row row-cols-2 row-cols-md-6 g-1 small">
-    {% for week, quantity in weeks %}<div class="col"><span class="muted">{{ week.isocalendar()[0] }}-W{{ "%02d" % week.isocalendar()[1] }}</span> {{ quantity | plain }}</div>{% endfor %}
+    {% for week, quantity in weeks %}<div class="col"><span class="muted">{{ week.isocalendar()[0] }}-W{{ "%02d" % week.isocalendar()[1] }}</span> {{ quantity | show }}</div>{% endfor %}
   </div>
   </div>
 </section>

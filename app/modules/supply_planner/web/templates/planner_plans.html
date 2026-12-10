@@ -26,7 +26,7 @@
       {% for p in products %}
       <tr>
         <td>{{ p.code or ("#" ~ p.external_id) }}</td><td>{{ p.name }}</td>
-        {% for w in warehouses %}<td><a href="/supply-planner/plans/{{ p.id }}/{{ w.id }}">{{ totals[(p.id, w.id)] | plain }}</a></td>{% endfor %}
+        {% for w in warehouses %}<td><a href="/supply-planner/plans/{{ p.id }}/{{ w.id }}">{{ totals[(p.id, w.id)] | show }}</a></td>{% endfor %}
       </tr>
       {% endfor %}
     </tbody>

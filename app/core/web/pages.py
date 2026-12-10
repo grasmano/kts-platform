@@ -6,6 +6,7 @@ signed-in user (or none), the CSRF token for its forms, and the texts its script
 
 import re
 from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Final
 from zoneinfo import ZoneInfo
@@ -37,6 +38,34 @@ def format_datetime(value: datetime | None) -> str:
     return value.astimezone(BUSINESS_TZ).strftime("%d.%m.%Y %H:%M")
 
 
+# A number of a calculation on a screen: at most two places, no trailing zeros (owner, UAT of
+# Gate 5: "24.111111111111111111111111" was shown). Plain digits with a point only, so codes and
+# other texts pass untouched.
+NUMBER_TEXT: Final = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def format_number(value: object, places: int = 2) -> object:
+    """A quantity, a price or a coefficient as people read it: rounded half up to ``places``,
+    trailing zeros dropped, never in exponent form. Display only: stored values and form fields
+    keep their full precision. Anything that is not a number passes as it is."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, Decimal):
+        number = value
+    elif isinstance(value, int | float):
+        number = Decimal(str(value))
+    elif isinstance(value, str) and NUMBER_TEXT.fullmatch(value.strip()):
+        number = Decimal(value.strip())
+    else:
+        return value
+    if not number.is_finite():
+        return value
+    rounded = number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        return "0"
+    return format(rounded.normalize(), "f")
+
+
 def format_day(value: object) -> str:
     """A date as DD.MM.YYYY on every screen and in every language (owner, 04.12.2026). Takes a
     ``date`` or an ISO date string ``YYYY-MM-DD``; a date and time goes to ``format_datetime``;
@@ -61,6 +90,7 @@ def format_day(value: object) -> str:
 
 TEMPLATES.env.filters["dt"] = format_datetime
 TEMPLATES.env.filters["day"] = format_day
+TEMPLATES.env.filters["show"] = format_number
 
 SCRIPT_TEXT_KEYS: Final = (
     "ui.backend.checking",
