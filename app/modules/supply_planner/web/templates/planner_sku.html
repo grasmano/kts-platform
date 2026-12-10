@@ -65,11 +65,11 @@
     <form method="post" action="/supply-planner/admin/skus/{{ product.id }}/warehouses/{{ w.id }}" class="row g-3 align-items-end">
       {{ csrf() }}
       <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.sales_start') }}</span><input class="form-control" type="date" name="sales_start" value="{{ v.sales_start if v and v.sales_start else '' }}" aria-label="{{ t('supply_planner.ui.sales_start') }}" title="{{ t('supply_planner.ui.sales_start') }}"></label>
-      <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.reserve') }}</span><select class="form-select" name="reserve_kind" aria-label="{{ t('supply_planner.ui.reserve') }}">
+      <label class="col-md-1"><span class="form-label d-block">{{ t('supply_planner.ui.reserve_kind_label') }}</span><select class="form-select" name="reserve_kind" aria-label="{{ t('supply_planner.ui.reserve_kind_label') }}">
           <option value="">{{ t("supply_planner.ui.no_data") }}</option>
           {% for k in ("units", "weeks") %}<option value="{{ k }}"{% if v and v.reserve_kind == k %} selected{% endif %}>{{ t("supply_planner.ui.reserve." ~ k) }}</option>{% endfor %}
         </select></label>
-      {{ num("reserve_value", v.reserve_value if v else none, t("supply_planner.ui.reserve")) }}
+      {{ num("reserve_value", v.reserve_value if v else none, t("supply_planner.ui.reserve_value_label")) }}
       {{ num("growth_pct", v.growth_pct if v else none, t("supply_planner.ui.growth_pct")) }}
       {{ num("blend_weight", v.blend_weight if v else none, t("supply_planner.ui.blend_weight")) }}
       <div class="col-12 small muted">{{ t("supply_planner.ui.seasonality_intro") }}</div>

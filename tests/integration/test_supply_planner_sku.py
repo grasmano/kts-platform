@@ -344,6 +344,12 @@ def test_the_card_saves_parameters_and_refuses_partial_seasonality(
         admin, card, target, origin_form(s1="1.2", reserve_kind="units", reserve_value="10")
     )
     assert partial.status_code == 422 and "все 12 коэффициентов" in partial.text
+    # Owner, UAT of Gate 5: the two reserve fields had one label; each has its own now, and the
+    # refusal of a value without its kind names both.
+    assert "Резерв: в чём" in partial.text and "Резерв: сколько" in partial.text
+    half = post_form(admin, card, target, origin_form(reserve_value="2"))
+    assert half.status_code == 422
+    assert "«Резерв: в чём» (штуки или недели покрытия) и «Резерв: сколько»" in half.text
     excluded = post_form(admin, card, f"{card}/warehouses/{world['excluded']}", origin_form())
     assert excluded.status_code == 404
     for bad in ({"moq": "1e3"}, {"extra": "1"}, {"lifecycle": "dead"}):
